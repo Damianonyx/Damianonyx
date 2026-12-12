@@ -27,11 +27,11 @@
 <link rel="manifest" href="/site.webmanifest?v=green-avatar-1">
 <link rel="preload" href="assets/archive-serif.otf" as="font" type="font/otf" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script src="app.js" defer fetchpriority="high"></script>
 <script>document.documentElement.classList.add('js');(function(){var t;try{t=localStorage.getItem('geek-theme')}catch(e){}if(t!=='dark'&&t!=='light')t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.theme=t})()</script>
 </head>
 <body>
 <a class="skip-link" href="#about">Skip to content</a>
-<div id="entrance" class="entrance" aria-hidden="true"><span class="entrance-name" aria-label="DAMIANONYX">𝑫𝒂𝒎𝒊𝒂𝒏𝒐𝒏𝒚𝒙</span></div>
 <header class="site-header" id="site-header">
 <div class="nav-inner">
 <a class="brand" href="#home" aria-label="Damianonyx, back to the top"><span id="portrait-dock" class="portrait-dock"></span><span class="brand-name">Damianonyx</span></a>
@@ -44,11 +44,14 @@
 </header>
 <main>
 <section id="home" class="hero" aria-label="Welcome to Geek's corner of the Internet">
-<div class="hero-art" id="hero-art"><span class="art-corner top-left" aria-hidden="true"></span><span class="art-corner top-right" aria-hidden="true"></span><span class="art-corner bottom-left" aria-hidden="true"></span><span class="art-corner bottom-right" aria-hidden="true"></span><div id="portrait-anchor" class="portrait-anchor">
+<div class="hero-art" id="hero-art"><div id="portrait-anchor" class="portrait-anchor">
   <div id="portrait-float" class="portrait-float">
-    <video id="hero-video" src="assets/hero-greeting.mp4" poster="assets/hero-greeting.png" width="512" height="512" playsinline controls preload="metadata" aria-label="Damianonyx waves and says Welcome to Geek’s corner of the Internet"></video>
-    <button type="button" id="hero-play" class="hero-play" aria-controls="hero-video" aria-label="Play greeting with sound" hidden><span id="hero-play-label">Play greeting</span></button>
-    <a id="hero-fallback" href="assets/hero-greeting.mp4" hidden><img src="assets/hero-greeting.png" width="512" height="512" alt="Open Damianonyx’s video greeting"></a>
+    <video id="hero-video" src="assets/hero-themes.mp4" poster="assets/hero-greeting.png" width="256" height="256" playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-label="Damianonyx waves and says Welcome to Geek’s corner of the Internet" hidden></video>
+    <div class="hero-actions">
+      <button type="button" id="hero-play" class="hero-play" aria-controls="hero-video" aria-label="Play greeting" hidden><span id="hero-play-label">Play</span></button>
+      <button type="button" id="hero-sound" aria-controls="hero-video" hidden>Enable sound</button>
+    </div>
+    <a id="hero-fallback" href="assets/hero-greeting.mp4"><img src="assets/hero-greeting.png" width="512" height="512" alt="Open Damianonyx’s video greeting"></a>
   </div>
 </div></div>
 <div class="greeting-wrap"><div class="language-meta" aria-hidden="true"><span id="language-name">English</span><span id="language-index">01 / 08</span></div><h1><button id="greeting" class="greeting" aria-label="Pause changing greeting" aria-pressed="false"><span id="greeting-text" lang="en">Hello, welcome to Geek's corner of the Internet</span></button></h1></div>
@@ -107,7 +110,6 @@
 <section id="bloom" class="bloom-section wrap"><button id="bloom-trigger" class="bloom-trigger" aria-haspopup="dialog"><span class="bloom-kicker">One Last thing,</span><span class="bloom-title">Let's Bloom</span><span class="bloom-plus" aria-hidden="true">+</span></button></section>
 </main>
 <dialog id="bloom-dialog" class="bloom-dialog" aria-labelledby="bloom-dialog-title"><div class="bloom-dialog-header"><p id="bloom-dialog-title">Let's Bloom</p><button id="bloom-close" aria-label="Close flower animation">Close <span aria-hidden="true">×</span></button></div><div class="flower-stage"><video id="flower" src="assets/bloom.mp4" muted playsinline preload="none" aria-label="A flower blooms, changing between wireframe, solid and pixel forms"></video><img id="flower-still" src="assets/bloom-poster.jpg" alt="A fully opened monochrome flower" hidden></div><div class="bloom-dialog-footer"><span>DAMIANONYX</span><button id="bloom-replay">Bloom again</button></div></dialog>
-<script src="app.js" defer></script>
 <script src="globe.js" defer></script>
 <script src="orbit.js" defer></script>
 </body></html>

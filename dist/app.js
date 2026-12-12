@@ -14,18 +14,6 @@ updateThemeButton();
 // the theme the device already uses hands control back to the device.
 themeButton.addEventListener('click',()=>{const next=root.dataset.theme==='dark'?'light':'dark';const system=themeQuery.matches?'dark':'light';try{if(next===system)localStorage.removeItem('geek-theme');else localStorage.setItem('geek-theme',next)}catch{}applyTheme(next);});
 themeQuery.addEventListener('change',event=>{if(!savedTheme())applyTheme(event.matches?'dark':'light')});
-const entrance=$('#entrance');
-let entered=false;
-function enter(){
-  if(entered)return;
-  entered=true;
-  entrance.classList.add('is-gone');
-  // Let the name fade out before the wave starts.
-  setTimeout(autoplayGreeting,reduced?0:550);
-}
-setTimeout(enter,reduced?0:1450);
-for(const event of ['pointerdown','wheel','keydown'])window.addEventListener(event,enter,{once:true,passive:true});
-
 const menuButton=$('#menu-toggle'),mobileNav=$('#mobile-nav');
 function closeMenu(){menuButton.setAttribute('aria-expanded','false');menuButton.setAttribute('aria-label','Open navigation');mobileNav.hidden=true;}
 menuButton.addEventListener('click',()=>{const open=menuButton.getAttribute('aria-expanded')!=='true';menuButton.setAttribute('aria-expanded',String(open));menuButton.setAttribute('aria-label',open?'Close navigation':'Open navigation');mobileNav.hidden=!open;});
@@ -44,66 +32,89 @@ const greetings=[
 ['Türkçe','tr','Merhaba, Geek’in internetteki köşesine hoş geldiniz'],
 ['Pidgin','pcm',"How far, welcome to Geek own corner for Internet"]
 ];
+const welcomeVideo=$('#hero-video');
 const greeting=$('#greeting'),greetingText=$('#greeting-text');
 let language=0,userPaused=false,greetingVisible=true,greetingTimer=0,morphTimer=0,greetingMotionOverride=false;
 function clearGreetingTimers(){clearTimeout(greetingTimer);clearTimeout(morphTimer);greeting.classList.remove('morph');}
 function setLanguage(){const item=greetings[language];greetingText.textContent=item[2];greetingText.lang=item[1];$('#language-name').textContent=item[0];$('#language-index').textContent=String(language+1).padStart(2,'0')+' / 08';}
-function scheduleGreeting(){clearGreetingTimers();const paused=userPaused||(reduced&&!greetingMotionOverride);greeting.setAttribute('aria-pressed',String(paused));greeting.setAttribute('aria-label',paused?greetingText.textContent+'. Resume changing greeting':greetingText.textContent+'. Pause changing greeting');if(paused||!greetingVisible||!pageVisible)return;greetingTimer=setTimeout(()=>{greeting.classList.add('morph');morphTimer=setTimeout(()=>{language=(language+1)%greetings.length;setLanguage();scheduleGreeting()},120)},760);}
+function scheduleGreeting(){clearGreetingTimers();const paused=userPaused||(reduced&&!greetingMotionOverride);greeting.setAttribute('aria-pressed',String(paused));greeting.setAttribute('aria-label',paused?greetingText.textContent+'. Resume changing greeting':greetingText.textContent+'. Pause changing greeting');if(paused||!greetingVisible||!pageVisible||!welcomeVideo.paused)return;greetingTimer=setTimeout(()=>{greeting.classList.add('morph');morphTimer=setTimeout(()=>{language=(language+1)%greetings.length;setLanguage();scheduleGreeting()},120)},760);}
 greeting.addEventListener('click',()=>{if(reduced&&!greetingMotionOverride){greetingMotionOverride=true;userPaused=false}else userPaused=!userPaused;scheduleGreeting();});
 new IntersectionObserver(entries=>{greetingVisible=entries[0].isIntersecting;scheduleGreeting()},{threshold:.05}).observe(greeting);
 let lastScrollY=scrollY;
-window.addEventListener('scroll',()=>{if(Math.abs(scrollY-lastScrollY)>1){userPaused=true;scheduleGreeting();enter();}lastScrollY=scrollY;},{passive:true});
+window.addEventListener('scroll',()=>{if(Math.abs(scrollY-lastScrollY)>1){userPaused=true;scheduleGreeting();}lastScrollY=scrollY;},{passive:true});
 scheduleGreeting();
 
-// Keep the video in place in the DOM so scrolling never reloads the media.
+// One automatic play on entry. A blocked audible start should not stop the wave.
 const portrait=$('#portrait-float'),portraitAnchor=$('#portrait-anchor');
 const portraitDock=$('#portrait-dock'),header=$('#site-header');
-const welcomeVideo=$('#hero-video'),welcomeButton=$('#hero-play'),welcomeLabel=$('#hero-play-label');
+const welcomeButton=$('#hero-play'),soundButton=$('#hero-sound');
+const welcomeFallback=$('#hero-fallback');
 
 function updatePlaybackLabel(){
-  const action=welcomeVideo.ended?'Replay':!welcomeVideo.paused?'Pause':welcomeVideo.currentTime?'Resume':'Play';
-  welcomeLabel.textContent=action+' greeting';
-  welcomeButton.setAttribute('aria-label',action+' greeting with sound');
-  welcomeButton.classList.toggle('playing',!welcomeVideo.paused);
+  const playing=!welcomeVideo.paused&&!welcomeVideo.ended;
+  const action=welcomeVideo.ended?'Replay':playing?'Pause':welcomeVideo.currentTime?'Resume':'Play';
+  $('#hero-play-label').textContent=action;
+  welcomeButton.setAttribute('aria-label',action+' greeting');
+  welcomeButton.classList.toggle('playing',playing);
+  soundButton.hidden=!playing||!welcomeVideo.muted;
 }
-function useVideoControls(){
-  welcomeVideo.controls=true;
-  welcomeButton.hidden=true;
-}
-let greetingRequested=false;
-function autoplayGreeting(){
-  if(greetingRequested||welcomeVideo.error||scrollY>40)return;
-  if(document.hidden){
-    document.addEventListener('visibilitychange',autoplayGreeting,{once:true});
-    return;
-  }
-  greetingRequested=true;
-  welcomeVideo.play().catch(error=>{
-    // A blocked audible start leaves the portrait ready for a direct tap.
-    if(error.name==='NotAllowedError')updatePlaybackLabel();
-    else if(error.name!=='AbortError')useVideoControls();
-  });
-}
-welcomeButton.addEventListener('click',()=>{
-  greetingRequested=true;
-  if(!welcomeVideo.paused){welcomeVideo.pause();return;}
-  if(welcomeVideo.ended)welcomeVideo.currentTime=0;
-  welcomeVideo.play().catch(error=>{
-    if(error.name!=='AbortError')useVideoControls();
-  });
-});
-for(const event of ['play','pause','ended'])welcomeVideo.addEventListener(event,updatePlaybackLabel);
 function showPortraitFallback(){
   welcomeVideo.hidden=true;
   welcomeButton.hidden=true;
-  $('#hero-fallback').hidden=false;
+  soundButton.hidden=true;
+  welcomeFallback.hidden=false;
 }
+async function playGreeting(automatic=false){
+  welcomeVideo.muted=false;
+  try{
+    await welcomeVideo.play();
+  }catch(error){
+    if(automatic&&error.name==='NotAllowedError'){
+      welcomeVideo.muted=true;
+      try{
+        await welcomeVideo.play();
+      }catch{
+        // Some power-saving modes disallow even muted playback until a tap.
+        updatePlaybackLabel();
+      }
+    }else if(error.name!=='AbortError'){
+      showPortraitFallback();
+    }
+  }
+}
+function startGreeting(){
+  if(document.hidden){
+    document.addEventListener('visibilitychange',startGreeting,{once:true});
+    return;
+  }
+  if(!welcomeVideo.error&&scrollY<=40&&welcomeVideo.paused&&!welcomeVideo.played.length){
+    playGreeting(true);
+  }
+}
+welcomeButton.addEventListener('click',()=>{
+  if(!welcomeVideo.paused){welcomeVideo.pause();return;}
+  if(welcomeVideo.ended)welcomeVideo.currentTime=0;
+  playGreeting();
+});
+soundButton.addEventListener('click',()=>{
+  // If the spoken line has started, let the visitor hear it from the beginning.
+  if(welcomeVideo.currentTime>2.18)welcomeVideo.currentTime=2.1;
+  welcomeVideo.muted=false;
+  welcomeButton.focus({preventScroll:true});
+});
+welcomeVideo.addEventListener('play',()=>{
+  language=0;
+  setLanguage();
+  scheduleGreeting();
+});
+welcomeVideo.addEventListener('pause',scheduleGreeting);
+for(const event of ['play','pause','ended','volumechange'])welcomeVideo.addEventListener(event,updatePlaybackLabel);
 welcomeVideo.addEventListener('error',showPortraitFallback);
-if(welcomeVideo.error){
-  showPortraitFallback();
-}else{
-  welcomeVideo.controls=false;
+if(!welcomeVideo.error){
+  welcomeFallback.hidden=true;
   welcomeButton.hidden=false;
+  welcomeVideo.hidden=false;
+  startGreeting();
 }
 
 // Shrink the square portrait into the existing brand link. Disable the overlay
@@ -122,7 +133,6 @@ function portraitLayout(){
   portrait.style.width=anchor.width+'px';
   portrait.classList.add('floating');
   portrait.style.transform=`translate3d(${x}px,${y}px,0) scale(${size/anchor.width})`;
-  portrait.style.borderRadius=(4+46*mix)+'%';
   portrait.classList.toggle('docked',p===1);
   portrait.classList.toggle('compact',size<170);
   portrait.inert=p===1;
