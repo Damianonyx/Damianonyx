@@ -12,7 +12,7 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 
 ## Features
 
-- The pixel portrait plays once on arrival. If the browser blocks audio, the wave plays muted with an Enable sound button. Replay starts the greeting with sound. The portrait docks in the navigation on scroll.
+- The Damianonyx name reveal fades into a single greeting with sound where autoplay is allowed. Tapping the loader starts the greeting with sound immediately. If the browser blocks audio, the wave plays muted and a tap on the portrait plays the voice. Replay starts the greeting with sound. The portrait docks in the navigation on scroll.
 - A welcome greeting that cycles through English, Spanish, French, Chinese, Japanese, German, Turkish and Pidgin. Tap to pause or resume; scrolling pauses it.
 - An About section with a separate personal philosophy card.
 - An animated “My content” card featuring six topics: AI models, Large language models, RWA (Real World Assets), Technical writing, Crypto/blockchain and Open-source software.

@@ -32,12 +32,13 @@ const greetings=[
 ['Türkçe','tr','Merhaba, Geek’in internetteki köşesine hoş geldiniz'],
 ['Pidgin','pcm',"How far, welcome to Geek own corner for Internet"]
 ];
-const welcomeVideo=$('#hero-video');
+const entrance=$('#entrance'),welcomeVideo=$('#hero-video');
+let entered=false;
 const greeting=$('#greeting'),greetingText=$('#greeting-text');
 let language=0,userPaused=false,greetingVisible=true,greetingTimer=0,morphTimer=0,greetingMotionOverride=false;
 function clearGreetingTimers(){clearTimeout(greetingTimer);clearTimeout(morphTimer);greeting.classList.remove('morph');}
 function setLanguage(){const item=greetings[language];greetingText.textContent=item[2];greetingText.lang=item[1];$('#language-name').textContent=item[0];$('#language-index').textContent=String(language+1).padStart(2,'0')+' / 08';}
-function scheduleGreeting(){clearGreetingTimers();const paused=userPaused||(reduced&&!greetingMotionOverride);greeting.setAttribute('aria-pressed',String(paused));greeting.setAttribute('aria-label',paused?greetingText.textContent+'. Resume changing greeting':greetingText.textContent+'. Pause changing greeting');if(paused||!greetingVisible||!pageVisible||!welcomeVideo.paused)return;greetingTimer=setTimeout(()=>{greeting.classList.add('morph');morphTimer=setTimeout(()=>{language=(language+1)%greetings.length;setLanguage();scheduleGreeting()},120)},760);}
+function scheduleGreeting(){clearGreetingTimers();const paused=userPaused||(reduced&&!greetingMotionOverride);greeting.setAttribute('aria-pressed',String(paused));greeting.setAttribute('aria-label',paused?greetingText.textContent+'. Resume changing greeting':greetingText.textContent+'. Pause changing greeting');if(!entered||paused||!greetingVisible||!pageVisible||!welcomeVideo.paused)return;greetingTimer=setTimeout(()=>{greeting.classList.add('morph');morphTimer=setTimeout(()=>{language=(language+1)%greetings.length;setLanguage();scheduleGreeting()},120)},760);}
 greeting.addEventListener('click',()=>{if(reduced&&!greetingMotionOverride){greetingMotionOverride=true;userPaused=false}else userPaused=!userPaused;scheduleGreeting();});
 new IntersectionObserver(entries=>{greetingVisible=entries[0].isIntersecting;scheduleGreeting()},{threshold:.05}).observe(greeting);
 let lastScrollY=scrollY;
@@ -57,6 +58,7 @@ function updatePlaybackLabel(){
   welcomeButton.setAttribute('aria-label',action+' greeting');
   welcomeButton.classList.toggle('playing',playing);
   soundButton.hidden=!playing||!welcomeVideo.muted;
+  welcomeButton.classList.toggle('muted',!soundButton.hidden);
 }
 function showPortraitFallback(){
   welcomeVideo.hidden=true;
@@ -83,10 +85,14 @@ async function playGreeting(automatic=false){
   }
 }
 function startGreeting(){
+  if(entered)return;
   if(document.hidden){
     document.addEventListener('visibilitychange',startGreeting,{once:true});
     return;
   }
+  entered=true;
+  entrance.hidden=true;
+  scheduleGreeting();
   if(!welcomeVideo.error&&scrollY<=40&&welcomeVideo.paused&&!welcomeVideo.played.length){
     playGreeting(true);
   }
@@ -114,7 +120,19 @@ if(!welcomeVideo.error){
   welcomeFallback.hidden=true;
   welcomeButton.hidden=false;
   welcomeVideo.hidden=false;
+}
+
+// Preserve the name reveal. A tap must call play() inside the click handler,
+// since waiting for the fade can lose the browser's permission to play audio.
+entrance.addEventListener('click',startGreeting);
+if(reduced){
   startGreeting();
+}else{
+  setTimeout(()=>{
+    if(entered)return;
+    entrance.classList.add('is-gone');
+    setTimeout(startGreeting,550);
+  },1450);
 }
 
 // Shrink the square portrait into the existing brand link. Disable the overlay

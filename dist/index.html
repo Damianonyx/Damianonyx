@@ -32,6 +32,7 @@
 </head>
 <body>
 <a class="skip-link" href="#about">Skip to content</a>
+<button id="entrance" class="entrance" type="button" aria-label="Enter Damianonyx and play the greeting with sound"><span class="entrance-name">𝑫𝒂𝒎𝒊𝒂𝒏𝒐𝒏𝒚𝒙</span></button>
 <header class="site-header" id="site-header">
 <div class="nav-inner">
 <a class="brand" href="#home" aria-label="Damianonyx, back to the top"><span id="portrait-dock" class="portrait-dock"></span><span class="brand-name">Damianonyx</span></a>
@@ -49,7 +50,9 @@
     <video id="hero-video" src="assets/hero-themes.mp4" poster="assets/hero-greeting.png" width="256" height="256" playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-label="Damianonyx waves and says Welcome to Geek’s corner of the Internet" hidden></video>
     <div class="hero-actions">
       <button type="button" id="hero-play" class="hero-play" aria-controls="hero-video" aria-label="Play greeting" hidden><span id="hero-play-label">Play</span></button>
-      <button type="button" id="hero-sound" aria-controls="hero-video" hidden>Enable sound</button>
+      <button type="button" id="hero-sound" aria-controls="hero-video" aria-label="Hear the greeting" title="Hear the greeting" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6"/></svg>
+      </button>
     </div>
     <a id="hero-fallback" href="assets/hero-greeting.mp4"><img src="assets/hero-greeting.png" width="512" height="512" alt="Open Damianonyx’s video greeting"></a>
   </div>
