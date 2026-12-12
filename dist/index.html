@@ -44,7 +44,13 @@
 </header>
 <main>
 <section id="home" class="hero" aria-label="Welcome to Geek's corner of the Internet">
-<div class="hero-art" id="hero-art"><span class="art-corner top-left" aria-hidden="true"></span><span class="art-corner top-right" aria-hidden="true"></span><span class="art-corner bottom-left" aria-hidden="true"></span><span class="art-corner bottom-right" aria-hidden="true"></span><div id="portrait-anchor" class="portrait-anchor"></div></div>
+<div class="hero-art" id="hero-art"><span class="art-corner top-left" aria-hidden="true"></span><span class="art-corner top-right" aria-hidden="true"></span><span class="art-corner bottom-left" aria-hidden="true"></span><span class="art-corner bottom-right" aria-hidden="true"></span><div id="portrait-anchor" class="portrait-anchor">
+  <div id="portrait-float" class="portrait-float">
+    <video id="hero-video" src="assets/hero-greeting.mp4" poster="assets/hero-greeting.png" width="512" height="512" playsinline controls preload="none" aria-label="Damianonyx waves and says Welcome to Geek’s corner of the Internet"></video>
+    <button type="button" id="hero-play" class="hero-play" aria-controls="hero-video" aria-label="Play greeting with sound" hidden><span id="hero-play-label">Play greeting</span></button>
+    <a id="hero-fallback" href="assets/hero-greeting.mp4" hidden><img src="assets/hero-greeting.png" width="512" height="512" alt="Open Damianonyx’s video greeting"></a>
+  </div>
+</div></div>
 <div class="greeting-wrap"><div class="language-meta" aria-hidden="true"><span id="language-name">English</span><span id="language-index">01 / 08</span></div><h1><button id="greeting" class="greeting" aria-label="Pause changing greeting" aria-pressed="false"><span id="greeting-text" lang="en">Hello, welcome to Geek's corner of the Internet</span></button></h1></div>
 <a class="hero-scroll" href="#about">Scroll to explore<span aria-hidden="true" class="scroll-stem"></span></a>
 </section>
@@ -100,7 +106,6 @@
 <a class="contact-link" href="https://t.me/CallmheDamian" target="_blank" rel="noopener noreferrer"><span class="contact-name"><img class="contact-icon" src="assets/contact-telegram.jpg" width="32" height="32" alt="" aria-hidden="true" loading="lazy" decoding="async">Telegram</span></a></div></section>
 <section id="bloom" class="bloom-section wrap"><button id="bloom-trigger" class="bloom-trigger" aria-haspopup="dialog"><span class="bloom-kicker">One Last thing,</span><span class="bloom-title">Let's Bloom</span><span class="bloom-plus" aria-hidden="true">+</span></button></section>
 </main>
-<div id="portrait-float" class="portrait-float"><canvas id="pixels" role="img" aria-label="Animated pixel portrait of Damianonyx's avatar in a green beanie with cat ears and glasses"></canvas><img class="portrait-fallback" src="assets/portrait.webp" width="1000" height="1000" alt="Damianonyx's illustrated avatar with a green beanie, cat ears and glasses."></div>
 <dialog id="bloom-dialog" class="bloom-dialog" aria-labelledby="bloom-dialog-title"><div class="bloom-dialog-header"><p id="bloom-dialog-title">Let's Bloom</p><button id="bloom-close" aria-label="Close flower animation">Close <span aria-hidden="true">×</span></button></div><div class="flower-stage"><video id="flower" src="assets/bloom.mp4" muted playsinline preload="none" aria-label="A flower blooms, changing between wireframe, solid and pixel forms"></video><img id="flower-still" src="assets/bloom-poster.jpg" alt="A fully opened monochrome flower" hidden></div><div class="bloom-dialog-footer"><span>DAMIANONYX</span><button id="bloom-replay">Bloom again</button></div></dialog>
 <script src="app.js" defer></script>
 <script src="globe.js" defer></script>

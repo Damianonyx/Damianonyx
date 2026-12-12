@@ -12,7 +12,7 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 
 ## Features
 
-- A brief name reveal and a pixel portrait of my avatar that rises into place, sways, scatters where it is tapped and moves into the navigation when scrolling.
+- A brief name reveal and a pixel portrait that docks in the navigation on scroll. Tap the portrait to play, pause or replay the spoken greeting.
 - A welcome greeting that cycles through English, Spanish, French, Chinese, Japanese, German, Turkish and Pidgin. Tap to pause or resume; scrolling pauses it.
 - An About section with a separate personal philosophy card.
 - An animated “My content” card featuring six topics: AI models, Large language models, RWA (Real World Assets), Technical writing, Crypto/blockchain and Open-source software.
@@ -40,7 +40,8 @@ The archive contains exactly three categories:
 | HTML | Page structure and content |
 | CSS | Layout, themes and animations |
 | JavaScript | Interactions and playback controls |
-| Canvas | Pixel portrait and audience visualisation |
+| HTML video | Pixel greeting with sound and the Bloom animation |
+| Canvas | Audience visualisation |
 | Vite | Local development server |
 
 ## Run Locally
@@ -75,7 +76,7 @@ npm run check
 | `dist/style.css` | Responsive layout, themes and visual styles |
 | `dist/app.js` | Greeting, portrait, topic card, archive, audience and flower interactions |
 | `dist/orbit.js` | The projects wheel |
-| `scripts/` | Generators for the portrait, the projects wheel cards and the globe's land mask |
+| `scripts/` | Generators for the original portrait, the projects wheel cards and the globe's land mask |
 | `dist/assets/` | Images, fonts, icons and animation assets |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |
