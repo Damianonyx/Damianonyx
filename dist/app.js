@@ -16,7 +16,13 @@ themeButton.addEventListener('click',()=>{const next=root.dataset.theme==='dark'
 themeQuery.addEventListener('change',event=>{if(!savedTheme())applyTheme(event.matches?'dark':'light')});
 const entrance=$('#entrance');
 let entered=false;
-function enter(){if(entered)return;entered=true;entrance.classList.add('is-gone');}
+function enter(){
+  if(entered)return;
+  entered=true;
+  entrance.classList.add('is-gone');
+  // Let the name fade out before the wave starts.
+  setTimeout(autoplayGreeting,reduced?0:550);
+}
 setTimeout(enter,reduced?0:1450);
 for(const event of ['pointerdown','wheel','keydown'])window.addEventListener(event,enter,{once:true,passive:true});
 
@@ -64,7 +70,22 @@ function useVideoControls(){
   welcomeVideo.controls=true;
   welcomeButton.hidden=true;
 }
+let greetingRequested=false;
+function autoplayGreeting(){
+  if(greetingRequested||welcomeVideo.error||scrollY>40)return;
+  if(document.hidden){
+    document.addEventListener('visibilitychange',autoplayGreeting,{once:true});
+    return;
+  }
+  greetingRequested=true;
+  welcomeVideo.play().catch(error=>{
+    // A blocked audible start leaves the portrait ready for a direct tap.
+    if(error.name==='NotAllowedError')updatePlaybackLabel();
+    else if(error.name!=='AbortError')useVideoControls();
+  });
+}
 welcomeButton.addEventListener('click',()=>{
+  greetingRequested=true;
   if(!welcomeVideo.paused){welcomeVideo.pause();return;}
   if(welcomeVideo.ended)welcomeVideo.currentTime=0;
   welcomeVideo.play().catch(error=>{

@@ -12,7 +12,7 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 
 ## Features
 
-- A brief name reveal and a pixel portrait that docks in the navigation on scroll. Tap the portrait to play, pause or replay the spoken greeting.
+- A brief name reveal followed by a pixel portrait that plays a spoken greeting automatically when the browser allows sound. Tap the portrait to play, pause or replay it. The portrait docks in the navigation on scroll.
 - A welcome greeting that cycles through English, Spanish, French, Chinese, Japanese, German, Turkish and Pidgin. Tap to pause or resume; scrolling pauses it.
 - An About section with a separate personal philosophy card.
 - An animated “My content” card featuring six topics: AI models, Large language models, RWA (Real World Assets), Technical writing, Crypto/blockchain and Open-source software.
