@@ -22,7 +22,7 @@ The picture is a pure function of time, so `film.frame(t)` always draws the same
 
 Browsers may block sound until the page is touched. The film then starts silently and the music joins, in time, at the first tap, click or key press. It renders at 1920×1080 and lowers its internal resolution only if the graphics card cannot keep up.
 
-Where WebGL 2 is missing, the page plays `dist/christmas/joy-to-the-world.mp4` instead. That file is not in the repository because of its size; render it as below and put a copy there to enable this.
+Where WebGL 2 is missing, the page plays `dist/christmas/joy-to-the-world.mp4` instead. After changing the film, render it again as below with `--rate 4700k` and replace that file. `preview.jpg`, shown when the page is shared, is the frame at 33.6 seconds.
 
 ## Rebuild
 
