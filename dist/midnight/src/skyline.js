@@ -95,6 +95,7 @@ function addTower(g, t, r) {
   const atE = [t.bay, t.h, t.seed, 1];
   const atW = [t.bay, t.h, t.seed, 2];
   const fins = (cx, y0, cz, w, d, h) => {
+    if (!t.hero) return;
     const th = 0.35;
     const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     for (const [sx, sz] of cs) g.box(cx + sx * (w / 2 - th / 2), y0 + h / 2, cz + sz * (d / 2 - th / 2), th, h, th, atE, bt);
@@ -143,6 +144,10 @@ function addTower(g, t, r) {
   }
   if (r.chance(0.25)) g.cyl(t.x, t.h, t.z, 2.6, 2.6, 0.4, 12, at, bt);
   if (t.seed < 0.14) g.box(t.x, t.h + 0.5, t.z, 0.8, 0.8, 0.8, atW, bt);
+  if (t.hero) {
+    g.box(t.x, t.h + 1.2, t.z, 0.5, 2.4, 0.5, atE, bt);
+    g.box(t.x, t.h + 2.6, t.z, 0.7, 0.7, 0.7, atW, bt);
+  }
 }
 
 function buildAdGeometry(ads) {
@@ -203,25 +208,7 @@ function makeKoi() {
   return g;
 }
 
-function makeKanjiRing(R, H, na, nu) {
-  const pos = [], nor = [], uv = [], idx = []; let v = 0;
-  for (let i = 0; i < na; i++) for (let j = 0; j < nu; j++) {
-    const a0 = i / na * Math.PI * 2, a1 = (i + 1) / na * Math.PI * 2;
-    const y0 = j / nu * H, y1 = (j + 1) / nu * H;
-    const p00 = [R * Math.cos(a0), y0, R * Math.sin(a0)], p10 = [R * Math.cos(a1), y0, R * Math.sin(a1)];
-    const p11 = [R * Math.cos(a1), y1, R * Math.sin(a1)], p01 = [R * Math.cos(a0), y1, R * Math.sin(a0)];
-    const n0 = [Math.cos(a0), 0, Math.sin(a0)];
-    const base = v, cs = [p00, p10, p11, p01], uvs = [[0, 0], [1, 0], [1, 1], [0, 1]];
-    for (let k = 0; k < 4; k++) { pos.push(...cs[k]); nor.push(...n0); uv.push(...uvs[k]); v++; }
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx); g.computeBoundingSphere();
-  return g;
-}
+
 
 function buildTraffic(r) {
   const pos = [], lane = [], side = [], idx = []; let v = 0;
@@ -286,35 +273,36 @@ void main(){
   float low = 1.0 - smoothstep(0.0, 30.0, vWorld.y);
   col += vec3(0.9, 0.35, 0.5) * low * 0.035;
   col += vec3(0.1, 0.2, 0.4) * (1.0 - smoothstep(0.0, 12.0, vWorld.y)) * 0.02;
+  float endT = step(105.0, vWorld.x);
+  col *= 1.0 + 0.5 * endT;
+  col += vec3(0.32, 0.22, 0.30) * exp(-max(vWorld.y, 0.0) * 0.05) * (0.30 + 0.55 * endT);
   if (side > 0.5) {
-    float floorH = 3.4;
-    vec2 cell = vec2(vUv.x / bay, vWorld.y / floorH);
+    float floorH = 3.2;
+    vec2 cell = vec2(vUv.x / 1.2, vWorld.y / floorH);
     vec2 id = floor(cell);
     vec2 f = fract(cell);
     vec2 fw = fwidth(cell);
     float aa = max(fw.x, fw.y);
-    float mx = smoothstep(0.20, 0.20 + aa * 0.6, f.x) * (1.0 - smoothstep(0.80 - aa * 0.6, 0.80, f.x));
-    float my = smoothstep(0.28, 0.28 + aa * 0.6, f.y) * (1.0 - smoothstep(0.72 - aa * 0.6, 0.72, f.y));
+    float mx = smoothstep(0.06, 0.06 + aa * 0.6, f.x) * (1.0 - smoothstep(0.94 - aa * 0.6, 0.94, f.x));
+    float my = smoothstep(0.20, 0.20 + aa * 0.6, f.y) * (1.0 - smoothstep(0.64 - aa * 0.6, 0.64, f.y));
     float win = mx * my;
     float fade = 1.0 - smoothstep(0.35, 1.1, max(fw.x, fw.y));
     float h1 = hash21(id + seed * 17.0);
-    float h2 = hash21(vec2(floor(id.x / 5.0), floor(id.y / 3.0)) + seed * 31.0);
-    float thr = litRatio * (0.35 + 0.65 * h2);
-    float lit = step(h1, thr);
-    float floorLit = step(hash21(vec2(id.y, seed * 13.0)), 0.12);
-    lit = max(lit, floorLit * 0.85);
-    float rib = step(0.5, ribbon) * (1.0 - step(0.5, fract(id.y / 5.0)));
-    lit = max(lit, rib * 0.9);
+    float floorC = step(hash21(vec2(id.y, seed * 13.0)), 0.30);
+    float stripC = step(hash21(vec2(id.x, seed * 7.0)), 0.18);
+    float lit = max(max(floorC, stripC) * step(h1, 0.85), step(h1, 0.05));
     float hc = hash21(id * 1.37 + seed * 7.0);
     vec3 warm = vec3(1.0, 0.72, 0.42);
     vec3 cool = vec3(0.62, 0.78, 1.0);
     vec3 wcol = mix(warm, cool, step(0.5, hash21(id + 3.1)));
-    float rad = 0.2 + 0.8 * hash21(id + 9.2);
-    if (hc > 0.965) rad = 1.5 + 0.5 * hash21(id + 4.4);
+    float rad = (0.2 + 0.8 * hash21(id + 9.2)) * 1.8;
+    if (hc > 0.965) rad = (1.5 + 0.5 * hash21(id + 4.4)) * 1.8;
     if (hc > 0.94) wcol = vec3(0.15, 0.85, 1.0);
     else if (hc > 0.87) wcol = vec3(1.0, 0.18, 0.5);
-    vec3 winCol = wcol * rad * lit;
-    vec3 avgWin = vec3(0.55, 0.60, 0.72) * litRatio * 0.35;
+    float sideDim = 0.55 + 0.45 * step(0.5, abs(n.z));
+    float endBoost = 1.0 + 0.9 * step(105.0, vWorld.x);
+    vec3 winCol = wcol * rad * lit * sideDim * endBoost;
+    vec3 avgWin = vec3(0.55, 0.60, 0.72) * 0.35 * 1.8 * sideDim * endBoost;
     vec3 detail = winCol * win;
     vec3 avg = avgWin * 0.5;
     col += mix(avg, detail, fade);
@@ -322,7 +310,7 @@ void main(){
   if (edge > 0.5 && edge < 1.5) {
     vec3 edgeCol = mix(vec3(0.1, 0.7, 1.0), vec3(1.0, 0.2, 0.6), step(0.5, hash11(seed * 5.0)));
     float pulse = 0.7 + 0.3 * sin(uTime * 0.8 + vWorld.y * 0.05 + seed * 6.283);
-    col = edgeCol * pulse * 1.2;
+    col = edgeCol * pulse * 1.5;
     col += edgeCol * smoothstep(crownY - 10.0, crownY, vWorld.y) * 0.8;
   }
   if (edge > 1.5) {
@@ -371,8 +359,12 @@ void main(){
   vec4 tex = texture(tAtlas, auv);
   float scan = 0.85 + 0.15 * sin(vUv.y * 700.0 + uTime * 2.5);
   float br = 0.8 + 0.2 * sin(uTime * 0.4 + vSeed * 6.283);
-  float emit = 1.2 + 0.8 * vSeed;
+  float emit = 5.0 + 3.0 * vSeed;
   vec3 col = tex.rgb * emit * scan * br;
+  float bar = exp(-pow(fract(vUv.x * 0.5 + uTime * 0.07 + vSeed) - 0.5, 2.0) * 60.0);
+  col += tex.rgb * bar * 3.0;
+  float gl = step(0.96, hash21(vec2(floor(uTime * 3.0), vSeed * 91.0)));
+  col = mix(col, col.gbr * 1.6 + 0.2, gl * 0.6);
   if (uMirror > 0.5) col = applyFog(col, vWorld);
   outColor = vec4(col, tex.a);
 }
@@ -392,7 +384,7 @@ void main(){
   float wave = sin(x * 0.25 - t * 1.5) * 0.6;
   p.z += wave * (0.3 + 0.7 * smoothstep(-17.0, 17.0, x));
   if (aPart > 0.5) {
-    float amp = 1.5;
+    float amp = 0.35;
     p.y += sin(t * 2.0 + x * 0.4) * amp * (0.5 + 0.5 * sin(x * 0.3));
     p.z += cos(t * 1.7 + x * 0.3) * amp * 0.5;
   }
@@ -416,45 +408,20 @@ void main(){
   vec3 V = normalize(uCam - vWorld);
   vec3 N = normalize(vNormal);
   float fres = pow(1.0 - abs(dot(N, V)), 2.0);
-  vec3 cyan = vec3(0.15, 0.85, 1.0);
-  vec3 magenta = vec3(1.0, 0.2, 0.6);
-  vec3 col = mix(cyan, magenta, vUv.x);
-  col *= (0.10 + 0.25 * fres) * (0.8 + 0.2 * sin(vUv.y * 180.0 + uTime * 3.0));
+  vec3 cyan = vec3(0.18, 0.80, 1.0);
+  vec3 orange = vec3(1.0, 0.42, 0.10);
+  float patch = smoothstep(0.30, 0.48, vUv.x) * (1.0 - smoothstep(0.60, 0.78, vUv.x));
+  patch *= 0.55 + 0.45 * sin(vUv.y * 6.283 + 1.0);
+  vec3 col = mix(cyan, orange, clamp(patch, 0.0, 1.0) * 0.9);
+  col *= 0.30 + 0.70 * fres;
   float n = fbm(vWorld.xz * 0.08 + vec2(uTime * 0.02, 0.0));
-  float alpha = smoothstep(0.25, 0.65, n) * (0.30 + 0.40 * fres);
-  alpha *= exp(-length(uCam - vWorld) * 0.006);
-  outColor = vec4(col, alpha);
+  float alpha = (0.30 + 0.45 * fres) * (0.55 + 0.45 * n);
+  alpha *= exp(-length(uCam - vWorld) * 0.004);
+  outColor = vec4(col * 1.7, alpha);
 }
 `;
 
-const kanjiVert = `
-out vec2 vUv;
-out vec3 vWorld;
-void main(){
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorld = wp.xyz;
-  vUv = uv;
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-const kanjiFrag = GLSL_MATH + '\n' + GLSL_FOG + `
-uniform sampler2D tAtlas;
-uniform vec4 uRect;
-uniform float uTime;
-uniform float uMirror;
-in vec2 vUv;
-in vec3 vWorld;
-out vec4 outColor;
-void main(){
-  vec2 auv = mix(uRect.xy, uRect.zw, vUv);
-  vec4 tex = texture(tAtlas, auv);
-  float scan = 0.8 + 0.2 * sin(vUv.y * 300.0 + uTime * 2.0);
-  vec3 col = tex.rgb * vec3(0.3, 0.8, 1.0) * 0.35 * scan;
-  float a = tex.a * 0.5 * exp(-length(uCam - vWorld) * 0.006);
-  if (uMirror > 0.5) col = applyFog(col, vWorld);
-  outColor = vec4(col, a);
-}
-`;
+
 
 const trafficVert = `
 uniform float uTime;
@@ -548,17 +515,18 @@ export function build(ctx) {
     x, z, w: r.range(12, 26), d: r.range(12, 26), h,
     form: r.int(0, 5), seed: r(), bay: r.range(1.6, 3.0),
     lit: r.range(0.12, 0.35), ribbon: r.chance(0.3) ? 1 : 0,
-    crown: h - r.range(2, 8), kind: 0
+    crown: h - r.range(2, 8), kind: 0, hero: false
   });
   for (let row = 0; row < 5; row++) for (let col = 0; col < 6; col++) {
     const x = -110 + col * 42 + r.range(-10, 10);
     const z = -42 - row * 30 + r.range(-7, 7);
     towers.push(mk(x, z, r.range(50, 140) * (1 + row * 0.12)));
   }
-  for (let i = 0; i < 10; i++) towers.push(mk(r.range(115, 290), r.range(-100, 60), r.range(60, 180)));
-  towers.push({ x: 150, z: -20, w: 16, d: 16, h: 260, form: 4, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 0, crown: 252, kind: 4 });
-  towers.push({ x: 205, z: -45, w: 24, d: 20, h: 220, form: 0, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 1, crown: 212, kind: 0 });
-  towers.push({ x: 255, z: 15, w: 22, d: 22, h: 195, form: 1, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 0, crown: 188, kind: 1 });
+  for (let i = 0; i < 10; i++) { const t = mk(r.range(115, 290), r.range(-100, 60), r.range(60, 180)); t.hero = i % 3 === 0; towers.push(t); }
+  towers[9].hero = true; towers[22].hero = true;
+  towers.push({ x: 150, z: -20, w: 16, d: 16, h: 260, form: 4, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 0, crown: 252, kind: 4, hero: true });
+  towers.push({ x: 205, z: -45, w: 24, d: 20, h: 220, form: 0, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 1, crown: 212, kind: 0, hero: true });
+  towers.push({ x: 255, z: 15, w: 22, d: 22, h: 195, form: 1, seed: r(), bay: r.range(1.6, 3), lit: r.range(0.12, 0.35), ribbon: 0, crown: 188, kind: 1, hero: true });
   for (let i = 0; i < 3; i++) towers.push(mk(r.range(-120, 160), r.range(-190, -40), r.range(80, 170)));
 
   const tg = new Geo();
@@ -573,19 +541,19 @@ export function build(ctx) {
 
   // ad screens on tower faces
   const names = ['bb_city', 'bb_wave', 'bb_eye', 'bb_future', 'bb_travel', 'bb_sake', 'bb_drink'];
-  const picks = [2, 8, 15, 22, 30, 36, 42];
+  const heroes = towers.filter(t => t.hero);
   const ads = [];
-  for (let i = 0; i < 7; i++) {
-    const t = towers[picks[i] % towers.length];
+  for (let i = 0; i < 5; i++) {
+    const t = heroes[(i * 2 + 1) % heroes.length];
     const rect = atlas.rects[names[i]];
     const aspect = rect.aspect, seed = r();
     let a, b, c, d, n;
     if (t.z < -36) {
-      const w = Math.min(t.w * 0.85, 40), h = w / aspect, yc = t.h * 0.55, zf = t.z + t.d / 2 + 0.3;
+      const w = Math.min(r.range(14, 22), t.w * 0.9), h = w / aspect, yc = t.h * 0.55, zf = t.z + t.d / 2 + 0.3;
       a = [t.x - w / 2, yc - h / 2, zf]; b = [t.x + w / 2, yc - h / 2, zf];
       c = [t.x + w / 2, yc + h / 2, zf]; d = [t.x - w / 2, yc + h / 2, zf]; n = [0, 0, 1];
     } else {
-      const w = Math.min(t.d * 0.85, 40), h = w / aspect, yc = t.h * 0.55, xf = t.x - t.w / 2 - 0.3;
+      const w = Math.min(r.range(14, 22), t.d * 0.9), h = w / aspect, yc = t.h * 0.55, xf = t.x - t.w / 2 - 0.3;
       a = [xf, yc - h / 2, t.z - w / 2]; b = [xf, yc - h / 2, t.z + w / 2];
       c = [xf, yc + h / 2, t.z + w / 2]; d = [xf, yc + h / 2, t.z - w / 2]; n = [-1, 0, 0];
     }
@@ -605,24 +573,11 @@ export function build(ctx) {
   const koiMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, uniforms: uniforms(),
     vertexShader: koiVert, fragmentShader: koiFrag,
-    transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
   });
   const koi = new THREE.Mesh(koiGeom, koiMat);
-  koi.scale.setScalar(0.9);
-  koi.name = 'hologram-koi'; koi.frustumCulled = false;
-
-  // rotating kanji ring around the needle tower
-  const rr = atlas.rects['n_rain'];
-  const kanjiGeom = makeKanjiRing(14, 90, 10, 10);
-  const kanjiMat = new THREE.ShaderMaterial({
-    glslVersion: THREE.GLSL3,
-    uniforms: { ...uniforms(), uRect: { value: new THREE.Vector4(rr.u0, rr.v0, rr.u1, rr.v1) } },
-    vertexShader: kanjiVert, fragmentShader: kanjiFrag,
-    transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
-  });
-  const kanji = new THREE.Mesh(kanjiGeom, kanjiMat);
-  kanji.name = 'hologram-kanji'; kanji.frustumCulled = false;
-  kanji.position.set(150, 110, -20);
+  koi.scale.setScalar(0.7);
+  koi.name = 'hologram-koi'; koi.frustumCulled = false; koi.renderOrder = 10;
 
   // flying traffic
   const trafficGeom = buildTraffic(r);
@@ -644,14 +599,14 @@ export function build(ctx) {
   const sky = new THREE.Mesh(skyGeom, skyMat);
   sky.name = 'skyline-sky'; sky.frustumCulled = false; sky.renderOrder = -1000;
 
-  const meshes = [sky, towerMesh, adMesh, koi, kanji, traffic];
+  const meshes = [sky, towerMesh, adMesh, koi, traffic];
   return {
     meshes,
     update(t, camera) {
-      const a = t * 0.05;
-      koi.position.set(118, 46 + Math.sin(a) * 5, -14 + Math.cos(a) * 14);
-      koi.rotation.set(0, Math.PI / 2 + Math.sin(a * 0.7) * 0.12, 0);
-      kanji.rotation.y = t * 0.05;
+      // slow curved swim, broadside to the final camera so the whole fish stays in frame
+      const a = t * 0.055;
+      koi.position.set(75 + Math.sin(a) * 9, 30 + Math.sin(a * 0.7) * 2.0, -45 + Math.cos(a) * 6);
+      koi.rotation.set(0, Math.PI / 2 + Math.sin(a * 0.6) * 0.18, Math.sin(a * 0.4) * 0.06);
     }
   };
 }

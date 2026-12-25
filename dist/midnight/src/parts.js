@@ -341,9 +341,9 @@ export function shopfront(ctx, k, x, w, h, opts = {}) {
   } else if (o.style === 'glass') {
     const lw = w * 0.5;
     glazedLeaf(k, x - w * 0.25, 0.06, lw, h - 0.1, o.frame, o.interior, o.emit);
-    // right leaf ajar on its hinge
-    k.push(x + hw, 0.06, -0.02, 0.5, 0, 0, 1);
-    glazedLeaf(k, -lw / 2, 0, lw, h - 0.1, o.frame, o.interior, o.emit);
+    // sliding leaf: parallel to the wall, 60% overlapped behind the left leaf, 0.05 m deeper
+    k.push(0, 0, -0.05, 0, 0, 0, 1);
+    glazedLeaf(k, x - w * 0.05, 0.06, lw, h - 0.1, o.frame, o.interior, o.emit);
     k.pop();
   } else {
     // folded leaf stacked against the jamb

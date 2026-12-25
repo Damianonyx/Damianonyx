@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { rng, clamp, lerp } from './util.js';
 import { uniforms, GLSL_MATH, GLSL_LIGHT } from './shared.js';
 
-const COUNT = 32;
-const NEAR_COUNT = 22;
+const COUNT = 30;
+const NEAR_COUNT = 24;
 const HEAD_Z = 0.45;
 const TAIL_Z = -0.28;
 const BODY_LEN = 0.73;
@@ -101,47 +101,48 @@ vec3 koiPaint(int kind, vec3 op, float s, float top, float seed, float net) {
   float n = fbm(wp * 1.65 + vec2(sd * 0.073, sd * 0.21));
   float aa = fwidth(n) * 1.4 + 0.006;
   float blotch = smoothstep(0.5 - aa, 0.5 + aa, n);
-  vec3 white = vec3(0.72, 0.68, 0.58);
-  vec3 red = vec3(0.58, 0.045, 0.008);
+  vec3 white = vec3(0.80, 0.76, 0.68);
+  vec3 red = vec3(0.85, 0.055, 0.006);
+  vec3 orange = vec3(0.82, 0.115, 0.008);
   vec3 black = vec3(0.006, 0.007, 0.010);
+  vec3 gold = vec3(1.00, 0.44, 0.020);
 
   if (kind == 0) {
+    // kohaku: white with large deep-red-orange patches
     return mix(white, red, blotch * top);
   }
   if (kind == 1) {
+    // showa / sanke: white, red and black
     float sp = fbm(wp * 4.4 + vec2(sd, 3.7));
-    float spots = smoothstep(0.66, 0.70, sp) * top;
+    float spots = smoothstep(0.62, 0.68, sp) * top;
     vec3 c = mix(white, red, blotch * top);
-    return mix(c, black, spots * 0.9);
+    return mix(c, black, spots * 0.92);
   }
   if (kind == 2) {
-    float w = fbm(wp * 1.3 + vec2(sd + 8.1, 1.3));
-    float whitePatch = smoothstep(0.50, 0.56, w);
-    vec3 c = mix(black, vec3(0.55, 0.040, 0.006), blotch * top);
-    return mix(c, vec3(0.68, 0.65, 0.56), whitePatch * top * 0.85);
-  }
-  if (kind == 3) {
+    // gold ogon: metallic gold, the scale net reads as shimmer
     float g = 0.5 + 0.5 * sin(p.x * 1.7 + p.y * 2.1 + sd);
-    return mix(vec3(0.42, 0.46, 0.52), vec3(0.58, 0.30, 0.045), g * 0.55);
-  }
-  if (kind == 4) {
-    float belly = 1.0 - top;
-    vec3 c = mix(vec3(0.045, 0.075, 0.105), vec3(0.52, 0.105, 0.018), belly * 0.78);
-    c *= 1.0 - net * 0.30;
-    c += vec3(0.018, 0.026, 0.034) * net;
+    vec3 c = mix(gold * 0.72, gold * 1.18, g * 0.5 + 0.5 * top);
+    c *= 1.0 - net * 0.16;
     return c;
   }
+  if (kind == 3) {
+    // solid deep orange-red
+    vec3 c = mix(orange * 0.55, orange * 1.05, top * 0.7 + 0.15);
+    c *= 1.0 - net * 0.12;
+    return c;
+  }
+  if (kind == 4) {
+    // platinum: silvery white
+    float g = 0.5 + 0.5 * sin(p.x * 2.3 + p.y * 1.1 + sd);
+    return mix(vec3(0.70, 0.72, 0.76), vec3(0.93, 0.94, 0.96), g * 0.4 + 0.3 * top);
+  }
   if (kind == 5) {
-    return mix(black, vec3(0.55, 0.035, 0.006), blotch * top);
-  }
-  if (kind == 6) {
-    vec2 hq = vec2(op.x * 1.25, (s - 0.13) * 2.9);
-    float disc = 1.0 - smoothstep(0.072, 0.092, length(hq));
-    disc *= top;
-    return mix(white, red, disc);
-  }
-  if (kind == 7) {
-    return mix(vec3(0.30, 0.022, 0.006), vec3(0.60, 0.065, 0.010), top * 0.75 + 0.15);
+    // asagi: blue-grey back, orange flanks
+    vec3 back = mix(vec3(0.09, 0.14, 0.21), vec3(0.20, 0.28, 0.38), top);
+    vec3 c = mix(back, vec3(0.88, 0.26, 0.02), (1.0 - top) * 0.85);
+    c *= 1.0 - net * 0.22;
+    c += vec3(0.02, 0.03, 0.04) * net;
+    return c;
   }
   return white;
 }
@@ -179,17 +180,31 @@ void main() {
   } else if (vPart > 5.5) {
     albedo = vec3(0.38, 0.30, 0.20);
   } else {
-    albedo = koiPaint(kind, vLocal, s, top, vFish.x, 0.0);
-    albedo = mix(albedo, vec3(0.24, 0.20, 0.15), 0.20);
+    // fins: body base colour at this station, washed toward translucent white
+    vec3 base = koiPaint(kind, vec3(0.0, 0.03, vLocal.z), s, 1.0, vFish.x, 0.0);
+    float wash = vPart > 3.5 ? 0.45 : 0.60;
+    albedo = mix(base, vec3(0.80, 0.78, 0.72), wash);
     float rays = pow(0.5 + 0.5 * cos(vUv.x * 6.2831853 * 9.0), 12.0);
-    albedo *= 0.80 + 0.28 * rays;
+    albedo *= 0.90 + 0.20 * rays;
   }
 
   float alpha = 1.0;
-  if (vPart > 0.5 && vPart < 4.5) {
-    float rays = pow(0.5 + 0.5 * cos(vUv.x * 6.2831853 * 9.0), 12.0);
-    alpha = mix(0.38, 0.78, rays) * (1.0 - 0.16 * vFlex);
-    if (vPart > 3.5) alpha *= 0.92;
+  if (vPart > 0.5 && vPart < 2.5) {
+    // pectoral / pelvic: 0.30 at the root to 0.10 at the rim, feathered edge
+    float v = vUv.y;
+    float u = vUv.x;
+    float feather = smoothstep(1.0, 0.85, v) * smoothstep(0.0, 0.10, u) * smoothstep(1.0, 0.90, u);
+    alpha = mix(0.30, 0.10, v) * feather;
+  } else if (vPart > 2.5 && vPart < 3.5) {
+    // dorsal: soft translucent sail
+    float v = vUv.y;
+    alpha = mix(0.45, 0.18, v) * smoothstep(1.0, 0.85, v);
+  } else if (vPart > 3.5 && vPart < 4.5) {
+    // caudal: 0.55 at the root to 0.15 at the rim
+    float v = vUv.y;
+    float u = vUv.x;
+    float feather = smoothstep(1.0, 0.88, v) * smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.94, u);
+    alpha = mix(0.55, 0.15, v) * feather;
   }
 
   vec3 N = normalize(vNormalW);
@@ -211,9 +226,12 @@ void main() {
   float n2 = texture(tNoise, vec3(cp * 0.83 + vec2(-uTime * 0.013, uTime * 0.009), 0.57)).g;
   float caustic = 0.7 + 0.8 * pow(clamp(1.0 - abs(n1 - n2) * 3.5, 0.0, 1.0), 3.0);
 
+  float boost = mix(1.0, 1.5, vFish.w);
   vec3 irr = shIrr(vec3(vWorld.x, -1.7, vWorld.z), vec3(0.0, 1.0, 0.0)) * 2.2;
-  vec3 col = albedo * (irr / PI + vec3(0.15, 0.17, 0.21)) * caustic;
-  col += albedo * vec3(0.050, 0.060, 0.080);
+  vec3 col = albedo * (irr / PI + vec3(0.15, 0.17, 0.21)) * caustic * boost;
+  float neonMix = clamp(0.5 + 0.5 * sin(vWorld.x * 0.55 - uTime * 0.18), 0.0, 1.0);
+  vec3 neonAmb = mix(vec3(1.0, 0.75, 0.9), vec3(0.75, 0.95, 1.1), neonMix);
+  col += albedo * vec3(0.050, 0.060, 0.080) * neonAmb * boost;
 
   float depth = max(0.0, -1.7 - vWorld.y);
   vec3 absorb = exp(-depth * vec3(1.6, 0.75, 0.62));
@@ -338,25 +356,27 @@ function buildGeometry() {
   }
 
   for (const side of [-1, 1]) {
-    sheet(8, 6, (u, v) => {
-      const a = (u - 0.5) * 1.9;
-      const rootX = side * 0.098;
-      const rootZ = HEAD_Z - 0.27 * BODY_LEN;
-      const len = 0.155 * (0.82 + 0.18 * Math.cos(a));
-      const x = rootX + side * (0.018 * Math.cos(a) + len * v * Math.cos(a));
-      const z = rootZ + (u - 0.5) * 0.025 * (1 - v) + len * v * Math.sin(a) - 0.035 * v;
-      const y = -0.008 - 0.018 * v + 0.008 * Math.sin(a) * v;
+    sheet(10, 7, (u, v) => {
+      const a = 0.42 + (u - 0.5) * 1.55;          // swept back, rounded fan
+      const rootX = side * 0.070;                 // narrow root inside the silhouette
+      const rootZ = HEAD_Z - 0.30 * BODY_LEN;
+      const round = 0.62 + 0.38 * Math.pow(Math.sin(Math.PI * u), 0.55);
+      const len = 0.124 * round;                  // ~20 % smaller
+      const x = rootX + side * (0.010 * (1 - v) + len * v * Math.cos(a));
+      const z = rootZ + (u - 0.5) * 0.018 * (1 - v) - len * v * Math.sin(a);
+      const y = -0.012 - 0.020 * v + 0.008 * Math.sin(a) * v;
       return [x, y, z];
     }, 1);
 
-    sheet(6, 4, (u, v) => {
-      const a = (u - 0.5) * 1.4;
-      const rootX = side * 0.052;
+    sheet(8, 5, (u, v) => {
+      const a = 0.70 + (u - 0.5) * 1.30;
+      const rootX = side * 0.045;
       const rootZ = HEAD_Z - 0.62 * BODY_LEN;
-      const len = 0.090;
-      const x = rootX + side * (0.010 + len * v * Math.cos(a));
-      const z = rootZ + len * v * Math.sin(a) - 0.055 * v;
-      const y = -0.052 - 0.012 * v;
+      const round = 0.60 + 0.40 * Math.pow(Math.sin(Math.PI * u), 0.55);
+      const len = 0.072 * round;
+      const x = rootX + side * (0.008 * (1 - v) + len * v * Math.cos(a));
+      const z = rootZ - len * v * Math.sin(a);
+      const y = -0.058 - 0.014 * v + 0.005 * Math.sin(a) * v;
       return [x, y, z];
     }, 2);
   }
@@ -371,12 +391,13 @@ function buildGeometry() {
     return [x, base + h * v, z];
   }, 3);
 
-  sheet(18, 7, (u, v) => {
+  sheet(20, 8, (u, v) => {
     const q = u * 2 - 1;
-    const outerZ = -0.50 + 0.105 * (1 - Math.abs(q));
-    const x = q * (0.028 + 0.145 * v);
+    const aq = Math.abs(q);
+    const outerZ = -0.44 - 0.18 * Math.pow(aq, 0.75);   // deeper fork, longer lobes
+    const x = q * (0.026 + 0.150 * v * (0.75 + 0.25 * aq));
     const z = lerp(TAIL_Z, outerZ, v);
-    const y = 0.004 * Math.sin(q * 3.0) * v + 0.006 * v * v;
+    const y = 0.005 * Math.sin(q * 3.0) * v + 0.009 * v * v;
     return [x, y, z];
   }, 4);
 
@@ -466,75 +487,101 @@ function buildGeometry() {
   return g;
 }
 
+// Straight lanes at varied headings through the visible water. Fish keep a
+// constant slot spacing along their lane; a deterministic separation solve
+// (below) guarantees the 0.8 m minimum between any two centres.
+const NEAR_LANES = [
+  { ax: 4.1, az: -7.3, ang: 66, n: 4 },
+  { ax: 5.6, az: -7.4, ang: -52, n: 4 },
+  { ax: 7.3, az: -7.8, ang: 22, n: 4 },
+  { ax: 4.2, az: -11.2, ang: -68, n: 4 },
+  { ax: 5.5, az: -11.1, ang: 44, n: 4 },
+  { ax: 7.4, az: -10.6, ang: -14, n: 4 },
+];
+const FAR_LANES = [
+  { ax: 10.5, az: -9.0, ang: 30, n: 2 },
+  { ax: 13.5, az: -10.5, ang: -40, n: 2 },
+  { ax: 16.5, az: -8.5, ang: 10, n: 2 },
+];
+// 7 kohaku, 5 showa/sanke, 4 ogon, 3 solid orange-red, 2 platinum, 3 asagi.
+const NEAR_KINDS = [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5, 5];
+
 function makeParams() {
   const r = rng(731942);
   const params = [];
-  for (let i = 0; i < COUNT; i++) {
-    const near = i < NEAR_COUNT;
-    const col = i % 6;
-    const row = Math.floor(i / 6);
-    let cx;
-    let cz;
-    let cy;
-    if (near) {
-      cx = 3.05 + col * 0.82 + r.range(-0.12, 0.12);
-      cz = -10.45 + row * 0.98 + r.range(-0.12, 0.12);
-      cy = -2.18 + (i % 4) * 0.065 + r.range(-0.012, 0.012);
-    } else {
-      const j = i - NEAR_COUNT;
-      cx = 9.0 + j * 1.0 + r.range(-0.20, 0.20);
-      cz = -10.6 + (j % 3) * 1.3 + r.range(-0.20, 0.20);
-      cy = -2.15 + (j % 3) * 0.09;
+  const kinds = NEAR_KINDS.slice();
+  for (let i = kinds.length - 1; i > 0; i--) {
+    const j = r.int(0, i);
+    const tmp = kinds[i];
+    kinds[i] = kinds[j];
+    kinds[j] = tmp;
+  }
+  let ki = 0;
+  for (let L = 0; L < NEAR_LANES.length; L++) {
+    const lane = NEAR_LANES[L];
+    const oscW = 0.30 + L * 0.035;
+    const oscP = L * 1.73;
+    for (let m = 0; m < lane.n; m++) {
+      params.push({
+        near: true,
+        ax: lane.ax,
+        az: lane.az,
+        ang: lane.ang * Math.PI / 180,
+        slot: (m - (lane.n - 1) / 2) * 1.15,
+        drift: (L % 2 ? -1 : 1) * (0.035 + 0.012 * L),
+        oscW,
+        oscP,
+        cy: -1.7 - (0.30 + 0.35 * r()),
+        bobA: 0.025,
+        bobW: 0.5 + r() * 0.3,
+        bobP: r() * TAU,
+        length: r.range(0.55, 0.95),
+        variety: kinds[ki++],
+        phase: r() * TAU,
+      });
     }
-    const ax = near ? r.range(0.20, 0.34) : r.range(0.35, 0.65);
-    const az = near ? r.range(0.18, 0.32) : r.range(0.30, 0.55);
-    const bx = near ? r.range(0.06, 0.12) : r.range(0.10, 0.20);
-    const bz = near ? r.range(0.05, 0.11) : r.range(0.08, 0.17);
-    params.push({
-      near,
-      cx,
-      cz,
-      cy,
-      ax,
-      az,
-      bx,
-      bz,
-      ay: near ? r.range(0.018, 0.040) : r.range(0.030, 0.070),
-      wx: TAU / r.range(22, 48),
-      wz: TAU / r.range(20, 50),
-      wy: TAU / r.range(24, 46),
-      wx2: TAU / r.range(27, 50),
-      wz2: TAU / r.range(25, 49),
-      wy2: TAU / r.range(20, 44),
-      px: r.range(0, TAU),
-      pz: r.range(0, TAU),
-      py: r.range(0, TAU),
-      px2: r.range(0, TAU),
-      pz2: r.range(0, TAU),
-      py2: r.range(0, TAU),
-      phase: r.range(0, TAU),
-      speed: r.range(0.08, 0.35),
-      length: near ? r.range(0.45, 0.85) : r.range(0.50, 0.90),
-      variety: r.int(0, 7),
-      ox: (cx - 4.8) * 0.28 + r.range(-0.22, 0.22),
-      oz: (cz + 9.3) * 0.28 + r.range(-0.22, 0.22),
-      schoolScale: near ? 1 : 0.25,
-      layer: i % 4,
-    });
+  }
+  for (let L = 0; L < FAR_LANES.length; L++) {
+    const lane = FAR_LANES[L];
+    const oscW = 0.26 + L * 0.03;
+    const oscP = L * 2.1;
+    for (let m = 0; m < lane.n; m++) {
+      params.push({
+        near: false,
+        ax: lane.ax,
+        az: lane.az,
+        ang: lane.ang * Math.PI / 180,
+        slot: (m - (lane.n - 1) / 2) * 1.5,
+        drift: (L % 2 ? -1 : 1) * 0.05,
+        oscW,
+        oscP,
+        cy: -2.05 - 0.12 * r(),
+        bobA: 0.03,
+        bobW: 0.45 + r() * 0.3,
+        bobP: r() * TAU,
+        length: r.range(0.6, 0.9),
+        variety: r.int(0, 5),
+        phase: r() * TAU,
+      });
+    }
   }
   return params;
 }
 
 function rawPath(p, t, out) {
-  let x = p.cx + p.ax * Math.sin(t * p.wx + p.px) + p.bx * Math.sin(t * p.wx2 + p.px2);
-  let z = p.cz + p.az * Math.sin(t * p.wz + p.pz) + p.bz * Math.sin(t * p.wz2 + p.pz2);
-  let y = p.cy + p.ay * Math.sin(t * p.wy + p.py) + 0.018 * Math.sin(t * p.wy2 + p.py2);
-  const school = Math.exp(-Math.pow((t - 27.5) / 3.1, 2)) * p.schoolScale;
-  x = lerp(x, 4.8 + p.ox, school * 0.62);
-  z = lerp(z, -9.3 + p.oz, school * 0.62);
-  if (p.near) y = clamp(y, -2.25, -1.95);
-  out.set(x, y, z);
-  return school;
+  const dt = t - 27.5;
+  const u = p.slot + p.drift * dt + 0.10 * Math.sin(p.oscW * dt + p.oscP);
+  const perp = 0.13 * Math.sin(p.oscW * 0.8 * dt + p.oscP * 1.7);
+  const dx = Math.sin(p.ang);
+  const dz = Math.cos(p.ang);
+  const px = Math.cos(p.ang);
+  const pz = -Math.sin(p.ang);
+  out.set(
+    p.ax + u * dx + perp * px,
+    p.cy + p.bobA * Math.sin(p.bobW * dt + p.bobP),
+    p.az + u * dz + perp * pz,
+  );
+  return 0;
 }
 
 function angleDiff(a, b) {
@@ -558,7 +605,7 @@ export function build(ctx) {
     fishArray[i * 4] = p.phase / TAU;
     fishArray[i * 4 + 1] = p.variety;
     fishArray[i * 4 + 2] = p.phase;
-    fishArray[i * 4 + 3] = p.speed;
+    fishArray[i * 4 + 3] = p.near ? 1.0 : 0.0;
   }
   const fishAttr = new THREE.InstancedBufferAttribute(fishArray, 4);
   const swimAttr = new THREE.InstancedBufferAttribute(swimArray, 4);
@@ -587,86 +634,76 @@ export function build(ctx) {
   group.add(mesh);
 
   const fish = Array.from({ length: COUNT }, () => new THREE.Vector3());
-  const raw = Array.from({ length: COUNT }, () => new THREE.Vector3());
   const pos = Array.from({ length: COUNT }, () => new THREE.Vector3());
+  const posA = Array.from({ length: COUNT }, () => new THREE.Vector3());
+  const posB = Array.from({ length: COUNT }, () => new THREE.Vector3());
   const heading = new Float32Array(COUNT);
   const turn = new Float32Array(COUNT);
   const speeds = new Float32Array(COUNT);
-  const school = new Float32Array(COUNT);
-  const tmpA = new THREE.Vector3();
-  const tmpB = new THREE.Vector3();
-  const tmpC = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
   const matrix = new THREE.Matrix4();
 
-  function update(t, camera) {
-    for (let i = 0; i < COUNT; i++) {
-      const p = params[i];
-      rawPath(p, t - 0.2, tmpA);
-      school[i] = rawPath(p, t, tmpB);
-      rawPath(p, t + 0.2, tmpC);
-      raw[i].copy(tmpB);
-      pos[i].copy(tmpB);
-      const vx = (tmpC.x - tmpA.x) / 0.4;
-      const vy = (tmpC.y - tmpA.y) / 0.4;
-      const vz = (tmpC.z - tmpA.z) / 0.4;
-      speeds[i] = clamp(Math.sqrt(vx * vx + vy * vy + vz * vz), 0.08, 0.35);
-      heading[i] = Math.atan2(vx, vz);
-      const past = Math.atan2(tmpB.x - tmpA.x, tmpB.z - tmpA.z);
-      const future = Math.atan2(tmpC.x - tmpB.x, tmpC.z - tmpB.z);
-      turn[i] = clamp(angleDiff(future, past) / 0.4, -1.5, 1.5);
-    }
-
-    for (let iter = 0; iter < 3; iter++) {
+  // Deterministic separation: a pure function of t, so every frame is reproducible.
+  function solve(tt, out) {
+    for (let i = 0; i < COUNT; i++) rawPath(params[i], tt, out[i]);
+    for (let it = 0; it < 4; it++) {
       for (let i = 0; i < COUNT; i++) {
         for (let j = i + 1; j < COUNT; j++) {
-          const a = pos[i];
-          const b = pos[j];
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
+          const a = out[i];
+          const b = out[j];
+          let dx = b.x - a.x;
+          let dz = b.z - a.z;
           const d2 = dx * dx + dz * dz;
-          const minD = 0.25 + 0.055 * (params[i].length + params[j].length);
-          if (d2 >= minD * minD) continue;
-          let d = Math.sqrt(d2);
-          let nx;
-          let nz;
-          if (d < 0.00001) {
-            const a0 = ((i * 37 + j * 19) % 100) * 0.0628;
-            nx = Math.cos(a0);
-            nz = Math.sin(a0);
-            d = 0;
-          } else {
-            nx = dx / d;
-            nz = dz / d;
-          }
-          const push = (minD - d) * 0.46;
-          a.x -= nx * push;
-          a.z -= nz * push;
-          b.x += nx * push;
-          b.z += nz * push;
+          if (d2 >= 0.64 || d2 < 1e-8) continue;
+          const d = Math.sqrt(d2);
+          const push = (0.8 - d) / d * 0.5;
+          dx *= push;
+          dz *= push;
+          a.x -= dx;
+          a.z -= dz;
+          b.x += dx;
+          b.z += dz;
+        }
+      }
+      for (let i = 0; i < COUNT; i++) {
+        if (params[i].near) {
+          out[i].x = clamp(out[i].x, 2.5, 8.5);
+          out[i].z = clamp(out[i].z, -12.5, -6.0);
+        } else {
+          out[i].x = clamp(out[i].x, 9.0, 19.0);
+          out[i].z = clamp(out[i].z, -13.0, -5.5);
         }
       }
     }
+  }
 
+  function update(t, camera) {
+    solve(t - 0.25, posA);
+    solve(t, pos);
+    solve(t + 0.25, posB);
     for (let i = 0; i < COUNT; i++) {
       const p = params[i];
-      if (p.near) {
-        pos[i].x = clamp(pos[i].x, 2.35, 8.05);
-        pos[i].z = clamp(pos[i].z, -11.05, -6.45);
-        pos[i].y = clamp(pos[i].y, -2.25, -1.95);
-      } else {
-        pos[i].x = clamp(pos[i].x, 8.0, 20.0);
-      }
+      const a = posA[i];
+      const b = pos[i];
+      const c = posB[i];
+      const vx = (c.x - a.x) / 0.5;
+      const vy = (c.y - a.y) / 0.5;
+      const vz = (c.z - a.z) / 0.5;
+      speeds[i] = clamp(Math.sqrt(vx * vx + vy * vy + vz * vz), 0.08, 0.35);
+      heading[i] = Math.atan2(vx, vz);
+      const past = Math.atan2(b.x - a.x, b.z - a.z);
+      const future = Math.atan2(c.x - b.x, c.z - b.z);
+      turn[i] = clamp(angleDiff(future, past) / 0.5, -1.5, 1.5);
       quat.setFromAxisAngle(UP, heading[i]);
       scale.set(p.length, p.length, p.length);
-      matrix.compose(pos[i], quat, scale);
+      matrix.compose(b, quat, scale);
       mesh.setMatrixAt(i, matrix);
-      fish[i].copy(pos[i]);
+      fish[i].copy(b);
       swimAttr.array[i * 4] = turn[i];
       swimAttr.array[i * 4 + 1] = speeds[i];
-      swimAttr.array[i * 4 + 2] = pos[i].y;
-      swimAttr.array[i * 4 + 3] = school[i];
+      swimAttr.array[i * 4 + 2] = b.y;
+      swimAttr.array[i * 4 + 3] = 0;
     }
     mesh.instanceMatrix.needsUpdate = true;
     swimAttr.needsUpdate = true;

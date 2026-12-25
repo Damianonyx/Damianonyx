@@ -52,7 +52,7 @@ function cable(k, a, b, sag, r, seg = 12) {
 
 // catenary string of small paper lanterns across the alley
 function lanternString(ctx, k, x0, x1, y, z, n, sag, o = {}) {
-  const r = o.r ?? 0.12, h = o.h ?? 0.3, emit = o.emit ?? 2.0, tint = o.tint ?? '#ffd9a0';
+  const r = o.r ?? 0.12, h = o.h ?? 0.3, emit = o.emit ?? 7.5, tint = o.tint ?? '#ffc27a';
   const pts = [];
   for (let i = 0; i <= 16; i++) {
     const t = i / 16;
@@ -76,7 +76,7 @@ function lanternString(ctx, k, x0, x1, y, z, n, sag, o = {}) {
       k.cyl(0, -0.22, 0, 0.03, 0.03, 0.02, 6);
       k.cyl(0, -0.22 - h, 0, 0.03, 0.03, 0.02, 6);
     });
-    ctx.rig.add({ pos: k.toWorld(lx, ly - 0.22 - h / 2, z), color: tint, power: o.power ?? 0.35, size: 0.12, key: o.key ?? 0.3, flick: o.flick ?? 4 });
+    ctx.rig.add({ pos: k.toWorld(lx, ly - 0.22 - h / 2, z), color: tint, power: o.power ?? 1.3, size: 0.12, key: o.key ?? 0.3, flick: o.flick ?? 4 });
   }
 }
 
@@ -137,6 +137,55 @@ function karahafu(k, x, y, w, h, depth) {
   k.pop();
 }
 
+// standing A-frame light box, both faces lit, on small feet
+function lightBox(ctx, k, x, z, name, tint, ry = 0) {
+  k.at(x, 0, z, ry, () => {
+    k.surf('metal', '#2a2a2c', { wet: 0.6 });
+    k.box(-0.2, 0.03, 0, 0.06, 0.06, 0.5);
+    k.box(0.2, 0.03, 0, 0.06, 0.06, 0.5);
+    k.box(-0.24, 0.55, 0, 0.04, 1.1, 0.04);
+    k.box(0.24, 0.55, 0, 0.04, 1.1, 0.04);
+    k.box(0, 1.1, 0, 0.52, 0.04, 0.04);
+    k.box(0, 0.06, 0, 0.52, 0.04, 0.04);
+    k.box(0, 0.58, -0.05, 0.46, 1.0, 0.02);
+    k.sign(name, 0, 0.58, 0.03, 0.42, 0.95, 0, { emit: 3.5, lit: false });
+    k.sign(name, 0, 0.58, -0.03, 0.42, 0.95, Math.PI, { emit: 3.5, lit: false });
+  });
+  ctx.rig.add({ pos: k.toWorld(x, 0.6, z + 0.2), color: tint, power: 2, size: 0.2, key: 0.5 });
+}
+
+// folded convenience umbrellas leaning in a stand
+function umbrellaStand(k, x, z) {
+  k.at(x, 0, z, 0, () => {
+    k.surf('metal', '#2a2a2c', { wet: 0.6 });
+    k.cyl(0, 0, 0, 0.18, 0.16, 0.45, 12);
+    const tints = ['#c83030', '#2a6ac8', '#e8e0d0'];
+    for (let i = 0; i < 3; i++) {
+      const a = i / 3 * Math.PI * 2 + 0.4;
+      k.push(Math.cos(a) * 0.08, 0.4, Math.sin(a) * 0.08, 0, 0, 0.12 * (i - 1));
+      k.surf('plain', '#1a1a1a');
+      k.cyl(0, 0, 0, 0.012, 0.012, 0.85, 6);
+      k.surf('plain', tints[i], { emit: 0.15, wet: 0.5 });
+      k.lathe([[0.02, 0], [0.05, 0.1], [0.03, 0.3], [0.01, 0.4]], 0, 0.45, 0, 8);
+      k.pop();
+    }
+  });
+}
+
+// stack of plastic beer crates
+function crateStack(k, x, z, n, seed) {
+  const r = rng(seed);
+  k.at(x, 0, z, r.range(-0.2, 0.2), () => {
+    for (let i = 0; i < n; i++) {
+      const y = 0.16 * i;
+      k.surf('plain', i % 2 ? '#c8a020' : '#b03028', { wet: 0.5 });
+      k.box(0, y + 0.08, 0, 0.4, 0.16, 0.3);
+      k.surf('plain', '#1a1a1a');
+      for (let j = 0; j < 3; j++) k.box(-0.12 + j * 0.12, y + 0.08, 0.151, 0.03, 0.12, 0.005);
+    }
+  });
+}
+
 export function build(ctx) {
   const kLN = new Kit(), kLF = new Kit(), kR = new Kit(), kO = new Kit();
   const mat = cityMaterial();
@@ -151,10 +200,11 @@ export function build(ctx) {
       { x: 1.2, y: 3.7, w: 1.0, h: 1.3 }
     ];
     P.wall(k, w, 0, h, holes, { surf: 'wood', tint: '#4e4034', wet: 0.6 });
-    P.shopfront(ctx, k, 0, 3.4, 2.5, { interior: 'in_izakaya', emit: 1.8, style: 'lattice', open: 0.5, light: true });
+    P.shopfront(ctx, k, 0, 3.4, 2.5, { interior: 'in_izakaya', emit: 4.32, style: 'lattice', open: 0.5, light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffb066', 4.5, 0.3);
     P.eave(k, 0, 2.75, w, 0.9, { tint: '#3a2f26', slope: 0.3, rafters: true, gutter: true, pipe: 0 });
     P.noren(ctx, k, 'noren_sake', 0, 2.55, 3.2, 0.7, { panels: 5, z: 0.14, sway: 0.03 });
-    P.lanterns(ctx, k, 'l_red', -1.6, 1.6, 2.5, 0.5, 4, { r: 0.15, h: 0.38, emit: 2.4, flick: 4, power: 0.8, key: 0.5 });
+    P.lanterns(ctx, k, 'l_red', -1.6, 1.6, 2.5, 0.5, 4, { r: 0.15, h: 0.38, emit: 4.8, flick: 4, power: 1.6, key: 0.5 });
     P.projectingSign(ctx, k, 'n_izakaya', 1.8, 4.6, 2.4, { emit: 5, z: 0.4, key: 1 });
     P.windowUnit(ctx, k, -1.2, 3.7, 1.0, 1.3, { glow: 'win_curtain', emit: 1.0, style: 'sliding', light: false });
     P.windowUnit(ctx, k, 1.2, 3.7, 1.0, 1.3, { glow: 'win_curtain', emit: 0.9, style: 'sliding', light: false });
@@ -189,6 +239,10 @@ export function build(ctx) {
     P.acUnit(k, -1.4, 7.4, 0.32, { s: 0.9 });
     P.acUnit(k, 1.4, 10.4, 0.32, { s: 1 });
     P.pipes(k, 1.7, 0, h, { n: 3, seed: 102 });
+    P.wallSign(ctx, k, 'bb_drink', -0.7, 2.5, 1.8, { emit: 3.5, lit: false, key: 0.5 });
+    lamp(ctx, k, -0.7, 2.5, 0.5, '#27d7ff', 2.5, 0.3, 0.5);
+    P.projectingSign(ctx, k, 'n_mahjong', 1.0, 3.3, 1.5, { emit: 6, z: 0.4, key: 1 });
+    crateStack(k, 1.6, 0.5, 4, 71);
   });
 
   // L3 kissaten 月光: brick ground, tile above
@@ -199,7 +253,8 @@ export function build(ctx) {
     for (const y of ys) for (const x of [-0.9, 0.9]) holes.push({ x, y, w: 0.9, h: 1.2 });
     P.wall(k, w, 0, 3.0, holes.filter(o => o.y < 3.0), { surf: 'brick', tint: '#7a5a4a', wet: 0.6 });
     P.wall(k, w, 3.0, h, holes.filter(o => o.y >= 3.0), { surf: 'tile', tint: '#8a8f8a', wet: 0.5 });
-    P.shopfront(ctx, k, 0, 3.0, 2.4, { interior: 'in_tea', emit: 1.3, style: 'glass', light: true });
+    P.shopfront(ctx, k, 0, 3.0, 2.4, { interior: 'in_tea', emit: 3.12, style: 'glass', light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffc890', 4.5, 0.3);
     P.awning(k, 0, 2.6, 3.4, 0.9, { tint: '#1f3a2a', stripes: null });
     P.projectingSign(ctx, k, 'n_kissa', 1.5, 4.7, 2.7, { emit: 4, z: 0.4, key: 1 });
     P.wallSign(ctx, k, 'b_photo', -0.8, 6.5, 1.2, { emit: 1.5, lit: true, key: 0.5 });
@@ -207,6 +262,11 @@ export function build(ctx) {
       P.windowUnit(ctx, k, x, y, 0.9, 1.2, { glow: 'win_curtain', emit: 1.0, style: 'sliding', light: false });
     P.clutterLow(k, -1.8, 1.8, { seed: 103, z: 0.4, density: 0.6 });
     P.pipes(k, -1.7, 0, h, { n: 2, seed: 103 });
+    P.wallSign(ctx, k, 'bb_travel', 0.7, 2.5, 2.0, { emit: 3.5, lit: false, key: 0.5 });
+    lamp(ctx, k, 0.7, 2.5, 0.5, '#ff2e7e', 2.5, 0.3, 0.5);
+    P.projectingSign(ctx, k, 'n_sake', -1.2, 3.3, 1.6, { emit: 6, z: 0.4, key: 1 });
+    lightBox(ctx, k, -1.6, 0.55, 'n_open', '#27d7ff');
+    umbrellaStand(k, 1.9, 0.5);
   });
 
   // ---- LEFT FAR --------------------------------------------------------
@@ -216,7 +276,8 @@ export function build(ctx) {
     const holes = [{ x: 0, y: 0, w: 3.6, h: 2.8 }];
     for (let f = 0; f < 5; f++) { const y = 3.6 + f * 3.0; for (const x of [-1.4, 0, 1.4]) holes.push({ x, y, w: 0.8, h: 1.1 }); }
     P.wall(k, w, 0, h, holes, { surf: 'panel', tint: '#464b56', wet: 0.7 });
-    P.shopfront(ctx, k, 0, 3.6, 2.8, { interior: 'in_arcade', emit: 3, style: 'glass', light: true });
+    P.shopfront(ctx, k, 0, 3.6, 2.8, { interior: 'in_arcade', emit: 7.2, style: 'glass', light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#8ad0ff', 4.5, 0.3);
     P.wallSign(ctx, k, 'n_24', 0, 3.2, 0.8, { emit: 3, lit: false, key: 0.5 });
     P.projectingSign(ctx, k, 'n_karaoke', -1.8, 5.8, 3.2, { emit: 6, z: 0.45, key: 2 });
     P.wallSign(ctx, k, 'bb_sake', 1.2, 6.4, 1.7, { emit: 2.4, flick: 7, key: 1, lit: false });
@@ -231,6 +292,8 @@ export function build(ctx) {
     P.acUnit(k, 1.8, 4.6, 0.32, { s: 1 });
     P.acUnit(k, -1.8, 10.6, 0.32, { s: 1 });
     P.pipes(k, 2.0, 0, h, { n: 3, seed: 104 });
+    P.projectingSign(ctx, k, 'n_dango', 1.6, 3.4, 1.4, { emit: 7, z: 0.45, key: 2 });
+    P.projectingSign(ctx, k, 'n_open', -1.5, 2.6, 1.0, { emit: 5, z: 0.35, key: 1 });
     P.balcony(k, 0, 9.6, 3.0, { depth: 0.7, laundry: true, seed: 104 });
   });
 
@@ -239,15 +302,19 @@ export function build(ctx) {
     P.body(k, w, h, D, { surf: 'wood', tint: '#6a5a44', roof: 'tiled', parapet: 0.4, clutter: true, seed: 105 });
     const holes = [{ x: 0, y: 0, w: 3.2, h: 2.4 }, { x: 0, y: 3.7, w: 1.6, h: 1.3 }];
     P.wall(k, w, 0, h, holes, { surf: 'wood', tint: '#5e4e3a', wet: 0.6 });
-    P.shopfront(ctx, k, 0, 3.2, 2.4, { interior: 'in_books', emit: 1.4, style: 'lattice', open: 0.4, light: true });
+    P.shopfront(ctx, k, 0, 3.2, 2.4, { interior: 'in_books', emit: 3.36, style: 'lattice', open: 0.4, light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffb066', 4.5, 0.3);
     P.wallSign(ctx, k, 'w_kosho', 0, 2.9, 2.4, { emit: 1.2, lit: true, spots: 3, key: 0.5 });
     P.eave(k, 0, 2.7, w, 0.8, { tint: '#3a2f26', slope: 0.3, rafters: true, gutter: true, pipe: 0 });
     P.windowUnit(ctx, k, 0, 3.7, 1.6, 1.3, { glow: 'win_shoji', emit: 0.8, style: 'lattice', light: false });
-    P.lanterns(ctx, k, 'l_plain', 1.6, 1.6, 2.5, 0.4, 1, { r: 0.13, h: 0.34, emit: 2.0, flick: 4, power: 0.6, key: 0.4 });
+    P.lanterns(ctx, k, 'l_plain', 1.6, 1.6, 2.5, 0.4, 1, { r: 0.13, h: 0.34, emit: 4.0, flick: 4, power: 1.2, key: 0.4 });
     bookCart(k, 1.8, 0.45, 0.3);
     bookCart(k, -1.9, 0.45, -0.2);
     P.clutterLow(k, -2.0, 2.0, { seed: 105, z: 0.4, density: 0.7 });
     P.pipes(k, -2.0, 0, h, { n: 2, seed: 105 });
+    P.projectingSign(ctx, k, 'n_sushi', 1.9, 3.3, 1.5, { emit: 6, z: 0.4, key: 1 });
+    P.projectingSign(ctx, k, 'n_arrow', -1.9, 2.4, 1.0, { emit: 5, z: 0.35, key: 1 });
+    lightBox(ctx, k, 0.9, 0.7, 'b_books', '#ffb066');
   });
 
   // L6 銭湯: tiled bathhouse with chimney and curved gable
@@ -255,7 +322,8 @@ export function build(ctx) {
     P.body(k, w, h, D, { surf: 'tile', tint: '#7a8a8a', roof: 'flat', parapet: 0.4, clutter: true, seed: 106 });
     const holes = [{ x: 0, y: 0, w: 3.4, h: 2.4 }];
     P.wall(k, w, 0, h, holes, { surf: 'tile', tint: '#7a8a8a', wet: 0.7 });
-    P.shopfront(ctx, k, 0, 3.4, 2.4, { interior: 'in_kitchen', emit: 0.8, style: 'lattice', open: 0.3, light: true });
+    P.shopfront(ctx, k, 0, 3.4, 2.4, { interior: 'in_kitchen', emit: 1.92, style: 'lattice', open: 0.3, light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffb066', 4.5, 0.3);
     P.wallSign(ctx, k, 'w_yu', 0, 3.0, 2.6, { emit: 1.5, lit: true, spots: 3, key: 0.5 });
     P.noren(ctx, k, 'noren_yu', 0, 2.5, 3.2, 0.7, { panels: 5, z: 0.14 });
     P.wallSign(ctx, k, 'n_onsen', 1.6, 4.5, 0.8, { emit: 2, lit: false, key: 0.5 });
@@ -265,6 +333,8 @@ export function build(ctx) {
     k.cyl(1.2, h, -3, 0.25, 0.2, 3.5, 10);
     k.cyl(1.2, h + 3.5, -3, 0.3, 0.3, 0.15, 10);
     P.pipes(k, -1.8, 0, h, { n: 2, seed: 106 });
+    P.projectingSign(ctx, k, 'b_shichi', -1.9, 3.6, 1.3, { emit: 6, z: 0.4, key: 1 });
+    lightBox(ctx, k, -1.8, 0.6, 'b_curry', '#7dff5a');
     P.acUnit(k, 1.6, 5.0, 0.32, { s: 0.9 });
   });
 
@@ -275,7 +345,8 @@ export function build(ctx) {
     const up = [{ x: 0, y: 3.8, w: 1.0, h: 1.2 }];
     P.wall(k, w, 0, 3.0, low, { surf: 'plaster', tint: '#9a9a92', wet: 0.6 });
     P.wall(k, w, 3.0, h, up, { surf: 'corrugated', tint: '#8a8f92', wet: 0.5 });
-    P.shopfront(ctx, k, -0.6, 2.4, 2.2, { interior: 'in_izakaya', emit: 1.0, style: 'glass', light: true });
+    P.shopfront(ctx, k, -0.6, 2.4, 2.2, { interior: 'in_izakaya', emit: 2.4, style: 'glass', light: true });
+    lamp(ctx, k, -0.6, 1.7, 0.6, '#ffb066', 4.5, 0.3);
     k.surf('woodfine', '#2a1a10');
     k.box(1.2, 1.1, -0.05, 0.9, 2.2, 0.06);
     k.surf('plain', '#ffd9a0', { emit: 0.6 });
@@ -298,11 +369,27 @@ export function build(ctx) {
     const holes = [{ x: 1.2, y: 0, w: 1.0, h: 2.4 }];
     for (let f = 0; f < 4; f++) { const y = 3.6 + f * 3.0; for (const x of [-1.2, 0, 1.2]) holes.push({ x, y, w: 0.8, h: 1.1 }); }
     P.wall(k, w, 0, h, holes, { surf: 'concrete', tint: '#626266', wet: 0.6 });
-    k.surf('plain', '#ff2e7e', { emit: 2.5 });
-    k.box(1.2, 1.2, -0.35, 0.9, 2.2, 0.05);
-    k.surf('metal', '#3a3a3c');
-    k.box(1.2, 0.05, 0.1, 1.1, 0.1, 0.5);
-    lamp(ctx, k, 1.2, 1.5, 0.2, '#ff2e7e', 1.5, 0.2);
+    // pink stair entrance: 6 steps up to a recessed door, pink tube on the jambs
+    k.surf('concrete', '#3a3a3e', { wet: 0.7 });
+    for (let i = 0; i < 6; i++) {
+      const sy = 0.18 * (i + 1);
+      k.box(1.2, sy - 0.09, -0.05 - i * 0.22, 1.0, 0.18, 0.24);
+    }
+    k.surf('tile', '#2a2a30', { wet: 0.6 });
+    k.box(0.68, 1.2, -1.0, 0.06, 2.4, 1.0);
+    k.box(1.72, 1.2, -1.0, 0.06, 2.4, 1.0);
+    k.box(1.2, 2.42, -1.0, 1.1, 0.06, 1.0);
+    k.surf('plain', '#ffb0d0', { emit: 1.4 });
+    k.box(1.2, 1.2, -1.4, 0.9, 2.2, 0.03);
+    k.surf('metal', '#1a1a1e');
+    k.box(0.72, 1.2, -1.38, 0.06, 2.26, 0.04);
+    k.box(1.68, 1.2, -1.38, 0.06, 2.26, 0.04);
+    k.box(1.2, 2.3, -1.38, 1.02, 0.06, 0.04);
+    k.box(1.2, 0.1, -1.38, 1.02, 0.06, 0.04);
+    k.surf('plain', '#ff2e7e', { emit: 6 });
+    k.cyl(0.66, 0, 0.05, 0.015, 0.015, 2.4, 8);
+    k.cyl(1.74, 0, 0.05, 0.015, 0.015, 2.4, 8);
+    lamp(ctx, k, 1.2, 1.4, 0.3, '#ff2e7e', 3, 0.25, 1);
     P.wallSign(ctx, k, 'b_floors', 1.2, 2.8, 0.9, { emit: 1.5, lit: false, key: 0.5 });
     P.projectingSign(ctx, k, 'b_snack', -1.5, 3.2, 1.2, { emit: 4, z: 0.4, key: 1 });
     P.projectingSign(ctx, k, 'n_bar', -1.5, 4.6, 1.6, { emit: 5, z: 0.4, key: 1 });
@@ -313,6 +400,8 @@ export function build(ctx) {
     }}
     P.acUnit(k, 1.6, 5.0, 0.32, { s: 1 });
     P.pipes(k, -1.8, 0, h, { n: 3, seed: 201 });
+    P.projectingSign(ctx, k, 'b_parking', -0.2, 2.2, 1.1, { emit: 6, z: 0.4, key: 1 });
+    P.projectingSign(ctx, k, 'n_gokuraku', 0.4, 3.7, 1.2, { emit: 7, z: 0.45, key: 2 });
   });
 
   // R2 pharmacy: half-lowered shutter, cold fluorescent
@@ -336,6 +425,10 @@ export function build(ctx) {
       P.windowUnit(ctx, k, x, y, 0.9, 1.2, { glow: 'win_curtain', emit: 1.0, style: 'sliding', light: false });
     P.acUnit(k, -1.5, 5.0, 0.32, { s: 1 });
     P.pipes(k, 1.7, 0, h, { n: 2, seed: 202 });
+    P.wallSign(ctx, k, 'bb_future', -0.9, 2.5, 1.8, { emit: 3.5, lit: false, key: 0.5 });
+    lamp(ctx, k, -0.9, 2.5, 0.5, '#8a5aff', 2.5, 0.3, 0.5);
+    P.projectingSign(ctx, k, 'b_dental', 0.9, 3.3, 1.4, { emit: 6, z: 0.4, key: 1 });
+    lightBox(ctx, k, -1.8, 0.55, 'b_dental', '#27d7ff');
   });
 
   // R3 焼鳥: open warm shopfront, lanterns, standing menu
@@ -343,10 +436,11 @@ export function build(ctx) {
     P.body(k, w, h, D, { surf: 'wood', tint: '#5e4a36', roof: 'tiled', parapet: 0.4, clutter: true, seed: 203 });
     const holes = [{ x: 0, y: 0, w: 3.4, h: 2.5 }];
     P.wall(k, w, 0, h, holes, { surf: 'wood', tint: '#54422e', wet: 0.6 });
-    P.shopfront(ctx, k, 0, 3.4, 2.5, { interior: 'in_izakaya', emit: 2, style: 'open', open: 0.6, light: true });
+    P.shopfront(ctx, k, 0, 3.4, 2.5, { interior: 'in_izakaya', emit: 4.8, style: 'open', open: 0.6, light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffb066', 4.5, 0.3);
     P.eave(k, 0, 2.7, w, 0.85, { tint: '#3a2f26', slope: 0.3, rafters: true, gutter: true, pipe: 0 });
     P.projectingSign(ctx, k, 'n_yakitori', -1.6, 4.5, 2.0, { emit: 5, z: 0.4, key: 1 });
-    P.lanterns(ctx, k, 'l_sake', -1.6, 1.6, 2.5, 0.5, 5, { r: 0.14, h: 0.36, emit: 2.4, flick: 4, power: 0.7, key: 0.5 });
+    P.lanterns(ctx, k, 'l_sake', -1.6, 1.6, 2.5, 0.5, 5, { r: 0.14, h: 0.36, emit: 4.8, flick: 4, power: 1.4, key: 0.5 });
     k.at(1.8, 0, 0.5, 0.2, () => {
       k.surf('woodfine', '#3a2a1a');
       k.push(0, 0.5, 0, 0, 0, 0.18); k.box(0, 0, 0, 0.5, 1.0, 0.03); k.pop();
@@ -355,6 +449,11 @@ export function build(ctx) {
     });
     P.clutterLow(k, -2.0, 2.0, { seed: 203, z: 0.4, density: 0.9 });
     P.pipes(k, 1.8, 0, h, { n: 2, seed: 203 });
+    P.wallSign(ctx, k, 'bb_city', 0.9, 2.5, 2.0, { emit: 3.5, lit: false, key: 0.5 });
+    lamp(ctx, k, 0.9, 2.5, 0.5, '#27d7ff', 2.5, 0.3, 0.5);
+    P.projectingSign(ctx, k, 'b_books', 1.5, 3.5, 1.4, { emit: 6, z: 0.4, key: 1 });
+    P.projectingSign(ctx, k, 'n_yokocho', -0.2, 3.6, 1.2, { emit: 7, z: 0.45, key: 2 });
+    lightBox(ctx, k, -1.9, 0.55, 'n_sushi', '#27d7ff');
   });
 
   // R4 hotel 夢: 7-storey tile front, blue-violet entrance
@@ -363,11 +462,37 @@ export function build(ctx) {
     const holes = [{ x: 0, y: 0, w: 1.6, h: 2.6 }];
     for (let f = 0; f < 6; f++) { const y = 3.4 + f * 3.0; for (const x of [-1.2, 0, 1.2]) holes.push({ x, y, w: 0.6, h: 0.9 }); }
     P.wall(k, w, 0, h, holes, { surf: 'tile', tint: '#52626a', wet: 0.7 });
-    k.surf('plain', '#6a4aff', { emit: 2.0 });
-    k.box(0, 1.3, -0.5, 1.4, 2.4, 0.05);
-    lamp(ctx, k, 0, 1.5, 0.2, '#6a4aff', 1.5, 0.2);
+    // hotel entrance: recessed tiled vestibule, frosted door, violet tube curtain
+    k.surf('tile', '#2a2a32', { wet: 0.7 });
+    k.box(-0.82, 1.3, -0.25, 0.06, 2.6, 0.5);
+    k.box(0.82, 1.3, -0.25, 0.06, 2.6, 0.5);
+    k.box(0, 2.62, -0.25, 1.7, 0.06, 0.5);
+    k.box(0, 0.02, -0.25, 1.7, 0.04, 0.5);
+    k.surf('metal', '#1a1a20', { wet: 0.5 });
+    k.box(-0.63, 1.15, -0.40, 0.06, 2.3, 0.06);
+    k.box(0.63, 1.15, -0.40, 0.06, 2.3, 0.06);
+    k.box(0, 2.28, -0.40, 1.32, 0.06, 0.06);
+    k.box(0, 0.03, -0.40, 1.32, 0.06, 0.06);
+    k.surf('plain', '#c9b8ff', { emit: 1.6, wet: 0.3 });
+    k.box(0, 1.15, -0.42, 1.2, 2.2, 0.02);
+    k.surf('metal', '#d8d8e0', { wet: 0.4 });
+    k.cyl(0.42, 0.7, -0.36, 0.015, 0.015, 0.9, 8);
+    k.surf('plain', '#8a5aff', { emit: 6 });
+    k.cyl(-0.84, 0, 0.06, 0.015, 0.015, 2.6, 8);
+    k.cyl(0.84, 0, 0.06, 0.015, 0.015, 2.6, 8);
+    k.push(0.84, 2.64, 0.06, 0, 0, Math.PI / 2);
+    k.cyl(0, 0, 0, 0.015, 0.015, 1.68, 8);
+    k.pop();
+    k.surf('plain', '#3a2a1a', { wet: 0.5 });
+    k.cyl(1.15, 0, 0.35, 0.14, 0.11, 0.3, 10);
+    k.surf('plain', '#2a4a2a', { wet: 0.4 });
+    k.sphere(1.15, 0.5, 0.35, 0.22, 8, 1.2);
+    k.surf('metal', '#1a1a20');
+    k.box(-1.15, 1.5, 0.08, 0.4, 0.6, 0.04);
+    k.sign('m_hours', -1.15, 1.5, 0.11, 0.36, 0.54, 0, { emit: 2, lit: false });
+    lamp(ctx, k, 0, 1.5, 0.3, '#8a5aff', 3, 0.25, 1);
     k.surf('metal', '#3a3a40');
-    k.box(0, 2.7, 0.3, 1.8, 0.08, 0.6);
+    k.box(0, 2.75, 0.3, 1.8, 0.08, 0.6);
     P.projectingSign(ctx, k, 'n_hotel', -1.6, 6.2, 3.6, { emit: 6, z: 0.45, key: 2 });
     let i = 0;
     for (let f = 0; f < 6; f++) { const y = 3.4 + f * 3.0; for (const x of [-1.2, 0, 1.2]) {
@@ -376,6 +501,10 @@ export function build(ctx) {
     }}
     P.acUnit(k, 1.6, 5.0, 0.32, { s: 0.9 });
     P.pipes(k, -1.7, 0, h, { n: 3, seed: 204 });
+    P.wallSign(ctx, k, 'bb_eye', -0.9, 2.5, 1.6, { emit: 3.5, lit: false, key: 0.5 });
+    lamp(ctx, k, -0.9, 2.5, 0.5, '#7dff5a', 2.5, 0.3, 0.5);
+    P.projectingSign(ctx, k, 'b_hair', 1.2, 3.4, 1.6, { emit: 6, z: 0.4, key: 1 });
+    crateStack(k, -1.7, 0.5, 3, 72);
   });
 
   // R5 和傘 しぐれ: umbrella shop with two open paper umbrellas
@@ -383,13 +512,16 @@ export function build(ctx) {
     P.body(k, w, h, D, { surf: 'wood', tint: '#6a5a44', roof: 'tiled', parapet: 0.4, clutter: true, seed: 205 });
     const holes = [{ x: 0, y: 0, w: 2.6, h: 2.4 }];
     P.wall(k, w, 0, h, holes, { surf: 'wood', tint: '#5e4e3a', wet: 0.6 });
-    P.shopfront(ctx, k, 0, 2.6, 2.4, { interior: 'in_umbrella', emit: 1.4, style: 'glass', light: true });
+    P.shopfront(ctx, k, 0, 2.6, 2.4, { interior: 'in_umbrella', emit: 3.36, style: 'glass', light: true });
+    lamp(ctx, k, 0, 1.7, 0.6, '#ffd0a0', 4.5, 0.3);
     P.wallSign(ctx, k, 'w_kasa', 0, 2.9, 2.0, { emit: 1.3, lit: true, spots: 2, key: 0.5 });
     P.noren(ctx, k, 'noren_plain', 0, 2.5, 2.4, 0.6, { panels: 4, z: 0.12 });
     paperUmbrella(k, -1.0, 0.12, '#b03028', 0.3);
     paperUmbrella(k, 1.0, 0.12, '#e8dcc0', -0.2);
     P.clutterLow(k, -1.5, 1.5, { seed: 205, z: 0.4, density: 0.5 });
     P.pipes(k, 1.5, 0, h, { n: 2, seed: 205 });
+    P.projectingSign(ctx, k, 'b_curry', 1.5, 3.4, 1.2, { emit: 6, z: 0.4, key: 1 });
+    lightBox(ctx, k, -1.4, 0.55, 'b_hair', '#8a5aff');
   });
 
   // ---- OVERHEAD --------------------------------------------------------
@@ -411,7 +543,7 @@ export function build(ctx) {
   neon(ctx, kO, 0, 4.35, gz + 0.3, 'n_gate', 3.0, 2);
 
   // lantern strings zigzagging between the houses
-  const strings = [[26, 4.8, 7], [23, 5.2, 6], [18.5, 4.7, 8], [15, 5.4, 6], [11.5, 4.9, 7]];
+  const strings = [[26, 4.3, 7], [23, 4.6, 6], [18.5, 4.2, 8], [15, 4.8, 6], [11.5, 4.4, 7]];
   for (const [z, y, n] of strings) lanternString(ctx, kO, -3.0, 3.0, y, z, n, 0.35, { power: 0.35, key: 0.3, flick: 4 });
 
   // sagging electric cables across and along

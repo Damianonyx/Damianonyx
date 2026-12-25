@@ -21,17 +21,18 @@ import * as steamMod from './steam.js';
 const tick = () => new Promise(r => setTimeout(r));
 
 function exposureAt(t) {
-  let e = 1.7;
-  e = lerp(e, 1.3, pulse(10, 12, 18, 20, t));
-  e = lerp(e, 1.8, pulse(23, 25, 30, 32, t));
-  e = lerp(e, 1.6, pulse(38, 40, 45, 46, t));
+  let e = 1.9;
+  e = lerp(e, 1.6, pulse(10, 12, 18, 20, t));
+  e = lerp(e, 2.0, pulse(23, 25, 30, 32, t));
+  e = lerp(e, 2.1, pulse(31, 32, 45, 46, t));
   return e;
 }
 
 function fogAt(t) {
   let f = 1;
   f = lerp(f, 0.45, pulse(23, 24, 30, 31, t));
-  f = lerp(f, 0.55, pulse(38, 40, 45, 46, t));
+  f = lerp(f, 0.75, pulse(31, 32, 38, 39, t));
+  f = lerp(f, 0.42, pulse(39, 40, 45, 46, t));
   return f;
 }
 
@@ -54,7 +55,7 @@ export async function createFilm(canvas, { samples = 4, scale = 1, only = null }
   const rig = new Rig();
 
   U.tNoise.value = buildNoise();
-  U.uFogDen.value = 0.011;
+  U.uFogDen.value = 0.0095;
   await tick();
   const base = new URL('../assets/fonts', import.meta.url).href;
   await loadFonts(base);
@@ -208,7 +209,7 @@ export async function createFilm(canvas, { samples = 4, scale = 1, only = null }
     for (const u of updates) u(t, camera);
     renderer.info.reset();
 
-    if (t < 26.5 || (t > 30.5 && t < 43)) streetMirror.render(renderer, scene, camera);
+    if (t < 26.5 || t > 30.5) streetMirror.render(renderer, scene, camera);
     if (t > 18.5) canalMirror.render(renderer, scene, camera);
 
     if (t >= 22 && t < 34) {
@@ -233,10 +234,10 @@ export async function createFilm(canvas, { samples = 4, scale = 1, only = null }
       focus: L.focus,
       aperture: L.aperture,
       exposure: exposureAt(t),
-      bloom: 0.09,
+      bloom: 0.12,
       fog: fogAt(t),
       ao: 1,
-      sat: 1.06,
+      sat: 1.16,
       tint: [0.2, 0.45, 0.9],
     };
     renderer.setRenderTarget(null);

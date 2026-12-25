@@ -71,19 +71,23 @@ export function build(ctx) {
     const src = list[s];
     const kind = src.kind || (src.mist ? 'mist' : 'normal');
     const mist = kind === 'mist';
-    const hot = src.hot || kind === 'pot' ||
+    const pot = kind === 'pot';
+    const bowl = kind === 'bowl';
+    const hot = src.hot || pot || bowl ||
       (src.pos[0] > 3.15 && src.pos[2] > 3.4 && src.pos[2] < 9.4 && src.pos[1] < 3.2);
-    const pot = hot;
     const lean = src.lean !== undefined ? src.lean : 0.0;
     const rate = src.rate === undefined ? 0.5 : src.rate;
     for (let j = 0; j < PER; j++) {
-      const life = mist ? 16 + r() * 8 : clamp(26 / Math.max(rate, 0.5), 3, 12) * (0.85 + r() * 0.3);
+      const life = mist ? 16 + r() * 8 :
+        (pot ? 4.5 + r() * 2.5 : (bowl ? 2.6 + r() * 1.4 : clamp(26 / Math.max(rate, 0.5), 3, 12) * (0.85 + r() * 0.3)));
       const offset = (j + r() * 0.85) / PER;
       const rise = src.rise !== undefined ? src.rise :
-        (mist ? 0.015 + r() * 0.02 : (kind === 'grate' ? 0.22 + r() * 0.18 : (pot ? 1.15 + r() * 0.45 : 0.5 + r() * 0.4)));
-      const expand = mist ? 1.2 + r() * 0.6 : 4.2 + r() * 1.2;
+        (mist ? 0.015 + r() * 0.02 : (kind === 'grate' ? 0.22 + r() * 0.18 :
+          (pot ? 0.55 + r() * 0.20 : (bowl ? 0.22 + r() * 0.10 : 0.5 + r() * 0.4))));
+      const expand = mist ? 1.2 + r() * 0.6 :
+        (pot ? 1.3 + r() * 0.4 : (bowl ? 1.6 + r() * 0.5 : 4.2 + r() * 1.2));
       const opacity = src.opacity !== undefined ? src.opacity :
-        (mist ? 0.0036 + r() * 0.0028 : (pot ? 0.16 + r() * 0.10 : 0.10 + r() * 0.10));
+        (mist ? 0.0036 + r() * 0.0028 : (pot ? 0.55 + r() * 0.25 : (bowl ? 0.15 + r() * 0.075 : 0.10 + r() * 0.10)));
       const drift = mist ? 0.08 + r() * 0.16 : 0.02 + r() * 0.05;
       aPos[n * 4] = src.pos[0];
       aPos[n * 4 + 1] = src.pos[1];
@@ -134,7 +138,7 @@ out vec3 vLight;
 out vec3 vWorld;
 out vec4 vStyle2;
 vec3 steamLight(vec3 p, float hot) {
-  vec3 col = volAvg(p) * 3.0 * 0.9;
+  vec3 col = volAvg(p) * 3.0 * 1.2;
   vec3 dv = uCam - p;
   vec3 n = dv * inversesqrt(max(dot(dv, dv), 0.000001));
   for (int i = 0; i < 8; i++) {
@@ -149,6 +153,7 @@ vec3 steamLight(vec3 p, float hot) {
     col += uKeyCol[i] * wrap / (d2 + rad * rad) * 0.10;
   }
   if (hot > 0.5) {
+    col += vec3(0.10, 0.075, 0.05);
     vec3 lp = vec3(3.1, 1.7, 6.4) - p;
     float ld2 = dot(lp, lp);
     float back = clamp(dot(-n, lp * inversesqrt(max(ld2, 0.000001))), 0.0, 1.0);
@@ -168,9 +173,9 @@ void main() {
   float mist = aStyle.w;
   float ageN = fract(uTime / aParams.x + aParams.y);
   float age = ageN * aParams.x;
-  float k = 0.35 + 0.30 * aSeed.x;
+  float k = pot > 0.5 ? 0.55 + 0.20 * aSeed.x : 0.35 + 0.30 * aSeed.x;
   float h = aParams.z / k * (1.0 - exp(-k * age));
-  if (pot > 0.5) h = min(h, 2.45);
+  if (pot > 0.5) h = min(h, 1.0);
   float ex = pow(ageN, 0.7);
   float rad = aPos.w * mix(1.0, aParams.w, ex);
   float n1 = fbm(vec2(age * 0.32 + aSeed.x * 8.0, aSeed.y * 11.0));
@@ -186,6 +191,7 @@ void main() {
   } else if (pot > 0.5) {
     float outShop = smoothstep(1.1, 2.2, h);
     p.x -= outShop * (0.40 + age * 0.18);
+    p.z += outShop * (0.28 + age * 0.14);
     p.z += sin(age * 0.8 + aSeed.y * 6.2831853) * 0.12 * outShop;
     p.x += sin(age * 1.6 + aSeed.z * 6.2831853) * 0.06;
   } else {
@@ -207,7 +213,7 @@ void main() {
   vOpacity = aStyle.x * fade;
   vec3 lit = steamLight(p, aStyle.y);
   lit = lit / (1.0 + lit * 0.9);
-  vLight = min(lit, vec3(0.8));
+  vLight = min(lit, vec3(0.8)) * vec3(1.0, 0.86, 0.68);
   vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
   if (clip.w < 0.05 || vOpacity <= 0.0001) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -248,11 +254,11 @@ void main() {
   float n = n0 * 0.55;
   n += texture(tNoise, wp * 2.03 * freq + vec3(0.13, 0.27, 0.0)).g * 0.30;
   n += texture(tNoise, wp * 4.01 * freq + vec3(0.41, 0.11, uTime * 0.006)).b * 0.15;
-  float radial = exp(-r * r * 2.4) * (1.0 - smoothstep(0.62, 1.0, r));
-  float lo = mix(0.20, 0.40, pot);
-  float hi = mix(0.72, 0.50, pot);
-  float erode = smoothstep(lo, hi, n + radial * mix(0.30, 0.16, pot));
-  float a = min(radial * erode * vOpacity, 0.22);
+  float radial = exp(-r * r * 2.0) * (1.0 - smoothstep(0.45, 1.0, r));
+  float lo = mix(0.26, 0.46, pot);
+  float hi = mix(0.80, 0.58, pot);
+  float erode = smoothstep(lo, hi, n + radial * mix(0.26, 0.12, pot));
+  float a = min(pow(radial, 1.25) * erode * vOpacity, 0.55);
   float gy = mix(0.0, -1.7, vStyle2.z);
   float gw = mix(0.45, 0.50, vStyle2.z);
   a *= smoothstep(gy, gy + gw, vWorld.y);

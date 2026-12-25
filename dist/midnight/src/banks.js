@@ -7,6 +7,22 @@ import * as P from './parts.js';
 const WARM = '#ffb066', MAG = '#ff2e7e', CYAN = '#27d7ff', GREEN = '#8dff5a', VIO = '#a06bff';
 const SEQ = [WARM, MAG, WARM, CYAN, WARM, GREEN, VIO];
 const NEAR_SPLIT = 24, FAR_SPLIT = 30;
+const NEON4 = [MAG, CYAN, WARM, VIO];
+// one shared bag of sign names: no repeat until exhausted, so nothing repeats within 40 m
+function makeSignQueue(seed) {
+  // n_sake / n_gokuraku are reserved for the handpicked far fronts so they never repeat
+  const names = ['n_dango', 'b_gyoza', 'b_curry', 'n_open', 'n_mahjong', 'bb_city', 'bb_wave', 'bb_drink', 'bb_eye', 'bb_sake'];
+  let bag = [];
+  return {
+    next(r) {
+      if (!bag.length) {
+        bag = names.slice();
+        for (let i = bag.length - 1; i > 0; i--) { const j = (r() * (i + 1)) | 0; const tmp = bag[i]; bag[i] = bag[j]; bag[j] = tmp; }
+      }
+      return bag.pop();
+    }
+  };
+}
 
 function aspectOf(name) {
   const a = Kit.atlas;
@@ -56,7 +72,7 @@ function neon(ctx, k, name, x, y, z, w, h, ry, o = {}) {
 
 // sign standing perpendicular to the wall, seen along the street: case + both faces
 function projSign(ctx, k, name, x, y, h, o = {}) {
-  const w = h * aspectOf(name);
+  const w = Math.min(h * aspectOf(name), 1.05);
   const z0 = o.z ?? 0.16, t = 0.14, emit = o.emit ?? 4;
   k.surf('metal', '#2b2b2e', { wet: 0.7, rough: 0.1 });
   k.box(x, y, z0 + w * 0.5, t, h + 0.1, w + 0.1);
@@ -152,6 +168,8 @@ function nearShop(ctx, k, o) {
     depth: o.depth ?? 1.0, frame: o.frame ?? '#1d1410', surf: o.shopSurf ?? 'woodfine',
     open: o.open ?? 0.4, light: true,
   });
+  // warm spill from the doorway onto the wet pavement
+  ctx.rig.add({ pos: k.toWorld(sx, 1.9, 0.7), color: '#ffb878', power: 5, size: 0.6, key: 0.4 });
   P.eave(k, 0, o.eaveY ?? 2.72, w + 0.24, o.eaveDepth ?? 0.95, {
     tint: o.eaveTint ?? '#ffffff', slope: 0.3, rafters: true, gutter: true, pipe: o.pipe ?? 1,
   });
@@ -159,7 +177,7 @@ function nearShop(ctx, k, o) {
     const n = up.n ?? 2, ww = up.ww ?? 1.0, wh = up.wh ?? 1.3, uy = up.y ?? 3.95;
     const gap = (w - n * ww) / (n + 1);
     for (let i = 0; i < n; i++) P.windowUnit(ctx, k, -w / 2 + gap + ww / 2 + i * (ww + gap), uy, ww, wh, {
-      glow: up.glow ?? 'win_curtain', emit: up.emit ?? 0.9, style: up.style ?? 'sliding', light: up.light ?? false,
+      glow: up.glow ?? 'win_shoji', emit: (up.emit ?? 1.8) * (i % 4 === 3 ? 0.12 : 1), style: up.style ?? 'sliding', light: up.light ?? false,
     });
   }
   if (o.noren) { const N = o.noren; P.noren(ctx, k, N[0], N[1] ?? 0, N[2], N[3], N[4], N[5] ?? {}); }
@@ -174,8 +192,8 @@ function nearShop(ctx, k, o) {
 function nearWagashi(ctx, k, w) {
   nearShop(ctx, k, {
     w, d: 3.4, H: 6.3, seed: 11, surf: 'plaster', tint: '#e9e3d7',
-    interior: 'in_sweets', emit: 1.5, style: 'lattice', open: 0.5, depth: 1.0,
-    upper: { n: 2, y: 4.15, ww: 1.0, wh: 1.25, style: 'lattice', glow: 'win_shoji', emit: 0.85 },
+    interior: 'in_sweets', emit: 3.6, style: 'lattice', open: 0.5, depth: 1.0,
+    upper: { n: 2, y: 4.15, ww: 1.0, wh: 1.25, style: 'lattice', glow: 'win_shoji', emit: 1.9 },
     eaveY: 2.75, eaveDepth: 1.0,
     sign: ['w_wagashi', 0, 3.18, 2.3, { emit: 0.85, lit: true, spots: 3, key: 0.5 }],
     noren: ['noren_plain', 0, 2.62, 2.6, 0.62, { panels: 4 }],
@@ -194,8 +212,8 @@ function nearWagashi(ctx, k, w) {
 function nearTea(ctx, k, w) {
   nearShop(ctx, k, {
     w, d: 3.4, H: 6.6, seed: 12, surf: 'wood', tint: '#d6cbb6',
-    interior: 'in_tea', emit: 1.35, style: 'glass', open: 0.3, depth: 1.1,
-    upper: { n: 3, y: 4.0, ww: 0.85, wh: 1.3, style: 'lattice', glow: 'win_shoji', emit: 1.0 },
+    interior: 'in_tea', emit: 3.4, style: 'glass', open: 0.3, depth: 1.1,
+    upper: { n: 3, y: 4.0, ww: 0.85, wh: 1.3, style: 'lattice', glow: 'win_shoji', emit: 2.0 },
     eaveY: 2.8, eaveDepth: 1.05,
     sign: ['w_cha', 0, 3.22, 2.2, { emit: 0.8, lit: true, spots: 2 }],
     noren: ['noren_cha', 0, 2.66, 2.4, 0.7, { panels: 5 }],
@@ -221,33 +239,61 @@ function nearTea(ctx, k, w) {
 function nearSoba(ctx, k, w) {
   nearShop(ctx, k, {
     w, d: 6.4, H: 6.4, seed: 13, surf: 'plaster', tint: '#ded6c6',
-    interior: 'in_izakaya', emit: 1.2, style: 'lattice', open: 0.55, depth: 1.1,
-    upper: { n: 2, y: 4.1, ww: 1.0, wh: 1.25, style: 'sliding', glow: 'win_curtain', emit: 0.8 },
+    interior: 'in_izakaya', emit: 3.4, style: 'lattice', open: 0.55, depth: 1.1,
+    upper: { n: 2, y: 4.1, ww: 1.0, wh: 1.25, style: 'sliding', glow: 'win_shoji', emit: 1.8 },
     eaveY: 2.7, eaveDepth: 1.1,
     noren: ['noren_plain', 0, 2.58, 2.8, 0.66, { panels: 5 }],
     lanterns: ['l_plain', -1.7, 1.7, 2.45, 0.72, 3, { r: 0.16, h: 0.4, emit: 2.6, power: 1.0, key: 0.6 }],
     ac: true,
     props: (ctx, k, w) => {
       const cx = 1.15, cz = 0.62;
-      k.surf('metal', '#4a4a4e', { wet: 0.7 });
-      k.box(cx, 0.45, cz, 1.3, 0.9, 0.72);
-      k.surf('plain', '#ffd9a0', { emit: 1.7, wet: 0.1 });
-      k.quad([cx - 0.62, 0.55, cz + 0.37], [cx + 0.62, 0.55, cz + 0.37], [cx + 0.62, 1.22, cz + 0.37], [cx - 0.62, 1.22, cz + 0.37]);
-      k.surf('metal', '#3a3a3e', { wet: 0.6 });
-      k.box(cx, 1.26, cz, 1.34, 0.06, 0.76);
-      addLight(ctx, k, cx, 1.0, cz + 0.5, { color: WARM, power: 3.0, size: 0.5, key: 0.4 });
+      // dark timber display case: base, posts, two lit shelves of bowls, glazed front, cloth top
+      k.surf('woodfine', '#241812', { wet: 0.7 });
+      k.box(cx, 0.34, cz, 1.3, 0.68, 0.72);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        k.box(cx + sx * 0.6, 1.06, cz + sz * 0.31, 0.07, 0.78, 0.07);
+      k.surf('woodfine', '#3a2a1a', { wet: 0.6 });
+      k.box(cx, 0.7, cz, 1.24, 0.05, 0.68);
+      k.box(cx, 1.08, cz, 1.24, 0.04, 0.68);
+      k.surf('plain', '#ffcf9a', { emit: 2.0, wet: 0.1 });
+      k.quad([cx - 0.56, 0.73, cz - 0.3], [cx + 0.56, 0.73, cz - 0.3], [cx + 0.56, 1.05, cz - 0.3], [cx - 0.56, 1.05, cz - 0.3]);
+      k.quad([cx - 0.56, 1.11, cz - 0.3], [cx + 0.56, 1.11, cz - 0.3], [cx + 0.56, 1.43, cz - 0.3], [cx - 0.56, 1.43, cz - 0.3]);
+      const food = ['#b8a888', '#8a4a3a', '#5a6a4a', '#c8c0b0', '#7a5a3a'];
+      for (let s = 0; s < 2; s++) {
+        const sy = s === 0 ? 0.725 : 1.105;
+        for (let i = 0; i < 5; i++) {
+          const bx = cx - 0.48 + i * 0.24;
+          k.surf('plain', food[(i + s) % 5], { wet: 0.4 });
+          if (i % 2 === 0) k.lathe([[0, 0], [0.055, 0], [0.08, 0.035], [0.07, 0.065], [0, 0.065]], bx, sy, cz + 0.05, 8);
+          else k.cyl(bx, sy, cz + 0.05, 0.085, 0.085, 0.018, 10);
+          k.surf('plain', '#d8d0c0', { wet: 0.3 });
+          k.sphere(bx, sy + 0.07, cz + 0.05, 0.035, 6, 0.6);
+        }
+      }
+      // glazed front: dark glossy rails and mullions, contents stay visible between them
+      k.surf('plain', '#07090c', { emit: 0.02, wet: 1.0, rough: -0.4 });
+      k.box(cx, 0.72, cz + 0.345, 1.24, 0.05, 0.03);
+      k.box(cx, 1.45, cz + 0.345, 1.24, 0.05, 0.03);
+      k.box(cx, 1.08, cz + 0.345, 1.24, 0.03, 0.03);
+      for (const mx of [-0.41, 0, 0.41]) k.box(cx + mx, 1.085, cz + 0.345, 0.035, 0.76, 0.03);
+      // sloping cloth-covered top
+      k.surf('cloth', '#2a3a5a', { wet: 0.6 });
+      k.quad([cx - 0.68, 1.47, cz + 0.4], [cx + 0.68, 1.47, cz + 0.4], [cx + 0.68, 1.62, cz - 0.36], [cx - 0.68, 1.62, cz - 0.36]);
+      k.surf('cloth', '#22304a', { wet: 0.6 });
+      k.box(cx, 1.44, cz + 0.4, 1.36, 0.1, 0.04);
+      addLight(ctx, k, cx, 1.1, cz + 0.55, { color: WARM, power: 3.0, size: 0.5, key: 0.4 });
       k.surf('woodfine', '#3a2a1a', { wet: 0.7 });
       k.box(-w / 2 + 0.5, 1.5, 0.12, 0.5, 0.9, 0.06);
     },
   });
-  projSign(ctx, k, 'b_soba', -w / 2 + 0.5, 3.6, 1.9, { emit: 2.2, key: 0.8, color: WARM });
+  projSign(ctx, k, 'b_soba', -w / 2 + 1.8, 3.6, 1.9, { emit: 2.2, key: 0.8, color: WARM });
 }
 
 function nearSake(ctx, k, w) {
   nearShop(ctx, k, {
     w, d: 6.4, H: 7.2, seed: 14, surf: 'plaster', tint: '#f0ece2',
-    interior: 'in_izakaya', emit: 1.1, style: 'lattice', open: 0.35, sw: 3.0, sx: -0.5, depth: 1.0,
-    upper: { n: 2, y: 4.3, ww: 0.9, wh: 1.2, style: 'grille', glow: 'win_curtain', emit: 0.5 },
+    interior: 'in_izakaya', emit: 3.2, style: 'lattice', open: 0.35, sw: 3.0, sx: -0.5, depth: 1.0,
+    upper: { n: 2, y: 4.3, ww: 0.9, wh: 1.2, style: 'grille', glow: 'win_shoji', emit: 1.7 },
     eaveY: 2.85, eaveDepth: 1.0,
     sign: ['w_sakagura', 0, 3.35, 2.6, { emit: 0.9, lit: true, spots: 3, key: 0.5 }],
     noren: ['noren_sake', -0.5, 2.7, 2.4, 0.6, { panels: 4 }],
@@ -302,7 +348,7 @@ function nearGenerated(ctx, k, w, r, i, simple) {
   }));
   if (isShop) {
     P.shopfront(ctx, k, 0, sw, sh, {
-      interior: r.pick(['in_izakaya', 'in_sweets', 'in_laundry']), emit: r.range(1.0, 1.6),
+      interior: r.pick(['in_izakaya', 'in_sweets', 'in_laundry']), emit: r.range(2.2, 3.2),
       style: r.pick(['lattice', 'glass', 'open']), depth: 1.0, open: r.range(0.2, 0.6), light: true,
     });
     P.eave(k, 0, 2.72, w + 0.2, 0.9, { slope: 0.3, pipe: r.sign() });
@@ -312,15 +358,15 @@ function nearGenerated(ctx, k, w, r, i, simple) {
   }
   for (let f = 0; f < floors - 1; f++) {
     for (let c = 0; c < nUp; c++) {
-      const lit = r.chance(0.4);
+      const lit = r.chance(0.65);
       P.windowUnit(ctx, k, -w / 2 + gap + ww / 2 + c * (ww + gap), upY + f * fH, ww, wh, {
-        glow: r.chance(0.3) ? 'win_shoji' : 'win_curtain', emit: lit ? r.range(0.5, 1.3) : 0.0,
+        glow: r.chance(0.7) ? 'win_shoji' : 'win_curtain', emit: lit ? r.range(1.6, 2.2) : 0.0,
         style: r.pick(['sliding', 'sash', 'lattice']), light: lit && r.chance(0.25),
       });
     }
   }
   if (!simple && r.chance(0.8)) {
-    const name = r.pick(['n_sushi', 'n_sake', 'n_dango', 'b_gyoza', 'b_curry', 'b_coin', 'n_open', 'n_mahjong']);
+    const name = ctx.signQueue.next(r);
     const col = SEQ[i % 7];
     if (r.chance(0.5)) projSign(ctx, k, name, -w / 2 + 0.45, r.range(3.2, 4.2), r.range(1.2, 2.0), { emit: r.range(2.5, 4.5), key: 0.6, color: col });
     else P.wallSign(ctx, k, name, 0, 3.1, Math.min(w - 1.0, 2.4), { emit: r.range(0.8, 1.6), lit: r.chance(0.5), spots: r.int(0, 2), flick: r.chance(0.3) ? r.int(1, 7) : 0 });
@@ -330,6 +376,50 @@ function nearGenerated(ctx, k, w, r, i, simple) {
     P.pipes(k, -w / 2 + 0.22, 0, H, { n: 2, seed: i + 1 });
     if (r.chance(0.5)) P.acUnit(k, w / 2 - 0.6, H - 1.0, 0.34, { s: 1 });
   }
+  return H;
+}
+
+// end-of-row houses seen in the final pull-back: lit shoji on both floors, lanterns, one tall sign
+function nearEndHouse(ctx, k, w, r, i) {
+  const H = 6.2, d = 5.2;
+  const dx = -w / 2 + 0.7;
+  const nG = Math.max(2, Math.round((w - 1.75) / 1.5));
+  const gw = 0.95, gh = 1.65, gy = 0.6;
+  const x0 = -w / 2 + 1.35, winW = w - 1.75;
+  const gapG = Math.max(0.12, (winW - nG * gw) / (nG + 1));
+  const nU = Math.max(2, Math.round(w / 1.8));
+  const uw = 1.0, uh = 1.3, uy = 3.95;
+  const gapU = (w - nU * uw) / (nU + 1);
+  const holes = [{ x: dx, y: 0, w: 0.95, h: 2.1 }];
+  for (let c = 0; c < nG; c++) holes.push({ x: x0 + gapG + gw / 2 + c * (gw + gapG), y: gy, w: gw, h: gh });
+  for (let c = 0; c < nU; c++) holes.push({ x: -w / 2 + gapU + uw / 2 + c * (uw + gapU), y: uy, w: uw, h: uh });
+  P.wall(k, w, 0, H, holes, { surf: 'plaster', tint: '#c9c2b4', thick: 0.24, wet: 0.65 });
+  k.at(0, 0, -0.05, 0, () => P.body(k, w - 0.1, H, d - 0.1, {
+    surf: 'plaster', tint: '#c9c2b4', roof: 'tiled', parapet: 0.35, clutter: true, seed: i + 1,
+  }));
+  // door: lit shoji panel in a dark timber frame
+  k.surf('woodfine', '#241812', { wet: 0.4 });
+  k.box(dx, 1.05, -0.07, 1.0, 2.1, 0.12);
+  k.sign('win_shoji', dx, 1.12, 0.004, 0.8, 1.86, 0, { emit: 2.1, wet: 0.3 });
+  k.surf('metal', '#8a9094', { wet: 0.4 });
+  k.box(dx + 0.36, 1.05, 0.02, 0.03, 0.22, 0.03);
+  for (let c = 0; c < nG; c++) {
+    P.windowUnit(ctx, k, x0 + gapG + gw / 2 + c * (gw + gapG), gy, gw, gh, {
+      glow: 'win_shoji', emit: r.range(1.7, 2.2), style: 'lattice', light: c === 0,
+    });
+  }
+  for (let c = 0; c < nU; c++) {
+    P.windowUnit(ctx, k, -w / 2 + gapU + uw / 2 + c * (uw + gapU), uy, uw, uh, {
+      glow: 'win_shoji', emit: c === nU - 1 ? 0.15 : r.range(1.6, 2.2), style: 'lattice', light: c === 0,
+    });
+  }
+  P.eave(k, 0, 2.78, w + 0.22, 0.95, { slope: 0.3, rafters: true, gutter: true, pipe: 1 });
+  P.lanterns(ctx, k, 'l_red', -w / 2 + 0.45, w / 2 - 0.45, 2.52, 0.6, Math.max(3, Math.round(w / 1.1)),
+    { r: 0.14, h: 0.36, emit: 2.6, power: 1.0, key: 0.6 });
+  projSign(ctx, k, ctx.signQueue.next(r), -w / 2 + 0.42, 3.5, 2.7, { emit: 3.2, key: 0.8, color: WARM });
+  P.clutterLow(k, -w / 2 + 0.3, w / 2 - 0.3, { seed: i + 1, z: 0.42, density: 0.6 });
+  P.pipes(k, -w / 2 + 0.22, 0, H, { n: 2, seed: i + 1 });
+  ctx.rig.add({ pos: k.toWorld(dx, 1.9, 0.7), color: '#ffb878', power: 5, size: 0.6, key: 0.4 });
   return H;
 }
 
@@ -391,6 +481,14 @@ function farBlock(ctx, k, w, o) {
     k.surf('plain', '#ffd9a0', { emit: 0.7, wet: 0.2 });
     k.quad([sx - 0.4, H + 0.3, sz + 1.01], [sx + 0.4, H + 0.3, sz + 1.01], [sx + 0.4, H + 1.3, sz + 1.01], [sx - 0.4, H + 1.3, sz + 1.01]);
   }
+  if ((o.seed | 0) % 2 === 0) {
+    const nc = NEON4[((o.seed | 0) >> 1) % 4];
+    k.surf('plain', nc, { emit: 9, wet: 0.2 });
+    k.box(0, H + 0.05, 0.08, w - 0.3, 0.05, 0.05);
+    k.box(0, 3.42, 0.08, w - 0.3, 0.05, 0.05);
+    addLight(ctx, k, 0, H + 0.4, 1.5, { color: nc, power: clamp(w * 2.5, 6, 90), size: 1.6, key: 0.9 });
+    addLight(ctx, k, 0, 3.7, 1.2, { color: nc, power: clamp(w * 1.6, 4, 60), size: 1.2, key: 0.6 });
+  }
   P.pipes(k, -w / 2 + 0.25, 0, H, { n: 3, seed: o.seed ?? 1 });
   if (r.chance(0.6)) P.acUnit(k, w / 2 - 0.7, H - 1.2, 0.36, { s: 1 });
   return H;
@@ -401,23 +499,22 @@ function farGenerated(ctx, k, w, r, i) {
   const surf = r.pick(['concrete', 'panel', 'tile', 'brick', 'corrugated', 'mosaic', 'metal', 'plaster']);
   const tint = r.pick(['#ffffff', '#d8d8dc', '#c0c4c8', '#b0b4b8', '#9a9ea4', '#e0dcd4', '#8a8e94']);
   const col = SEQ[i % 7];
-  const names = ['n_sushi', 'n_sake', 'n_dango', 'b_gyoza', 'b_curry', 'b_coin', 'n_open', 'n_mahjong', 'n_rain', 'n_hotel', 'b_floors', 'n_yokocho', 'b_denki', 'bb_city', 'bb_wave', 'bb_drink'];
-  const n1 = r.pick(names), n2 = r.pick(names);
+  const n1 = ctx.signQueue.next(r), n2 = ctx.signQueue.next(r);
   return farBlock(ctx, k, w, {
     seed: 100 + i, floors, fH, surf, tint,
-    gKind: r.pick(['shop', 'shop', 'shutter', 'glass']),
+    gKind: 'shop', gEmit: r.range(2.0, 2.8),
+    gInterior: r.pick(['in_izakaya', 'in_laundry', 'in_sweets']),
     signs: [
       (ctx, k, w, H) => {
-        const y = r.range(4.0, Math.max(4.2, H - 2.0));
-        if (r.chance(0.5)) projSign(ctx, k, n1, -w / 2 + 0.5, y, r.range(1.6, 3.2), { emit: r.range(3, 6), key: 0.7, color: col });
-        else boardSign(ctx, k, n1, 0, y, r.range(1.8, Math.min(w - 0.6, 4.0)), { emit: r.range(3, 6), color: col, key: 0.7 });
+        const y = clamp(r.range(5, 10), 3.0, Math.max(3.2, H - 2.0));
+        projSign(ctx, k, n1, -w / 2 + 0.5, y, r.range(3, 6), { emit: r.range(6, 9), key: 1.0, color: col });
       },
       (ctx, k, w, H) => {
-        if (r.chance(0.6)) boardSign(ctx, k, n2, r.range(-w / 4, w / 4), r.range(3.5, Math.max(3.7, H - 1.5)), r.range(1.4, 2.6), { emit: r.range(2.5, 4.5), color: col });
+        const y = clamp(r.range(3.5, H - 1.5), 3.2, Math.max(3.4, H - 1.2));
+        boardSign(ctx, k, n2, r.range(-w / 4, w / 4), y, r.range(1.6, Math.min(w - 0.6, 3.2)), { emit: r.range(3.5, 6), color: col, key: 0.8 });
       },
     ],
     props: (ctx, k, w, H) => {
-      if (i % 3 === 0) roofBoard(ctx, k, r.pick(['bb_city', 'bb_wave', 'bb_drink']), r.range(4, 7), H, r.range(1.8, 3.0), { emit: r.range(3, 5), color: col, key: 0.8 });
       if (r.chance(0.4)) P.balcony(k, 0, r.range(3.2, Math.max(3.4, H - 2)), w - 0.8, { depth: 0.7, rail: '#3a3a3c', laundry: r.chance(0.4), seed: i });
     },
   });
@@ -426,8 +523,9 @@ function farGenerated(ctx, k, w, r, i) {
 // handpicked far-bank fronts
 function farA(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 201, floors: 4, fH: 3.15, surf: 'concrete', tint: '#c8c8cc', gKind: 'shop', gInterior: 'in_izakaya',
+    seed: 201, floors: 4, fH: 3.15, surf: 'concrete', tint: '#c8c8cc', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
     signs: [
+      (ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(301)), -w / 2 + 0.5, 6.5, 4.5, { emit: 7, key: 1.0, color: WARM }),
       (ctx, k) => boardSign(ctx, k, 'n_rain', 0, 4.6, 2.2, { emit: 3.2, color: WARM, key: 0.6 }),
       (ctx, k) => boardSign(ctx, k, 'bb_travel', 0, 9.0, 2.6, { emit: 3.5, color: WARM, key: 0.8, h: 6.0 }),
     ],
@@ -435,8 +533,8 @@ function farA(ctx, k, w) {
 }
 function farB(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 202, floors: 3, fH: 3.6, surf: 'wood', tint: '#8a4a3a', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.0,
-    signs: [(ctx, k) => projSign(ctx, k, 'n_gokuraku', -w / 2 + 0.6, 7.0, 4.2, { emit: 5, key: 1.0, color: MAG })],
+    seed: 202, floors: 3, fH: 3.6, surf: 'wood', tint: '#8a4a3a', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
+    signs: [(ctx, k) => projSign(ctx, k, 'n_sake', -w / 2 + 0.6, 7.5, 5.0, { emit: 7, key: 1.0, color: MAG })],
     props: (ctx, k, w) => {
       for (const y of [3.5, 7.1]) {
         P.balcony(k, 0, y, w - 0.6, { depth: 0.75, rail: '#8a1a1a', seed: 3 });
@@ -447,59 +545,75 @@ function farB(ctx, k, w) {
 }
 function farC(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 203, floors: 3, fH: 3.5, surf: 'panel', tint: '#3a3a40', gKind: 'glass',
-    signs: [(ctx, k) => boardSign(ctx, k, 'n_koi', 0, 6.5, 5.5, { emit: 4.2, color: WARM, key: 1.0 })],
+    seed: 203, floors: 3, fH: 3.5, surf: 'panel', tint: '#3a3a40', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
+    signs: [
+      (ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(303)), -w / 2 + 0.5, 6.5, 4.5, { emit: 7, key: 1.0, color: MAG }),
+      (ctx, k) => boardSign(ctx, k, 'n_gokuraku', 0, 6.5, 5.5, { emit: 4.2, color: WARM, key: 1.0 }),
+    ],
   });
 }
 function farD(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 204, floors: 3, fH: 3.2, surf: 'tile', tint: '#d8d4c8', gKind: 'shop', gInterior: 'in_izakaya',
+    seed: 204, floors: 3, fH: 3.2, surf: 'tile', tint: '#d8d4c8', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
     signs: [
-      (ctx, k) => projSign(ctx, k, 'n_sushi', -w / 2 + 0.5, 4.6, 2.2, { emit: 3.5, key: 0.7, color: CYAN }),
-      (ctx, k) => boardSign(ctx, k, 'b_gyoza', 0, 7.6, 2.4, { emit: 3.0, color: CYAN }),
+      (ctx, k) => projSign(ctx, k, 'n_sushi', -w / 2 + 0.5, 6.2, 4.6, { emit: 7, key: 1.0, color: CYAN }),
+      (ctx, k) => boardSign(ctx, k, 'b_gyoza', 0, 7.6, 2.4, { emit: 4.0, color: CYAN }),
     ],
   });
 }
 function farE(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 205, floors: 4, fH: 3.25, surf: 'concrete', tint: '#b0b0b8', gKind: 'shop', gInterior: 'in_laundry',
-    signs: [(ctx, k) => boardSign(ctx, k, 'bb_koi', 0, 10.0, 7.0, { emit: 2.2, color: WARM, key: 1.0, h: 3.9 })],
+    seed: 205, floors: 4, fH: 3.25, surf: 'concrete', tint: '#b0b0b8', gKind: 'shop', gInterior: 'in_laundry', gEmit: 2.4,
+    signs: [
+      (ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(305)), -w / 2 + 0.5, 7.0, 5.0, { emit: 7, key: 1.0, color: WARM }),
+      (ctx, k) => boardSign(ctx, k, 'bb_koi', 0, 10.0, 7.0, { emit: 2.2, color: WARM, key: 1.0, h: 3.9 }),
+    ],
   });
 }
 function farF(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 206, floors: 3, fH: 3.3, surf: 'corrugated', tint: '#9aa0a8', gKind: 'shop', gInterior: 'in_laundry',
-    signs: [(ctx, k) => boardSign(ctx, k, 'led_ticker', 0, 5.2, 9.0, { emit: 4.0, color: GREEN, key: 1.0, h: 1.1 })],
-    props: (ctx, k, w, H) => boardSign(ctx, k, 'b_coin', -w / 4, 3.4, 1.8, { emit: 3.0, color: GREEN }),
+    seed: 206, floors: 3, fH: 3.3, surf: 'corrugated', tint: '#9aa0a8', gKind: 'shop', gInterior: 'in_laundry', gEmit: 2.4,
+    signs: [
+      (ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(306)), -w / 2 + 0.5, 6.0, 4.5, { emit: 7, key: 1.0, color: GREEN }),
+      (ctx, k) => boardSign(ctx, k, 'led_ticker', 0, 5.2, 8.0, { emit: 5.0, color: GREEN, key: 1.0 }),
+    ],
+    props: (ctx, k, w) => P.balcony(k, 0, 3.6, w - 0.8, { depth: 0.7, rail: '#3a3a3c', seed: 6 }),
   });
 }
 function farG(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 207, floors: 4, fH: 3.25, surf: 'brick', tint: '#a89888', gKind: 'shop', gInterior: 'in_izakaya',
+    seed: 207, floors: 4, fH: 3.25, surf: 'brick', tint: '#a89888', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
+    signs: [(ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(307)), -w / 2 + 0.5, 6.5, 5.0, { emit: 7, key: 1.0, color: VIO })],
     props: (ctx, k, w, H) => roofBoard(ctx, k, 'bb_future', 8.0, H, 3.0, { emit: 4.5, color: VIO, key: 1.0 }),
   });
 }
 function farH(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 208, floors: 5, fH: 3.1, surf: 'panel', tint: '#c8ccd4', gKind: 'shop', gInterior: 'in_sweets',
+    seed: 208, floors: 5, fH: 3.1, surf: 'panel', tint: '#c8ccd4', gKind: 'shop', gInterior: 'in_sweets', gEmit: 2.4,
     signs: [
-      (ctx, k) => projSign(ctx, k, 'n_hotel', -w / 2 + 0.55, 8.0, 5.0, { emit: 4.5, key: 1.0, color: WARM }),
-      (ctx, k) => boardSign(ctx, k, 'b_floors', 0, 4.6, 3.0, { emit: 3.2, color: WARM }),
+      (ctx, k) => projSign(ctx, k, 'n_hotel', -w / 2 + 0.55, 8.0, 5.0, { emit: 7, key: 1.0, color: WARM }),
+      (ctx, k) => boardSign(ctx, k, 'b_floors', 0, 4.6, 3.0, { emit: 4.0, color: WARM }),
     ],
     props: (ctx, k, w, H) => stairTower(ctx, k, w / 2 - 0.9, 0, 1.6, H - 0.5),
   });
 }
 function farI(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 209, floors: 3, fH: 3.4, surf: 'wood', tint: '#7a5a44', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 1.8,
-    signs: [(ctx, k) => projSign(ctx, k, 'n_yokocho', -w / 2 + 0.5, 6.0, 4.0, { emit: 4.0, key: 0.8, color: MAG })],
+    seed: 209, floors: 3, fH: 3.4, surf: 'wood', tint: '#7a5a44', gKind: 'shop', gInterior: 'in_izakaya', gEmit: 2.4,
+    signs: [
+      (ctx, k) => projSign(ctx, k, 'n_yokocho', -w / 2 + 0.5, 7.0, 5.0, { emit: 7, key: 1.0, color: MAG }),
+      (ctx, k) => boardSign(ctx, k, ctx.signQueue.next(rng(309)), 0, 3.4, 2.0, { emit: 3.5, color: MAG }),
+    ],
     props: (ctx, k, w) => { terrace(ctx, k, 0, 4.0, w - 1.0); terrace(ctx, k, 0, 7.3, w - 1.4); },
   });
 }
 function farJ(ctx, k, w) {
   return farBlock(ctx, k, w, {
-    seed: 210, floors: 4, fH: 3.25, surf: 'metal', tint: '#b8bcc4', gKind: 'shop', gInterior: 'in_laundry',
-    signs: [(ctx, k) => boardSign(ctx, k, 'b_coin', 0, 3.6, 2.0, { emit: 3.0, color: WARM })],
+    seed: 210, floors: 4, fH: 3.25, surf: 'metal', tint: '#b8bcc4', gKind: 'shop', gInterior: 'in_laundry', gEmit: 2.4,
+    signs: [
+      (ctx, k, w) => projSign(ctx, k, ctx.signQueue.next(rng(310)), -w / 2 + 0.5, 6.0, 4.5, { emit: 7, key: 1.0, color: WARM }),
+      (ctx, k) => boardSign(ctx, k, 'b_coin', 0, 3.6, 2.0, { emit: 3.0, color: WARM }),
+    ],
     props: (ctx, k, w, H) => roofBoard(ctx, k, 'b_denki', 7.0, H, 2.5, { emit: 4.0, color: WARM, key: 1.0 }),
   });
 }
@@ -508,6 +622,7 @@ function farJ(ctx, k, w) {
 export function build(ctx) {
   const { rig } = ctx;
   rig.blocks ??= [];
+  ctx.signQueue = makeSignQueue(rng(4242));
   const kits = { nearA: new Kit(), nearB: new Kit(), farA: new Kit(), farB: new Kit() };
   const nk = x => (x < NEAR_SPLIT ? kits.nearA : kits.nearB);
   const fk = x => (x < FAR_SPLIT ? kits.farA : kits.farB);
@@ -549,7 +664,7 @@ export function build(ctx) {
       if (x - w < -22) break;
       const xc = x - w / 2, k = nk(xc);
       let H = 6;
-      k.at(xc, 0, 0, Math.PI, () => { H = nearGenerated(ctx, k, w, r, i, true); });
+      k.at(xc, 0, 0, Math.PI, () => { H = nearEndHouse(ctx, k, w, r, i); });
       occlude(ctx, 'near', x - w, x, H, 6.2);
       x -= w; i++;
     }

@@ -161,7 +161,7 @@ void main() {
     float od = density * dt;
     float tr = exp(-od);
     float phase = 0.6 + 0.4 * saturate(dot(rd, normalize(vec3(0.6, 0.2, -0.8))));
-    vec3 src = volAvg(p) * 9.0 * phase + uFogCol;
+    vec3 src = volAvg(p) * vec3(4.2, 4.9, 6.2) * phase + uFogCol;
     S += trans * (1.0 - tr) * src;
     trans *= tr;
   }
@@ -499,6 +499,7 @@ void main() {
   col = mix(col, bl, uBloomAmt);
   col *= uExposure * uFade;
   col = aces(col);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.35);
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col += uTint * 0.012 * (1.0 - smoothstep(0.0, 0.6, lum));
   lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -536,27 +537,17 @@ void main() {
   float lumaM  = dot(rgbM, luma);
   float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
   float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-  float nMax = max(max(lumaNW, lumaNE), max(lumaSW, lumaSE));
-  if ((lumaM > 0.72 && lumaM > nMax + 0.20) ||
-      (nMax > 0.72 && nMax > lumaM + 0.20 && lumaMin < 0.12)) {
-    outColor = vec4(rgbM, 1.0);
-    return;
-  }
-  if (lumaMax - lumaMin < max(0.0312, lumaMax * 0.125)) {
-    outColor = vec4(rgbM, 1.0);
-    return;
-  }
   vec2 dir;
   dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
   dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
   float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
   float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-  dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * uTexel;
+  dir = clamp(dir * rcpDirMin, vec2(-2.0), vec2(2.0)) * uTexel;
   vec3 rgbA = 0.5 * (texture(tInput, vUv + dir * (1.0 / 3.0 - 0.5)).rgb + texture(tInput, vUv + dir * (2.0 / 3.0 - 0.5)).rgb);
   vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(tInput, vUv + dir * -0.5).rgb + texture(tInput, vUv + dir * 0.5).rgb);
   float lumaB = dot(rgbB, luma);
-  if (lumaB < lumaMin || lumaB > lumaMax) outColor = vec4(rgbA, 1.0);
-  else outColor = vec4(rgbB, 1.0);
+  vec3 res = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+  outColor = vec4(mix(rgbM, res, 0.6), 1.0);
 }
 `;
 

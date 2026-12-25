@@ -19,11 +19,43 @@ function smooth(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * 
 const lerp = (a, b, t) => a + (b - a) * t;
 const db = x => 20 * Math.log10(x + 1e-12);
 
+// Measure stereo RMS over the given windows, then apply ONE gain to the whole
+// layer (all N samples). Time-varying levels come only from a smooth envelope
+// applied afterwards over the full length.
+function normalizeWindows(windows, targetDb, bufL = L, bufR = R) {
+  let sum = 0, count = 0;
+  for (const [a, b] of windows) {
+    const s0 = Math.floor(a * SR), s1 = Math.floor(b * SR);
+    for (let i = s0; i < s1; i++) { sum += bufL[i] * bufL[i] + bufR[i] * bufR[i]; count += 2; }
+  }
+  const rms = Math.sqrt(sum / Math.max(1, count));
+  const g = Math.pow(10, targetDb / 20) / (rms + 1e-12);
+  for (let i = 0; i < N; i++) { bufL[i] *= g; bufR[i] *= g; }
+}
+// scale a mono event so its panned stereo RMS hits targetDb (equal-power pan preserves energy)
+function fitEvent(buf, len, targetDb) {
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += buf[i] * buf[i];
+  const rms = Math.sqrt(sum / (2 * len));
+  const g = Math.pow(10, targetDb / 20) / (rms + 1e-12);
+  for (let i = 0; i < len; i++) buf[i] *= g;
+}
+// Periodic envelope: glides back to fn(0) over the last 1.6 s so the loop
+// seam has no level step. fn(0) is captured once, at definition time.
+const SEAM_A = 43.4, SEAM_B = 45.0;
+function periodic(fn) {
+  const e0 = fn(0);
+  return t => t < SEAM_A ? fn(t) : lerp(fn(t), e0, smooth(SEAM_A, SEAM_B, t));
+}
+const rainEnv = periodic(t => lerp(1, 0.55, smooth(19, 25, t)));
+const cityEnv = periodic(t => lerp(lerp(1, 1.5849, smooth(18, 25, t)), 1.9953, smooth(30, 39, t)));
+const canalEnv = periodic(t => smooth(21, 25, t) * lerp(1, 0.7079, smooth(32, 35, t)));
+
 // --- listener path (x, z) in metres -----------------------------------------
 const POS = [
   [0, 0, 28], [10, 0, 14.6], [15, 1, 8], [19, 0.5, 3.9], [23, 0.2, -4],
   [26.6, 2.3, -9], [29, 3.1, -9], [32, 5.2, -5.4], [34, 7.2, -2.9],
-  [39, 13.3, -2.6], [42.5, 4, -8.6], [45, -7.5, -10]
+  [38.6, 10.2, -2.9], [42.6, -5, -8.9], [45, -12, -9.7]
 ];
 function posAt(t, out) {
   if (t <= POS[0][0]) { out[0] = POS[0][1]; out[1] = POS[0][2]; return; }
@@ -42,10 +74,15 @@ function posAt(t, out) {
 const openW = new Float32Array(N);
 {
   const p = [0, 0];
+  posAt(0, p);
+  const w0 = clamp((1 - p[1]) / 6, 0, 1);
+  const w0s = w0 * w0 * (3 - 2 * w0);
   for (let i = 0; i < N; i++) {
-    posAt(i / SR, p);
+    const t = i / SR;
+    posAt(t, p);
     const w = clamp((1 - p[1]) / 6, 0, 1);
-    openW[i] = w * w * (3 - 2 * w);
+    const ws = w * w * (3 - 2 * w);
+    openW[i] = t < SEAM_A ? ws : lerp(ws, w0s, smooth(SEAM_A, SEAM_B, t));
   }
 }
 
@@ -109,6 +146,7 @@ function bandNoise(hp, lp, Q) {
 }
 // add a circular noise bed with a time envelope and fixed pan
 function addBed(hp, lp, Q, envFn, pan, gain) {
+  envFn = periodic(envFn);   // every bed modulator is periodic: no seam step
   bandNoise(hp, lp, Q);
   const gl = gain * Math.cos(pan * PI * 0.5), gr = gain * Math.sin(pan * PI * 0.5);
   for (let i = 0; i < N; i += 256) {
@@ -135,12 +173,14 @@ function renderRain() {
   biquad(scratchL, n, hp[0], hp[1], hp[2], hp[3], hp[4], sL);
   biquad(scratchR, n, hp[0], hp[1], hp[2], hp[3], hp[4], sR);
   // modulated low-pass 5–9 kHz, recomputed every 256 samples
+  const fcMod = periodic(t => 7000 + 1800 * Math.sin(TAU * t / 6.7) + 900 * Math.sin(TAU * t / 4.3 + 1.2));
   let x1L = 0, x2L = 0, y1L = 0, y2L = 0, x1R = 0, x2R = 0, y1R = 0, y2R = 0;
   let b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
   for (let i = 0; i < n; i++) {
     if ((i & 255) === 0) {
       const t = i / SR;
-      const fc = 7000 + 1800 * Math.sin(TAU * t / 6.7) + 900 * Math.sin(TAU * t / 4.3 + 1.2);
+      const ow = i < N ? openW[i] : openW[N - 1];
+      const fc = fcMod(t) - 1500 * ow;
       const c = biquadCoeffs('lp', fc, 0.707); b0 = c[0]; b1 = c[1]; b2 = c[2]; a1 = c[3]; a2 = c[4];
     }
     let x = scratchL[i]; let y = b0 * x + b1 * x1L + b2 * x2L - a1 * y1L - a2 * y2L;
@@ -153,22 +193,25 @@ function renderRain() {
     scratchL[i] = scratchL[N + i] * c + scratchL[i] * s;
     scratchR[i] = scratchR[N + i] * c + scratchR[i] * s;
   }
+  const lvLf = periodic(t => 0.72 + 0.20 * Math.sin(TAU * t / 5.1 + 0.3) + 0.08 * Math.sin(TAU * t / 3.7 + 1.1));
+  const lvRf = periodic(t => 0.72 + 0.20 * Math.sin(TAU * t / 6.3 + 2.0) + 0.08 * Math.sin(TAU * t / 4.1 + 0.5));
   for (let i = 0; i < N; i += 256) {
     const t = i / SR;
-    const lvL = 0.72 + 0.20 * Math.sin(TAU * t / 5.1 + 0.3) + 0.08 * Math.sin(TAU * t / 3.7 + 1.1);
-    const lvR = 0.72 + 0.20 * Math.sin(TAU * t / 6.3 + 2.0) + 0.08 * Math.sin(TAU * t / 4.1 + 0.5);
+    const lvL = lvLf(t), lvR = lvRf(t);
     const nn = Math.min(256, N - i);
     for (let j = 0; j < nn; j++) { L[i + j] += scratchL[i + j] * lvL * 0.55; R[i + j] += scratchR[i + j] * lvR * 0.55; }
   }
 
   // b) granular drops: ~1100/s, log-normal levels, character follows the walk
+  const alleyFn = periodic(t => 1 - smooth(18, 24, t));
+  const canalFn = periodic(t => smooth(20, 26, t));
   let t = 0; const rate = 1100;
   while (t < DUR) {
     t += -Math.log(1 - rnd()) / rate;
     if (t >= DUR) break;
     const start = Math.floor(t * SR);
-    const alley = 1 - smooth(18, 24, t);
-    const canal = smooth(20, 26, t);
+    const alley = alleyFn(t);
+    const canal = canalFn(t);
     const r = rnd();
     const pPlip = 0.25 + 0.35 * canal;
     const pTin = 0.18 + 0.06 * alley;
@@ -228,6 +271,9 @@ function renderRain() {
       addPanned(start, len, pan, amp * 0.6);
     }
   }
+  // level: -19 dBFS in the alley, easing to -23 in the open
+  normalizeWindows([[0, 18]], -19);
+  for (let i = 0; i < N; i++) { const g = rainEnv(i / SR); L[i] *= g; R[i] *= g; }
 }
 
 // =============================================================================
@@ -274,6 +320,11 @@ function renderCity() {
     t => (0.8 + 0.2 * Math.sin(TAU * t / 7.3) + 0.1 * Math.sin(TAU * t / 11.1)) * (1 + 0.5 * smooth(38, 45, t)),
     0.5, 0.05);
 
+  // slow, soft distant-traffic wash: 150–700 Hz, audible on small speakers
+  addBed(150, 700, 0.7,
+    t => 0.6 + 0.4 * Math.sin(TAU * t / 8.3) + 0.2 * Math.sin(TAU * t / 13.7),
+    0.5, 0.03);
+
   // far traffic hiss on wet road, every ~9–14 s, slow stereo pan
   for (const tt of [2.5, 12, 22, 33, 41]) {
     const dur = 4 + rnd() * 2; const len = Math.floor(dur * SR);
@@ -288,7 +339,7 @@ function renderCity() {
       const u = off / len;
       const env = Math.sin(PI * u);
       const pan = clamp(0.5 + dir * 0.45 * Math.sin(TAU * u * 0.5 + phase), 0, 1);
-      addPanned(start + off, nn, pan, env * 0.035, off);
+      addPanned(start + off, nn, pan, env * 0.14, off);
     }
   }
 
@@ -308,14 +359,9 @@ function renderCity() {
     addPanned(start, len, 0.5, 0.05);
   }
 
-  // very faint high air tone, slightly detuned stereo
-  let phL = 0, phR = 0; const wL = TAU * 7500 / SR, wR = TAU * 7520 / SR;
-  for (let i = 0; i < N; i++) {
-    const t = i / SR; const env = 0.5 + 0.5 * Math.sin(TAU * t / 9.1);
-    phL += wL; phR += wR;
-    L[i] += Math.sin(phL) * 0.0015 * env;
-    R[i] += Math.sin(phR) * 0.0015 * env;
-  }
+  // level: -29 dBFS in the alley, rising to -25 over the canal, -23 in the last 6 s
+  normalizeWindows([[0, 18]], -29);
+  for (let i = 0; i < N; i++) { const g = cityEnv(i / SR); L[i] *= g; R[i] *= g; }
 }
 
 // =============================================================================
@@ -333,7 +379,8 @@ function humEvent(t0, t1, f0, pan, amp) {
     evM[i] = v;
   }
   for (let i = 0; i < len; i++) { const u = i / len; evM[i] *= smooth(0, 0.3, u) * (1 - smooth(0.7, 1, u)); }
-  addPanned(start, len, pan, amp);
+  fitEvent(evM, len, -33);
+  addPanned(start, len, pan, 1);
 }
 function compressorEvent(t0, t1, pan, amp) {
   const start = Math.floor(t0 * SR), len = Math.floor((t1 - t0) * SR);
@@ -348,7 +395,8 @@ function compressorEvent(t0, t1, pan, amp) {
     evM[i] = v;
   }
   for (let i = 0; i < len; i++) { const u = i / len; evM[i] *= smooth(0, 0.2, u) * (1 - smooth(0.8, 1, u)); }
-  addPanned(start, len, pan, amp);
+  fitEvent(evM, len, -32);
+  addPanned(start, len, pan, 1);
 }
 function buzzEvent(t0, t1, pan, amp) {
   const start = Math.floor(t0 * SR), len = Math.floor((t1 - t0) * SR);
@@ -363,11 +411,12 @@ function buzzEvent(t0, t1, pan, amp) {
   }
   const bp = biquadCoeffs('bp', 1200, 0.7); const st = [0, 0, 0, 0];
   biquad(evM, len, bp[0], bp[1], bp[2], bp[3], bp[4], st);
-  addPanned(start, len, pan, amp);
+  fitEvent(evM, len, -34);
+  addPanned(start, len, pan, 1);
 }
 function renderNeon() {
   humEvent(4, 9, 100, 0.22, 0.06);        // neon hum, left side
-  compressorEvent(18, 20, 0.8, 0.04);     // vending-machine compressor, right
+  compressorEvent(18, 20.5, 0.8, 0.04);   // vending-machine compressor, right
   buzzEvent(34.1, 36.6, 0.65, 0.05);      // dying street light
 }
 
@@ -412,8 +461,10 @@ function renderRamen() {
     const bp = biquadCoeffs('bp', 1200, 0.6); const st = [0, 0, 0, 0];
     biquad(evM, len, bp[0], bp[1], bp[2], bp[3], bp[4], st);
     for (let i = 0; i < len; i++) evM[i] += (rnd() * 2 - 1) * 0.02 * Math.exp(-i / (0.1 * SR));
-    addPanned(start, len, 0.8, 0.012);
+    addPanned(start, len, 0.8, 0.036);
   }
+  // level: -27 dBFS, pot bubbling clearly on the right
+  normalizeWindows([[10, 20]], -27);
 }
 
 // =============================================================================
@@ -439,7 +490,13 @@ function renderFootsteps() {
       addPanned(start, Math.max(slen, tlen), pan, 0.09 * Math.exp(gauss() * 0.2));
     }
   }
-  // hollow wooden knocks on the bridge, 22.5–25 s
+  // level: footsteps -36 dBFS (one gain over the whole layer)
+  normalizeWindows([[0.6, 19], [32, 39]], -36);
+  // hollow wooden knocks on the bridge, 22.5–25 s. Rendered into their own
+  // buffers so their -32 dBFS fit does not rescale the footsteps above.
+  const kL = new Float32Array(N), kR = new Float32Array(N);
+  const saveL = L, saveR = R;
+  L = kL; R = kR;
   let t = 22.5, side = 0;
   while (t < 25) {
     t += (1 / 1.65) * (0.9 + rnd() * 0.2);
@@ -453,13 +510,18 @@ function renderFootsteps() {
     }
     addPanned(start, len, side ? 0.55 : 0.45, 0.07); side ^= 1;
   }
+  L = saveL; R = saveR;
+  normalizeWindows([[22.5, 25]], -32, kL, kR);
+  for (let i = 0; i < N; i++) { L[i] += kL[i]; R[i] += kR[i]; }
 }
 
 // =============================================================================
 // 8. CANAL
 // =============================================================================
 function renderCanal() {
-  const env = t => smooth(21, 25, t) * (0.7 + 0.3 * Math.exp(-Math.pow((t - 28) / 4, 2)));
+  // flat after the 21-25 s fade-in, so the -3 dB canalEnv step lands at
+  // -26 dBFS after 35 s (the old 28 s bump also attenuated the tail)
+  const env = t => smooth(21, 25, t);
   // water lapping against stone: slow AM band noise 200–900 Hz
   addBed(200, 900, 0.7,
     t => env(t) * (0.6 + 0.4 * Math.sin(TAU * t / 2.7) + 0.2 * Math.sin(TAU * t / 4.3)),
@@ -476,7 +538,38 @@ function renderCanal() {
     const f0 = 1000 + rnd() * 3000, dur = 0.005 + rnd() * 0.010; const len = Math.floor(dur * SR);
     let ph = rnd() * TAU; const w0 = TAU * f0 / SR;
     for (let i = 0; i < len; i++) { const u = i / len; ph += w0; evM[i] = Math.sin(ph) * Math.exp(-4 * u); }
-    addPanned(start, len, rnd(), 0.03 * e * Math.exp(gauss() * 0.5));
+    addPanned(start, len, rnd(), 0.05 * e * Math.exp(gauss() * 0.5));
+  }
+  // individual soft gurgles: short damped sines, rising pitch, 250–900 Hz, 6–10/s
+  let tg = 21; const rateG = 8;
+  while (tg < DUR) {
+    tg += -Math.log(1 - rnd()) / rateG;
+    if (tg >= DUR) break;
+    const e = env(tg); if (e < 0.02) continue;
+    const start = Math.floor(tg * SR);
+    const f0 = 250 + rnd() * 650, rise = 0.1 + rnd() * 0.25, dur = 0.04 + rnd() * 0.08;
+    const len = Math.floor(dur * SR);
+    let ph = rnd() * TAU; const w0 = TAU * f0 / SR;
+    for (let i = 0; i < len; i++) { const u = i / len; ph += w0 * (1 + rise * u); evM[i] = Math.sin(ph) * Math.exp(-3 * u); }
+    addPanned(start, len, rnd(), 0.05 * e * Math.exp(gauss() * 0.4));
+  }
+  // a few larger single drops with a small resonance, every 1–2 s
+  let td = 21; const rateD = 0.7;
+  while (td < DUR) {
+    td += -Math.log(1 - rnd()) / rateD;
+    if (td >= DUR) break;
+    const e = env(td); if (e < 0.02) continue;
+    const start = Math.floor(td * SR);
+    const f0 = 350 + rnd() * 450, rise = 0.05 + rnd() * 0.15, dur = 0.25 + rnd() * 0.35;
+    const len = Math.floor(dur * SR);
+    let ph = rnd() * TAU; const w0 = TAU * f0 / SR;
+    const f1 = f0 * (2.4 + rnd() * 0.6), w1 = TAU * f1 / SR;
+    let ph1 = rnd() * TAU;
+    for (let i = 0; i < len; i++) {
+      const u = i / len; ph += w0 * (1 + rise * u); ph1 += w1;
+      evM[i] = Math.sin(ph) * Math.exp(-4 * u) + 0.4 * Math.sin(ph1) * Math.exp(-7 * u);
+    }
+    addPanned(start, len, rnd(), 0.09 * e * Math.exp(gauss() * 0.3));
   }
   // two gentle koi swirls: low bubble sweep 180→420 Hz + small splash
   for (const tt of [26.8, 29.0]) {
@@ -487,8 +580,11 @@ function renderCanal() {
       const e = Math.sin(PI * u) * Math.exp(-2 * u);
       evM[i] = Math.sin(ph) * e * 0.7 + (rnd() * 2 - 1) * 0.1 * Math.exp(-u * 5);
     }
-    addPanned(start, len, 0.5, 0.12);
+    addPanned(start, len, 0.5, 0.15);
   }
+  // level: -23 dBFS from 25–32 s, -26 dBFS from 32–45 s
+  normalizeWindows([[25, 32]], -23);
+  for (let i = 0; i < N; i++) { const g = canalEnv(i / SR); L[i] *= g; R[i] *= g; }
 }
 
 // =============================================================================
@@ -507,7 +603,7 @@ function renderMystery() {
     if (env < 0.0001) continue;
     let v = 0;
     for (let k = 0; k < rot.length; k++) { const r = rot[k]; const nx = r.x * r.c - r.y * r.s; r.y = r.x * r.s + r.y * r.c; r.x = nx; v += r.x; }
-    v *= 0.012 * env;
+    v *= 0.019 * env;
     L[i] += v; R[i] += v * 0.98;
   }
   // temple bell, once, very far, at 40.6 s: inharmonic partials of 110 Hz, 9 s decay
@@ -519,7 +615,7 @@ function renderMystery() {
       for (let k = 0; k < 4; k++) v += Math.sin(TAU * 110 * partials[k] * t) * amps[k] * Math.exp(-t * decays[k]);
       evM[i] = v;
     }
-    addPanned(start, len, 0.5, 0.03);
+    addPanned(start, len, 0.5, 0.06);
   }
   // small glass furin at 12.4 s and 16.1 s, right side
   for (const tt of [12.4, 16.1]) {
@@ -531,7 +627,7 @@ function renderMystery() {
         + 0.5 * Math.sin(TAU * f0 * 2.76 * t) * Math.exp(-t * 4)
         + 0.3 * Math.sin(TAU * f0 * 5.4 * t) * Math.exp(-t * 6);
     }
-    addPanned(start, len, 0.85, 0.02);
+    addPanned(start, len, 0.85, 0.032);
   }
 }
 
@@ -552,24 +648,40 @@ function makeFdn(lengthsMs, rt60, dampHz) {
     inL[i] = Math.cos(a); inR[i] = Math.sin(a);
     outL[i] = Math.cos(a + 1.2); outR[i] = Math.sin(a + 1.2);
   }
-  return { n, len, idx, lp, g, inL, inR, outL, outR, buf, damp };
+  return { n, len, idx, lp, g, inL, inR, outL, outR, buf, damp, damped: new Float32Array(n) };
 }
 const fdnOut = new Float32Array(4);
 function fdnStepBoth(t, o, sL, sR) {
   let tl = 0, tr = 0, ol = 0, or = 0;
+  // tight: read damped outputs, Householder mix, write back
+  let sumT = 0;
   for (let i = 0; i < 8; i++) {
     const w = t.idx[i], d = t.buf[i][w];
     t.lp[i] += t.damp * (d - t.lp[i]);
-    t.buf[i][w] = t.lp[i] * t.g[i] + sL * t.inL[i] + sR * t.inR[i];
-    t.idx[i] = (w + 1 === t.len[i]) ? 0 : w + 1;
+    t.damped[i] = t.lp[i] * t.g[i];
+    sumT += t.damped[i];
     tl += d * t.outL[i]; tr += d * t.outR[i];
   }
+  const fT = 0.25 * sumT;
+  for (let i = 0; i < 8; i++) {
+    const w = t.idx[i];
+    t.buf[i][w] = t.damped[i] - fT + sL * t.inL[i] + sR * t.inR[i];
+    t.idx[i] = (w + 1 === t.len[i]) ? 0 : w + 1;
+  }
+  // open
+  let sumO = 0;
   for (let i = 0; i < 8; i++) {
     const w = o.idx[i], d = o.buf[i][w];
     o.lp[i] += o.damp * (d - o.lp[i]);
-    o.buf[i][w] = o.lp[i] * o.g[i] + sL * o.inL[i] + sR * o.inR[i];
-    o.idx[i] = (w + 1 === o.len[i]) ? 0 : w + 1;
+    o.damped[i] = o.lp[i] * o.g[i];
+    sumO += o.damped[i];
     ol += d * o.outL[i]; or += d * o.outR[i];
+  }
+  const fO = 0.25 * sumO;
+  for (let i = 0; i < 8; i++) {
+    const w = o.idx[i];
+    o.buf[i][w] = o.damped[i] - fO + sL * o.inL[i] + sR * o.inR[i];
+    o.idx[i] = (w + 1 === o.len[i]) ? 0 : w + 1;
   }
   fdnOut[0] = tl; fdnOut[1] = tr; fdnOut[2] = ol; fdnOut[3] = or;
 }
@@ -612,16 +724,23 @@ function statsRow(name, bufL, bufR) {
 }
 
 function finalize(outPath, masterL, masterR) {
-  // high-pass 28 Hz
-  const hp = biquadCoeffs('hp', 28, 0.707); const sL = [0, 0, 0, 0], sR = [0, 0, 0, 0];
+  // high-pass 28 Hz, primed with the loop tail so the filter state wraps
+  const hp = biquadCoeffs('hp', 28, 0.707);
+  const PRIME = Math.round(0.1 * SR);
+  const tailL = new Float32Array(PRIME), tailR = new Float32Array(PRIME);
+  for (let j = 0; j < PRIME; j++) { tailL[j] = masterL[N - PRIME + j]; tailR[j] = masterR[N - PRIME + j]; }
+  const sL = [0, 0, 0, 0], sR = [0, 0, 0, 0];
+  biquad(tailL, PRIME, hp[0], hp[1], hp[2], hp[3], hp[4], sL);
+  biquad(tailR, PRIME, hp[0], hp[1], hp[2], hp[3], hp[4], sR);
   biquad(masterL, N, hp[0], hp[1], hp[2], hp[3], hp[4], sL);
   biquad(masterR, N, hp[0], hp[1], hp[2], hp[3], hp[4], sR);
-  // gentle bus saturation
+  // gentle bus saturation; drive raised so the louder -19.5 dBFS target fits under -2.5 dBFS
+  const DRIVE = 2.5;
   for (let i = 0; i < N; i++) {
-    masterL[i] = Math.tanh(masterL[i] * 1.2) / 1.2;
-    masterR[i] = Math.tanh(masterR[i] * 1.2) / 1.2;
+    masterL[i] = Math.tanh(masterL[i] * DRIVE) / DRIVE;
+    masterR[i] = Math.tanh(masterR[i] * DRIVE) / DRIVE;
   }
-  // loudness: RMS ≈ -24 dBFS, peaks under -3 dBFS
+  // loudness: RMS ≈ -19.5 dBFS, peaks under -2.5 dBFS
   let sum = 0, peak = 0;
   for (let i = 0; i < N; i++) {
     const l = masterL[i], r = masterR[i];
@@ -631,9 +750,9 @@ function finalize(outPath, masterL, masterR) {
     if (ar > peak) peak = ar;
   }
   const rms = Math.sqrt(sum / (N * 2));
-  const target = Math.pow(10, -24 / 20);
+  const target = Math.pow(10, -19.5 / 20);
   let gain = target / (rms + 1e-12);
-  const peakLimit = Math.pow(10, -3 / 20);
+  const peakLimit = Math.pow(10, -2.5 / 20);
   if (peak * gain > peakLimit) gain = peakLimit / peak;
   for (let i = 0; i < N; i++) { masterL[i] *= gain; masterR[i] *= gain; }
 
@@ -704,6 +823,12 @@ function main() {
       sendL[i] += l * sg; sendR[i] += r * sg;
     }
   }
+
+  // clear the reverb send of sub-150 Hz rumble
+  const sendHp = biquadCoeffs('hp', 150, 0.707);
+  const sLst = [0, 0, 0, 0], sRst = [0, 0, 0, 0];
+  biquad(sendL, N, sendHp[0], sendHp[1], sendHp[2], sendHp[3], sendHp[4], sLst);
+  biquad(sendR, N, sendHp[0], sendHp[1], sendHp[2], sendHp[3], sendHp[4], sRst);
 
   processReverb(tight, open, sendL, sendR, masterL, masterR);
   finalize(outPath, masterL, masterR);

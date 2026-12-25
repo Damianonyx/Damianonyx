@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Kit, rng, lerp, hash1 } from './util.js';
+import { Kit, rng, lerp, hash1, clamp } from './util.js';
 import { cityMaterial } from './material.js';
 
 function arcShell(k, cx, cy, r, a0, a1, w, seg, z = 0) {
@@ -199,7 +199,7 @@ export function streetLight(ctx, k, h, { style = 'modern', color = '#ffd2a0', po
     k.box(0, 0.06, 0, 0.22, 0.12, 0.22);
     k.cyl(0, h, 0, 0.05, 0.09, 0.12, 8);
     const rb = 0.10, rt = 0.14;
-    k.surf('plain', '#ffd9a0', { emit: 5, wet: 0.2, flick });
+    k.surf('plain', '#ffd9a0', { emit: 11, wet: 0.2 });
     for (let i = 0; i < 6; i++) {
       const a0 = i / 6 * Math.PI * 2, a1 = (i + 1) / 6 * Math.PI * 2;
       k.quad([Math.cos(a0) * rb, y0, Math.sin(a0) * rb], [Math.cos(a0) * rt, y1, Math.sin(a0) * rt], [Math.cos(a1) * rt, y1, Math.sin(a1) * rt], [Math.cos(a1) * rb, y0, Math.sin(a1) * rb]);
@@ -217,82 +217,102 @@ export function streetLight(ctx, k, h, { style = 'modern', color = '#ffd2a0', po
     k.cyl(0, y1, 0, rt + 0.02, 0.02, 0.10, 6);
     k.cyl(0, y1 + 0.10, 0, 0.006, 0.006, 0.08, 6);
     k.sphere(0, y1 + 0.16, 0, 0.025, 8);
-    ctx.rig.add({ pos: k.toWorld(0, cy, 0), color: '#ffd9a0', power: 9, flick, key });
+    ctx.rig.add({ pos: k.toWorld(0, cy, 0), color: '#ffd9a0', power, flick, key });
   }
 }
 
-export function willow(k, h, seed, { strands = 420, leafStep = 0.07, crown = 3.4 } = {}) {
+export function willow(k, h, seed, { strands = 190, leafStep = 0.055, crown = 3.4 } = {}) {
   const r = rng(seed);
-  k.surf('wood', '#4a3a28', { wet: 0.6, rough: 0.1 });
-  const trunkPts = [];
-  let x = 0, z = 0;
-  for (let i = 0; i <= 4; i++) {
-    const t = i / 4;
-    trunkPts.push([x, h * 0.5 * t, z]);
-    x += r.range(-0.06, 0.06); z += r.range(-0.06, 0.06);
-  }
-  k.tube(trunkPts, 0.11, 7);
-  const top = trunkPts[4];
-  const limbs = [];
-  const nl = r.int(7, 9);
+  const near = strands >= 140;
+  const nStrands = near ? 190 : 80;
+  const seg = near ? 6 : 4;
   const R = crown * 0.5;
-  for (let i = 0; i < nl; i++) {
-    const a = i / nl * Math.PI * 2 + r.range(-0.25, 0.25);
-    const dx = Math.cos(a), dz = Math.sin(a);
-    const reach = R * r.range(0.75, 1.05);
-    const pts = [];
-    for (let j = 0; j <= 4; j++) {
-      const t = j / 4;
-      const rad = reach * t;
-      pts.push([top[0] + dx * rad, top[1] + Math.sin(t * Math.PI * 0.5) * 0.9 - t * t * 0.35, top[2] + dz * rad]);
-    }
-    k.tube(pts, 0.028, 5);
-    limbs.push(pts);
+  const leanA = r.range(0, Math.PI * 2);
+  const lx = Math.cos(leanA), lz = Math.sin(leanA);
+  k.surf('wood', '#4a3a28', { wet: 0.6, rough: 0.1 });
+  k.cyl(0, 0, 0, 0.17, 0.12, 0.4, 8);
+  const trunkTop = [lx * 0.2, h * 0.52, lz * 0.2];
+  k.tube([[0, 0.25, 0], [lx * 0.06, h * 0.2, lz * 0.06], [lx * 0.13, h * 0.37, lz * 0.13], trunkTop], 0.1, 7);
+  const forkY = h * 0.8;
+  const forks = [];
+  for (const s of [-1, 1]) {
+    const a = leanA + s * 1.9;
+    const f = [lx * 0.2 + Math.cos(a) * 0.5, forkY * (s > 0 ? 1 : 0.94), lz * 0.2 + Math.sin(a) * 0.5];
+    k.tube([trunkTop, [(trunkTop[0] + f[0]) * 0.5, (trunkTop[1] + f[1]) * 0.5 + 0.12, (trunkTop[2] + f[2]) * 0.5], f], 0.065, 6);
+    forks.push(f);
   }
-  const cA = new THREE.Color('#4a6b2c'), cB = new THREE.Color('#2c4420');
-  for (let i = 0; i < strands; i++) {
-    const limb = limbs[r.int(0, limbs.length - 1)];
-    const t = r.range(0.12, 1.0);
-    const f = t * 4, j = Math.min(3, Math.floor(f)), ft = f - j;
-    const p0 = [lerp(limb[j][0], limb[j + 1][0], ft), lerp(limb[j][1], limb[j + 1][1], ft), lerp(limb[j][2], limb[j + 1][2], ft)];
-    const L = 1.2 + 2.0 * r() * r();
-    const w = 0.004 + 0.003 * r();
-    const col = cA.clone().lerp(cB, r());
-    k.surf('plain', [col.r, col.g, col.b], { wet: 0.6 });
-    const ang = r.range(0, Math.PI * 2);
-    const wx = Math.cos(ang), wz = Math.sin(ang);
-    const sx = -wz, sz = wx;
-    const swayAmp = r.range(0.03, 0.09), phase = r.range(0, Math.PI * 2);
-    let prev = null;
-    for (let s = 0; s <= 5; s++) {
-      const tt = s / 5;
-      const y = p0[1] - L * tt;
-      const sway = Math.sin(tt * Math.PI * 1.6 + phase) * swayAmp * tt;
-      const cx = p0[0] + sx * sway, cz = p0[2] + sz * sway;
-      const hw = w * 0.5 * (1 - tt * 0.3);
-      const cur = [cx, y, cz, wx, wz, hw];
-      if (prev) {
-        k.quad([prev[0] - prev[3] * prev[5], prev[1], prev[2] - prev[4] * prev[5]],
-               [prev[0] + prev[3] * prev[5], prev[1], prev[2] + prev[4] * prev[5]],
-               [cur[0] + cur[3] * cur[5], cur[1], cur[2] + cur[4] * cur[5]],
-               [cur[0] - cur[3] * cur[5], cur[1], cur[2] - cur[4] * cur[5]]);
+  const limbs = [];
+  for (let fi = 0; fi < forks.length; fi++) {
+    const f = forks[fi];
+    for (let i = 0; i < 4; i++) {
+      const a = leanA + fi * 1.9 + (i - 1.5) * 0.85 + r.range(-0.2, 0.2);
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const reach = R * r.range(0.7, 1.05);
+      const pts = [];
+      for (let j = 0; j <= 4; j++) {
+        const t = j / 4;
+        pts.push([f[0] + dx * reach * t, f[1] + Math.sin(t * Math.PI * 0.55) * 0.7 - t * t * 0.28, f[2] + dz * reach * t]);
       }
-      prev = cur;
+      k.tube(pts, 0.026, 5);
+      limbs.push(pts);
     }
-    const nLeaf = Math.floor(L / leafStep);
-    for (let l = 1; l <= nLeaf; l++) {
-      const tt = l * leafStep / L;
-      const y = p0[1] - L * tt;
-      const sway = Math.sin(tt * Math.PI * 1.6 + phase) * swayAmp * tt;
-      const cx = p0[0] + sx * sway, cz = p0[2] + sz * sway;
-      for (let side = -1; side <= 1; side += 2) {
-        const ll = 0.04 + 0.02 * r();
-        const la = ang + side * r.range(0.6, 1.4);
-        const lx = Math.cos(la), lz = Math.sin(la);
-        const bx = cx + lx * 0.004, bz = cz + lz * 0.004;
-        const px = -lz * 0.0035, pz = lx * 0.0035;
-        k.quad([bx - px, y, bz - pz], [bx + px, y, bz + pz], [bx + lx * ll, y - ll * 0.4, bz + lz * ll], [bx + lx * ll, y - ll * 0.4, bz + lz * ll]);
-      }
+  }
+  const onPoly = (pts, t) => {
+    const f = clamp(t, 0, 1) * (pts.length - 1);
+    const j = Math.min(pts.length - 2, Math.floor(f));
+    const u = f - j;
+    return [lerp(pts[j][0], pts[j + 1][0], u), lerp(pts[j][1], pts[j + 1][1], u), lerp(pts[j][2], pts[j + 1][2], u)];
+  };
+  const cA = new THREE.Color('#4c6a34'), cB = new THREE.Color('#26401f');
+  const perLimb = nStrands / limbs.length;
+  for (let i = 0; i < nStrands; i++) {
+    const limb = limbs[i % limbs.length];
+    const j = Math.floor(i / limbs.length);
+    const t = 0.25 + 0.75 * clamp((j + r.range(0.15, 0.85)) / perLimb, 0, 1);
+    const p0 = onPoly(limb, t);
+    p0[0] += r.range(-0.03, 0.03); p0[2] += r.range(-0.03, 0.03);
+    let L = r.range(1.2, 3.2);
+    if (p0[1] - L < 0.7) L = Math.max(0.8, p0[1] - 0.7);
+    let rx = p0[0] - trunkTop[0], rz = p0[2] - trunkTop[2];
+    const rl = Math.hypot(rx, rz);
+    if (rl < 0.05) { rx = Math.cos(leanA + i * 1.7); rz = Math.sin(leanA + i * 1.7); } else { rx /= rl; rz /= rl; }
+    const tx = -rz, tz = rx;
+    const bow = r.range(0.08, 0.3), amp = r.range(0.02, 0.08), phase = r.range(0, Math.PI * 2);
+    const col = cA.clone().lerp(cB, r());
+    const pts = [];
+    for (let s = 0; s <= seg; s++) {
+      const tt = s / seg;
+      const sway = Math.sin(tt * Math.PI * 1.2 + phase) * amp * tt;
+      pts.push([p0[0] + rx * bow * tt + tx * sway, p0[1] - L * tt, p0[2] + rz * bow * tt + tz * sway]);
+    }
+    k.surf('plain', [col.r * 0.45, col.g * 0.45, col.b * 0.45], { wet: 0.8 });
+    const hw = 0.0035;
+    for (let s = 0; s < seg; s++) {
+      const a = pts[s], b = pts[s + 1];
+      k.quad([a[0] - tx * hw, a[1], a[2] - tz * hw], [a[0] + tx * hw, a[1], a[2] + tz * hw],
+             [b[0] + tx * hw, b[1], b[2] + tz * hw], [b[0] - tx * hw, b[1], b[2] - tz * hw]);
+    }
+    k.surf('plain', [col.r, col.g, col.b], { wet: 0.8 });
+    const nRows = Math.max(4, Math.floor(L / leafStep));
+    for (let q = 0; q < nRows; q++) {
+      if (r() < 0.15) continue;
+      const tt = (q + r.range(0.15, 0.85)) / nRows;
+      const p = onPoly(pts, tt);
+      const a = r.range(0, Math.PI * 2);
+      const droop = (50 + r.range(0, 30)) * Math.PI / 180 + r.range(-0.14, 0.14);
+      const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop);
+      const dx = ca * cd, dy = -sd, dz = sa * cd;
+      let sx = -dz, sz = dx;
+      const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+      const len = r.range(0.07, 0.12);
+      const w = r.range(0.010, 0.014);
+      const bx = p[0], by = p[1], bz = p[2];
+      const ex = bx + dx * len, ey = by + dy * len, ez = bz + dz * len;
+      const bw = w * 0.5, tw = w * 0.09;
+      k.quad([bx - sx * bw, by, bz - sz * bw],
+             [bx + sx * bw, by, bz + sz * bw],
+             [ex + sx * tw, ey, ez + sz * tw],
+             [ex - sx * tw, ey, ez - sz * tw]);
     }
   }
 }
@@ -425,23 +445,29 @@ export function build(ctx) {
   railing(kFar, -40, -2.3, -16.22);
   railing(kFar, 2.3, 100, -16.22);
 
-  const nearLights = [[6.2, 0], [12.6, 3], [20.5, 0], [29.5, 0], [38.5, 0], [47.5, 0], [56.5, 0], [65.5, 0], [74.5, 0], [83.5, 0], [92.5, 0]];
-  for (const [x, flick] of nearLights) {
+  const nearLights = [[5.2, 0, 14], [12.6, 3, 14], [21, 0, 14], [29, 0, 14], [38, 0, 9], [48, 0, 9], [60, 0, 9], [74, 0, 9]];
+  for (const [x, flick, power] of nearLights) {
     const k = x < 20 ? kNear : kNF;
-    k.at(x, 0, -3.55, 0, () => streetLight(ctx, k, 2.97, { style: 'retro', color: '#ffb066', power: 9, flick, key: 2 }));
+    k.at(x, 0, -3.72, 0, () => streetLight(ctx, k, 2.97, { style: 'retro', color: '#ffb066', power, flick, key: 2 }));
   }
   for (let x = -36; x <= 96; x += 8) {
-    kFar.at(x, 0, -16.6, 0, () => streetLight(ctx, kFar, 2.97, { style: 'retro', color: '#ffb066', power: 9, flick: 0, key: 1 }));
+    const power = x >= -4 && x <= 20 ? 14 : 9;
+    const flick = x === 12 ? 3 : 0;
+    kFar.at(x, 0, -16.6, 0, () => streetLight(ctx, kFar, 2.97, { style: 'retro', color: '#ffb066', power, flick, key: 1 }));
   }
 
-  const rowX = [8.6, 9.25, 9.95, 10.6, 11.35];
-  const frameCols = ['#5a1f22', '#1a3a5a', '#2a2a2a', '#6a6a2a', '#4a1a4a'];
+  const rowX = [6.4, 8.2, 10.0, 11.8];
+  const frameCols = ['#5a1f22', '#1a3a5a', '#2a2a2a', '#6a6a2a'];
+  const rowRy = [0.07, -0.05, 0.04, -0.06];
+  const rowLean = [-0.07, -0.10, -0.06, -0.09];
   for (let i = 0; i < rowX.length; i++) {
-    const lean = i === 3 ? 0.5 : 0.08 * (i % 2 ? 1 : -1);
-    kNear.push(rowX[i], i === 3 ? 0.05 : 0.0, -3.1, -Math.PI / 2 + (i - 2) * 0.05, lean, 0, 1);
+    kNear.push(rowX[i], 0.02, -3.62, rowRy[i], rowLean[i], 0, 1);
     bicycle(kNear, { frame: frameCols[i], basket: i % 2 === 0, seed: 10 + i });
     kNear.pop();
   }
+  kNear.push(17.6, 0.02, -0.7, 0.05, 0.12, 0, 1);
+  bicycle(kNear, { frame: '#4a1a4a', basket: true, seed: 14 });
+  kNear.pop();
   for (const [i, x] of [14.6, 15.5].entries()) {
     kNear.push(x, 0, -0.75, 0, 0.12, 0, 1);
     bicycle(kNear, { frame: i ? '#2a4a2a' : '#3a3a3a', basket: true, seed: 20 + i });
@@ -494,11 +520,13 @@ export function build(ctx) {
     kNear.push(0, 0.4, 0.12, 0, 0, -0.2, 1); kNear.box(0, 0, 0, 0.5, 0.8, 0.03); kNear.pop();
   });
 
-  kNF.at(22.5, 0, -3.0, 0, () => willow(kNF, 5.5, 60));
-  kNF.at(34, 0, -3.0, 0, () => willow(kNF, 6.0, 61));
+  for (const [i, x] of [18, 26, 34].entries()) {
+    const k = x < 20 ? kNear : kNF;
+    k.at(x, 0, -3.4, 0, () => willow(k, 5.5 + i * 0.4, 60 + i));
+  }
   const farWillowX = [-6, 5.5, 13.5, 24, 35, 46, 57, 68, 79, 90];
   for (let i = 0; i < farWillowX.length; i++) {
-    kFar.at(farWillowX[i], 0, -16.9, 0, () => willow(kFar, 5.0 + hash1(i) * 2, 70 + i, { strands: 260, leafStep: 0.14 }));
+    kFar.at(farWillowX[i], 0, -16.9, 0, () => willow(kFar, 5.0 + hash1(i) * 2, 70 + i, { strands: 80 }));
   }
   kFar.at(-12, 0, -19.5, 0, () => bench(kFar));
   kFar.at(18, 0, -19.5, 0, () => bench(kFar));

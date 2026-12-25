@@ -578,6 +578,231 @@ function bezT(p0, p1, p2, p3, t) {
   ];
 }
 
+// leaping carp: a cubic spine plus a tapering half-width builds the body outline
+const KOI = [[600, 118], [505, 198], [300, 300], [170, 232]];
+function koiSp(t) { return bez(KOI[0], KOI[1], KOI[2], KOI[3], t); }
+function koiTan(t) {
+  const d = bezT(KOI[0], KOI[1], KOI[2], KOI[3], t);
+  const l = Math.hypot(d[0], d[1]) || 1;
+  return [d[0] / l, d[1] / l];
+}
+function koiNrm(t) { const d = koiTan(t); return [-d[1], d[0]]; }
+function koiW(t) {
+  if (t < 0.10) { const u = 1 - t / 0.10; return 44 * Math.sqrt(Math.max(0, 1 - u * u)); }
+  if (t < 0.45) return 44 * (1 - 0.12 * (t - 0.10) / 0.35);
+  return 5 + 33.72 * Math.pow(1 - (t - 0.45) / 0.55, 1.25);
+}
+// side +1 back, -1 belly; inset > 0 pulls the line inside the body
+function koiOff(t, side, inset) {
+  const p = koiSp(t), n = koiNrm(t), d = koiW(t) * side - inset;
+  return [p[0] + n[0] * d, p[1] + n[1] * d];
+}
+function q2(a, c, b, t) {
+  const u = 1 - t;
+  return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]];
+}
+
+function drawKoiSign(g, w, h, r) {
+  metalBoard(g, w, h, r, { base: '#06080c', frame: '#20242c' });
+  const OR = '#ff7a2a', WH = '#fff0d8', CY = '#27d7ff';
+
+  // body: back edge, round the tail stem, back along the belly
+  const body = new Path2D();
+  const NB = 72;
+  for (let i = 0; i <= NB; i++) {
+    const p = koiOff(i / NB, 1, 0);
+    if (i === 0) body.moveTo(p[0], p[1]); else body.lineTo(p[0], p[1]);
+  }
+  for (let i = NB; i >= 0; i--) {
+    const p = koiOff(i / NB, -1, 0);
+    body.lineTo(p[0], p[1]);
+  }
+  body.closePath();
+  neonPath(g, body, OR, 4.2, { glow: 0.95 });
+
+  // inner contour at a fixed inset, rounded off at both ends
+  const tA = 0.05, tB = 0.86, NI = 56;
+  const inner = new Path2D();
+  let p = koiOff(tA, 1, 7);
+  inner.moveTo(p[0], p[1]);
+  for (let i = 1; i <= NI; i++) {
+    p = koiOff(tA + (tB - tA) * i / NI, 1, 7);
+    inner.lineTo(p[0], p[1]);
+  }
+  const tc = koiSp(tB + 0.04);
+  p = koiOff(tB, -1, 7);
+  inner.quadraticCurveTo(tc[0], tc[1], p[0], p[1]);
+  for (let i = NI - 1; i >= 0; i--) {
+    p = koiOff(tA + (tB - tA) * i / NI, -1, 7);
+    inner.lineTo(p[0], p[1]);
+  }
+  const hc = koiSp(tA - 0.04);
+  p = koiOff(tA, 1, 7);
+  inner.quadraticCurveTo(hc[0], hc[1], p[0], p[1]);
+  inner.closePath();
+  neonPath(g, inner, WH, 2.1, { glow: 0.7 });
+
+  // dorsal fin: one long swept fin, five rays
+  const d0 = koiOff(0.22, 1, 0), d1 = koiOff(0.62, 1, 0);
+  const n0 = koiNrm(0.22), n1 = koiNrm(0.62);
+  const peak = koiOff(0.32, 1, -62);
+  const dc1 = [d0[0] + n0[0] * 66, d0[1] + n0[1] * 66];
+  const dc2 = [(peak[0] + d1[0]) * 0.5 + n1[0] * 26, (peak[1] + d1[1]) * 0.5 + n1[1] * 26];
+  const dorsal = new Path2D();
+  dorsal.moveTo(d0[0], d0[1]);
+  dorsal.quadraticCurveTo(dc1[0], dc1[1], peak[0], peak[1]);
+  dorsal.quadraticCurveTo(dc2[0], dc2[1], d1[0], d1[1]);
+  neonPath(g, dorsal, WH, 3.0, { glow: 0.85 });
+  const finEdge = (s) => (s < 0.45 ? q2(d0, dc1, peak, s / 0.45) : q2(peak, dc2, d1, (s - 0.45) / 0.55));
+  const rays = new Path2D();
+  for (let i = 0; i < 5; i++) {
+    const f = i / 4;
+    const b = koiOff(0.25 + f * 0.34, 1, 0);
+    const e = finEdge(0.10 + f * 0.80);
+    rays.moveTo(b[0], b[1]);
+    rays.lineTo(e[0], e[1]);
+  }
+  neonPath(g, rays, WH, 1.8, { glow: 0.6 });
+
+  // pectoral fin, just behind the gill
+  const pec0 = koiOff(0.12, -1, 0), pec1 = koiOff(0.23, -1, 0);
+  const pt = koiTan(0.26);
+  const pecTip = koiOff(0.30, -1, -34);
+  const pecT = [pecTip[0] + pt[0] * 18, pecTip[1] + pt[1] * 18];
+  const pn = koiNrm(0.17);
+  const pec = new Path2D();
+  pec.moveTo(pec0[0], pec0[1]);
+  pec.quadraticCurveTo((pec0[0] + pecT[0]) * 0.5 - pn[0] * 12, (pec0[1] + pecT[1]) * 0.5 - pn[1] * 12, pecT[0], pecT[1]);
+  pec.quadraticCurveTo((pecT[0] + pec1[0]) * 0.5 + pt[0] * 10, (pecT[1] + pec1[1]) * 0.5 + pt[1] * 10, pec1[0], pec1[1]);
+  neonPath(g, pec, WH, 2.8, { glow: 0.8 });
+
+  // ventral fin, further back and smaller
+  const ven0 = koiOff(0.52, -1, 0), ven1 = koiOff(0.62, -1, 0);
+  const vt = koiTan(0.58);
+  const venTip = koiOff(0.60, -1, -30);
+  const venT = [venTip[0] + vt[0] * 12, venTip[1] + vt[1] * 12];
+  const vn = koiNrm(0.57);
+  const ven = new Path2D();
+  ven.moveTo(ven0[0], ven0[1]);
+  ven.quadraticCurveTo((ven0[0] + venT[0]) * 0.5 - vn[0] * 10, (ven0[1] + venT[1]) * 0.5 - vn[1] * 10, venT[0], venT[1]);
+  ven.quadraticCurveTo((venT[0] + ven1[0]) * 0.5 + vt[0] * 8, (venT[1] + ven1[1]) * 0.5 + vt[1] * 8, ven1[0], ven1[1]);
+  neonPath(g, ven, WH, 2.6, { glow: 0.8 });
+
+  // tail: narrow stem, large forked flowing fin
+  const S = koiSp(1), TT = koiTan(1), NN = koiNrm(1);
+  const st = koiOff(1, 1, 0), sb = koiOff(1, -1, 0);
+  const up = [S[0] + TT[0] * 92 + NN[0] * 52, S[1] + TT[1] * 92 + NN[1] * 52];
+  const lo = [S[0] + TT[0] * 80 - NN[0] * 64, S[1] + TT[1] * 80 - NN[1] * 64];
+  const notch = [S[0] + TT[0] * 44, S[1] + TT[1] * 44];
+  const c1 = [S[0] + TT[0] * 40 + NN[0] * 46, S[1] + TT[1] * 40 + NN[1] * 46];
+  const c2 = [(up[0] + notch[0]) * 0.5 + 19.3, (up[1] + notch[1]) * 0.5 - 5.2];
+  const c3 = [(notch[0] + lo[0]) * 0.5 + 9.8, (notch[1] + lo[1]) * 0.5 + 15.1];
+  const c4 = [(lo[0] + sb[0]) * 0.5, (lo[1] + sb[1]) * 0.5 + 18];
+  const tail = new Path2D();
+  tail.moveTo(st[0], st[1]);
+  tail.quadraticCurveTo(c1[0], c1[1], up[0], up[1]);
+  tail.quadraticCurveTo(c2[0], c2[1], notch[0], notch[1]);
+  tail.quadraticCurveTo(c3[0], c3[1], lo[0], lo[1]);
+  tail.quadraticCurveTo(c4[0], c4[1], sb[0], sb[1]);
+  neonPath(g, tail, WH, 3.0, { glow: 0.85 });
+  const tr = new Path2D();
+  const ends = [q2(st, c1, up, 0.55), up, lo, q2(lo, c4, sb, 0.5)];
+  for (let i = 0; i < ends.length; i++) {
+    tr.moveTo(S[0], S[1]);
+    tr.lineTo(ends[i][0], ends[i][1]);
+  }
+  neonPath(g, tr, WH, 1.8, { glow: 0.6 });
+
+  // head: gill arc, eye, mouth, two barbels
+  const g0 = koiOff(0.15, 1, 0), g1 = koiOff(0.15, -1, 0);
+  const gc = koiSp(0.09);
+  const gill = new Path2D();
+  gill.moveTo(g0[0], g0[1]);
+  gill.quadraticCurveTo(gc[0], gc[1], g1[0], g1[1]);
+  neonPath(g, gill, OR, 2.6, { glow: 0.7 });
+  const eye = koiOff(0.06, 0.35, 0);
+  neonCircle(g, eye[0], eye[1], 8, WH, 2.4, { glow: 0.8 });
+  neonCircle(g, eye[0], eye[1], 3.2, OR, 3.0, { glow: 0.6 });
+  const m0 = koiOff(0.03, 1, 0), m1 = koiOff(0.03, -1, 0);
+  const sn = koiSp(0);
+  const mouth = new Path2D();
+  mouth.moveTo(m0[0], m0[1]);
+  mouth.quadraticCurveTo(sn[0] + 6, sn[1] - 2, m1[0], m1[1]);
+  neonPath(g, mouth, OR, 2.6, { glow: 0.7 });
+  const bar = new Path2D();
+  bar.moveTo(sn[0] - 4, sn[1] + 8);
+  bar.quadraticCurveTo(sn[0] + 10, sn[1] + 20, sn[0] + 4, sn[1] + 40);
+  bar.moveTo(sn[0] - 8, sn[1] - 2);
+  bar.quadraticCurveTo(sn[0] + 6, sn[1] + 2, sn[0] + 6, sn[1] + 20);
+  neonPath(g, bar, WH, 2.2, { glow: 0.7 });
+
+  // three rows of regular scale arcs, rear half only, clipped to the body
+  const scales = new Path2D();
+  const rowF = [0.55, 0.05, -0.45];
+  const cols = 13;
+  for (let j = 0; j < 3; j++) {
+    for (let i = 0; i < cols; i++) {
+      const t = 0.42 + 0.48 * (i + 0.5 * j) / cols;
+      if (t > 0.90) continue;
+      const wv = koiW(t);
+      const R = Math.max(2.4, Math.min(6.0, wv * 0.16));
+      if (Math.abs(rowF[j]) * wv + R * 0.85 > wv) continue;
+      const sp = koiSp(t), nn = koiNrm(t), tg = koiTan(t);
+      const qx = sp[0] + nn[0] * rowF[j] * wv, qy = sp[1] + nn[1] * rowF[j] * wv;
+      for (let k = 0; k <= 8; k++) {
+        const a = -Math.PI / 2 + Math.PI * k / 8;
+        const x = qx + nn[0] * R * Math.cos(a) + tg[0] * R * Math.sin(a);
+        const y = qy + nn[1] * R * Math.cos(a) + tg[1] * R * Math.sin(a);
+        if (k === 0) scales.moveTo(x, y); else scales.lineTo(x, y);
+      }
+    }
+  }
+  neonPath(g, scales, OR, 1.9, { clip: body, glow: 0.5 });
+
+  // two seigaiha crests with foam curls
+  const arcs = new Path2D();
+  const crest = (cx, cy, R, nr) => {
+    for (let i = 0; i < nr; i++) {
+      const rr = R * (1 - i * 0.21);
+      arcs.moveTo(cx - rr, cy);
+      arcs.arc(cx, cy, rr, Math.PI, Math.PI * 2);
+    }
+  };
+  crest(150, 400, 92, 4);
+  crest(540, 404, 76, 4);
+  neonPath(g, arcs, CY, 3.2, { glow: 0.9 });
+  const foam = new Path2D();
+  const curl = (cx, cy, r0, turns, dir) => {
+    const n = 22;
+    foam.moveTo(cx + r0, cy);
+    for (let i = 1; i <= n; i++) {
+      const a = dir * turns * Math.PI * 2 * i / n;
+      const rr = r0 * (1 - 0.82 * i / n);
+      foam.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+    }
+  };
+  curl(112, 314, 13, 1.1, 1);
+  curl(188, 314, 13, 1.1, -1);
+  curl(150, 298, 8, 1.0, 1);
+  curl(508, 330, 11, 1.1, 1);
+  curl(572, 330, 11, 1.1, -1);
+  curl(540, 316, 7, 1.0, -1);
+  neonPath(g, foam, CY, 2.4, { glow: 0.8 });
+
+  // four splash drops
+  const drops = new Path2D();
+  const drop = (x, y, s) => {
+    drops.moveTo(x, y - s * 2.0);
+    drops.quadraticCurveTo(x + s * 0.95, y - s * 0.7, x + s * 0.7, y);
+    drops.arc(x, y, s * 0.7, 0, Math.PI * 2);
+  };
+  drop(86, 300, 7);
+  drop(262, 336, 6);
+  drop(430, 318, 6.5);
+  drop(628, 330, 5.5);
+  neonPath(g, drops, CY, 2.4, { glow: 0.8 });
+}
+
 export const NEON = [
   {
     name: 'n_izakaya', w: 220, h: 720,
@@ -674,6 +899,7 @@ export const NEON = [
   {
     name: 'n_koi', w: 720, h: 420,
     draw(g, w, h, r) {
+      return drawKoiSign(g, w, h, r);
       metalBoard(g, w, h, r, { base: '#06080c', frame: '#20242c' });
       const body = new Path2D();
       body.moveTo(140, 310);

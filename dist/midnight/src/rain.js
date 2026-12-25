@@ -34,26 +34,33 @@ out vec4 outColor;
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float a = vAge;
-  float fade = smoothstep(0.0, 0.08, a) * (1.0 - smoothstep(0.55, 1.0, a));
-  float crown = 0.0;
-  for (int i = 0; i < 7; i++) {
+  float env = smoothstep(0.0, 0.10, a) * (1.0 - smoothstep(0.45, 1.0, a));
+  vec2 rp = vec2(p.x, p.y * 1.9);
+  float R = 0.14 + 0.60 * a;
+  float rd = (length(rp) - R) * 26.0;
+  float ring = exp(-rd * rd) * (1.0 - a) * (1.0 - a);
+  float spikes = 0.0;
+  for (int i = 0; i < 5; i++) {
     float fi = float(i);
-    float ang = fi * 0.8975979 + vSeed.x * 6.2831853;
+    float ang = fi * 1.2566371 + vSeed.x * 6.2831853;
     vec2 dir = vec2(cos(ang), sin(ang));
-    float vr = 0.75 + 0.5 * fract(vSeed.y * 17.0 + fi * 0.37);
-    float radial = 0.12 + 0.68 * a * vr;
-    float height = 0.08 + 1.25 * a * vr - 1.65 * a * a;
-    vec2 c = dir * radial + vec2(0.0, height);
-    float d = length(p - c);
-    crown += exp(-d * d * 700.0) * (1.0 - a * 0.55);
+    vec2 per = vec2(-dir.y, dir.x);
+    float vr = 0.7 + 0.6 * fract(vSeed.y * 13.0 + fi * 0.41);
+    float L = (0.22 + 0.55 * a) * vr;
+    float w0 = 0.055 * (1.0 - 0.45 * a);
+    vec2 q = p - dir * 0.08;
+    float al = dot(q, dir);
+    float pe = dot(q, per);
+    float w = w0 * (1.0 - clamp(al / max(L, 0.001), 0.0, 1.0)) + 0.006;
+    float body = exp(-pe * pe / (w * w));
+    float ends = smoothstep(0.0, 0.05, al) * (1.0 - smoothstep(L * 0.6, L, al));
+    spikes += body * ends;
   }
-  vec2 rp = vec2(p.x, (p.y + 0.28) * 1.8);
-  float rr = (length(rp) - 0.55) * 16.0;
-  float rim = exp(-rr * rr) * (1.0 - a);
-  float profile = (crown * 0.85 + rim * 0.30) * fade;
+  float profile = (ring * 0.9 + spikes * 0.7) * env;
   float lum = dot(vLight, vec3(0.2126, 0.7152, 0.0722));
+  vec3 ccol = mix(vLight, vec3(lum), 0.45);
   float alpha = profile * vAlpha * 0.20 * clamp(lum * 12.0, 0.0, 1.0);
-  outColor = vec4(vLight * profile * vAlpha * 1.8, alpha);
+  outColor = vec4(ccol * profile * vAlpha * 2.0, alpha);
 }
 `;
 
@@ -156,8 +163,8 @@ void main() {
   vec3 p = uCam + mod(q - uCam, box) - box * 0.5;
 
   float vis = 1.0;
-  if (p.x > 2.35 && p.x < 3.4 && p.z > 3.6 && p.z < 9.2 && p.y < 2.9) vis = 0.0;
-  if (abs(p.x) > 2.5 && p.z > 0.0 && p.y < 2.6) vis = 0.0;
+  if (p.x > 2.2 && p.z > 3.4 && p.z < 9.4 && p.y < 2.9) vis = 0.0;
+  if (p.y < 2.6 && abs(p.x) > 2.5 && p.z > 0.0) vis = 0.0;
   if (abs(p.x) > 3.2 && p.z > 0.0) vis = 0.0;
   if (abs(p.x) > 3.3 && (p.z > 0.0 || p.z < -20.0)) vis = 0.0;
   if ((p.z > -4.0 || p.z < -16.0) && p.y < 0.0) vis = 0.0;
@@ -175,34 +182,36 @@ void main() {
   float depth = clip.w;
   float pxPerM = uRes.y * projectionMatrix[1][1] / (2.0 * depth);
   float worldW = layer < 0.5 ? mix(0.0014, 0.0020, aData.z) : (layer < 1.5 ? mix(0.0022, 0.0032, aData.z) : mix(0.0040, 0.0070, aData.z));
-  float minW = layer < 0.5 ? 0.65 : (layer < 1.5 ? 0.85 : 1.1);
+  float minW = 2.6;
   float physW = worldW * pxPerM;
   float widthPx = max(minW, physW);
-  float energy = clamp(physW / max(widthPx, 0.0001), 0.02, 1.0);
+  float energy = clamp(physW / max(widthPx, 0.0001), 0.03, 1.0);
   float len = speed * (1.0 / 50.0);
   if (layer < 0.5) len = 0.30;
   else if (layer > 1.5) len *= 1.35;
   len *= mix(0.85, 1.15, aData.w);
-  float lenPx = max(1.2, len * pxPerM);
 
   vec3 vn = normalize(vel);
-  vec4 ca = projectionMatrix * viewMatrix * vec4(p - vn * 0.5, 1.0);
-  vec4 cb = projectionMatrix * viewMatrix * vec4(p + vn * 0.5, 1.0);
-  vec2 dir = vec2(0.0, 1.0);
-  if (ca.w > 0.0 && cb.w > 0.0) {
-    vec2 sa = ca.xy / ca.w * uRes;
-    vec2 sb = cb.xy / cb.w * uRes;
-    vec2 d = sb - sa;
-    if (dot(d, d) > 0.000001) dir = normalize(d);
+  vec4 ca = projectionMatrix * viewMatrix * vec4(p - vn * len * 0.5, 1.0);
+  vec4 cb = projectionMatrix * viewMatrix * vec4(p + vn * len * 0.5, 1.0);
+  if (ca.w < 0.15 || cb.w < 0.15) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
   }
+  vec2 sa = ca.xy / ca.w * uRes;
+  vec2 sb = cb.xy / cb.w * uRes;
+  vec2 d = sb - sa;
+  float dl = length(d);
+  vec2 dir = dl > 0.0001 ? d / dl : vec2(0.0, 1.0);
+  float lenPx = max(2.0, dl);
   vec2 perp = vec2(-dir.y, dir.x);
-  vec2 ndc = clip.xy / clip.w;
+  vec2 ndc = (sa + sb) / uRes - 1.0;
   ndc += (perp * position.x * widthPx + dir * position.y * lenPx) * vec2(2.0 / uRes.x, 2.0 / uRes.y);
   gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
 
-  float baseA = layer < 0.5 ? 0.65 : (layer < 1.5 ? 0.38 : 0.22);
+  float baseA = layer < 0.5 ? 0.42 : (layer < 1.5 ? 0.38 : 0.22);
   float maxD = layer < 0.5 ? 5.5 : (layer < 1.5 ? 14.0 : 38.0);
-  vAlpha = baseA * energy * mix(0.75, 1.15, aSeed.w) * (1.0 - smoothstep(maxD * 0.65, maxD, depth));
+  vAlpha = baseA * energy * mix(0.75, 1.15, aSeed.w) * (1.0 - smoothstep(maxD * 0.65, maxD, depth)) * smoothstep(0.7, 1.8, depth);
   vLight = rainLight(p);
   vSeed = aSeed.w;
 }
@@ -216,14 +225,13 @@ in float vAlpha;
 in float vSeed;
 out vec4 outColor;
 void main() {
-  float x = abs(vUv.x * 2.0 - 1.0);
-  float core = exp(-x * x * 16.0) * (1.0 - smoothstep(0.72, 1.0, x));
-  float halo = exp(-x * x * 3.0) * 0.18;
+  float x = vUv.x * 2.0 - 1.0;
+  float core = exp(-x * x * 3.5);
   float ends = pow(max(sin(PI * vUv.y), 0.0), 0.65);
-  float profile = (core + halo) * ends;
+  float profile = core * ends;
   float lum = dot(vLight, vec3(0.2126, 0.7152, 0.0722));
   float alpha = profile * vAlpha * 0.08 * clamp(lum * 16.0, 0.0, 1.0);
-  outColor = vec4(vLight * profile * vAlpha * 1.35, alpha);
+  outColor = vec4(vLight * profile * vAlpha * 2.16, alpha);
 }
 `;
   meshes.push(makeMesh(rainGeo, makeMaterial(uni, rainVS, rainFS), 'rain-streaks', 30));
@@ -238,9 +246,8 @@ void main() {
     sSeeds[i * 4 + 1] = sr();
     sSeeds[i * 4 + 2] = sr();
     sSeeds[i * 4 + 3] = sr();
-    const surface = i < 100 ? 1 : (i < 220 ? 2 : 0);
-    sData[i * 4] = surface;
-    sData[i * 4 + 1] = surface === 1 ? Math.floor(sr() * 5.0) : sr();
+    sData[i * 4] = 0.0;
+    sData[i * 4 + 1] = sr();
     sData[i * 4 + 2] = sr();
     sData[i * 4 + 3] = sr();
   }
@@ -270,12 +277,6 @@ float surfaceHeight(vec2 xz) {
   float y = 0.0;
   if (xz.y > -16.0 && xz.y < -4.0) y = -1.7;
   if (abs(xz.x) < 1.7 && xz.y > -16.4 && xz.y < -3.6) y = max(y, deckHeight(xz.y));
-  if (xz.x > 2.25 && xz.x < 3.2 && xz.y > 0.85 && xz.y < 3.45) y = 1.32;
-  for (int i = 0; i < 5; i++) {
-    float z = 4.25 + float(i) * 1.05;
-    vec2 d = xz - vec2(2.48, z);
-    if (dot(d, d) < 0.0576) y = 0.64;
-  }
   return y;
 }
 void main() {
@@ -287,17 +288,17 @@ void main() {
   float ageN = fract(uTime / 0.22 + aSeed.w);
   float cycle = floor(uTime / 0.22 + aSeed.w);
   vec2 h = hash22(vec2(cycle * 1.13 + aSeed.z * 91.7, aSeed.x * 47.3 + aSeed.y * 11.9));
-  vec3 p;
-  if (aData.x < 0.5) {
-    vec2 grid = floor(aSeed.xy * 38.0);
-    vec2 base = (grid + 0.15 + 0.7 * h) * (18.0 / 38.0);
-    vec2 xz = uCam.xz + mod(base - uCam.xz, vec2(18.0)) - vec2(9.0);
-    p = vec3(xz.x, surfaceHeight(xz), xz.y);
-  } else if (aData.x < 1.5) {
-    float z = 4.25 + aData.y * 1.05;
-    p = vec3(2.48 + (h.x - 0.5) * 0.32, 0.64, z + (h.y - 0.5) * 0.32);
-  } else {
-    p = vec3(mix(2.35, 3.05, h.x), 1.32, mix(1.0, 3.3, h.y));
+  vec2 grid = floor(aSeed.xy * 38.0);
+  vec2 base = (grid + 0.15 + 0.7 * h) * (18.0 / 38.0);
+  vec2 xz = uCam.xz + mod(base - uCam.xz, vec2(18.0)) - vec2(9.0);
+  vec3 p = vec3(xz.x, surfaceHeight(xz), xz.y);
+  if (p.x > 2.2 && p.z > 3.4 && p.z < 9.4 && p.y < 2.9) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (p.y < 2.6 && abs(p.x) > 2.5 && p.z > 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
   }
   float dist = length(p - uCam);
   float nearFade = 1.0 - smoothstep(7.0, 9.0, dist);
@@ -392,6 +393,14 @@ void main() {
     return;
   }
   vec3 p = vec3(aStart.x, aStart.y - 4.9 * age * age, aStart.z);
+  if (p.x > 2.2 && p.z > 3.4 && p.z < 9.4 && p.y < 2.9) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (p.y < 2.6 && abs(p.x) > 2.5 && p.z > 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
   if (clip.w < 0.05) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -412,8 +421,8 @@ void main() {
   vec2 perp = vec2(-dir.y, dir.x);
   float worldW = 0.004 * mix(0.85, 1.15, aData.w);
   float physW = worldW * pxPerM;
-  float widthPx = max(1.0, physW);
-  float energy = clamp(physW / widthPx, 0.1, 1.0);
+  float widthPx = max(2.6, physW);
+  float energy = clamp(physW / widthPx, 0.03, 1.0);
   float len = 0.022 + 0.025 * clamp(age / max(fallT, 0.001), 0.0, 1.0);
   float lenPx = max(2.0, len * pxPerM);
   vec2 ndc = clip.xy / clip.w;
@@ -433,13 +442,13 @@ in float vAlpha;
 in float vSeed;
 out vec4 outColor;
 void main() {
-  float x = abs(vUv.x * 2.0 - 1.0);
-  float core = exp(-x * x * 12.0) * (1.0 - smoothstep(0.70, 1.0, x));
+  float x = vUv.x * 2.0 - 1.0;
+  float core = exp(-x * x * 3.5);
   float ends = pow(max(sin(PI * vUv.y), 0.0), 0.60);
   float profile = core * ends;
   float lum = dot(vLight, vec3(0.2126, 0.7152, 0.0722));
   float alpha = profile * vAlpha * 0.10 * clamp(lum * 14.0, 0.0, 1.0);
-  outColor = vec4(vLight * profile * vAlpha * 2.0 * mix(0.85, 1.15, vSeed), alpha);
+  outColor = vec4(vLight * profile * vAlpha * 3.2 * mix(0.85, 1.15, vSeed), alpha);
 }
 `;
   meshes.push(makeMesh(dripGeo, makeMaterial(uni, dripVS, dripFS), 'eave-drips', 32));
@@ -474,6 +483,14 @@ void main() {
   }
   float sn = sa / 0.16;
   vec3 p = vec3(aStart.x, aData.z + 0.006, aStart.z);
+  if (p.x > 2.2 && p.z > 3.4 && p.z < 9.4 && p.y < 2.9) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (p.y < 2.6 && abs(p.x) > 2.5 && p.z > 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
   float nearFade = 1.0 - smoothstep(6.0, 9.0, length(p - uCam));
   vec4 clip = projectionMatrix * viewMatrix * vec4(p, 1.0);
   if (clip.w < 0.05 || nearFade <= 0.001) {

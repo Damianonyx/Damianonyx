@@ -31,6 +31,26 @@ function stool(k, x, z, ry) {
   });
 }
 
+// raised noren: one lit atlas quad (characters kept), panel splits, hem, bamboo rod
+function norenCurtain(k, name, x, yTop, w, h, { panels = 5, z = 0.10 } = {}) {
+  const yC = yTop - h / 2;
+  k.sign(name, x, yC, z, w, h, 0, { emit: 0.30, lit: true, tint: [1.6, 1.55, 1.55], wet: 0.25 });
+  k.surf('plain', '#160b09', { wet: 0.2 });
+  for (let i = 1; i < panels; i++) {
+    const gx = x - w / 2 + (w / panels) * i;
+    k.box(gx, yC, z + 0.006, 0.016, h, 0.004);
+  }
+  k.surf('plain', '#2a1410', { wet: 0.2 });
+  k.box(x, yTop - h + 0.012, z + 0.004, w, 0.024, 0.006);
+  k.surf('woodfine', '#8a6a3a', { wet: 0.3 });
+  k.push(x, yTop + 0.03, z, 0, 0, Math.PI / 2);
+  k.cyl(0, -w / 2 - 0.08, 0, 0.018, 0.018, w + 0.16, 8);
+  k.pop();
+  k.surf('plain', '#3a2a18', { wet: 0.3 });
+  k.sphere(x - w / 2 - 0.08, yTop + 0.03, z, 0.026, 8);
+  k.sphere(x + w / 2 + 0.08, yTop + 0.03, z, 0.026, 8);
+}
+
 // ceramic ramen bowl; full adds broth, noodles, chashu, egg, nori, scallion
 function bowl(k, x, y, z, opts = {}) {
   const { full = false, rim = '#c03028', r = 0.105 } = opts;
@@ -121,7 +141,12 @@ function buildShop(ctx, k, R, steam) {
   k.box(0, 2.35, 0.06, W, 0.18, 0.16, { bevel: 0.01 });
 
   wall(k, W, 2.4, 6.1, [{ x: 0, y: 4.15, w: 2.6, h: 1.5 }], { surf: 'wood', tint: '#4a3a2c', thick: 0.2, wet: 0.4 });
-  eave(k, 0, 2.75, W, 0.85, { tint: '#ffffff', slope: 0.35, rafters: true, gutter: true, pipe: 1 });
+  eave(k, 0, 2.75, W, 0.85, { tint: '#ffffff', slope: 0.35, rafters: true, gutter: false, pipe: 1 });
+  // thin dark half-round gutter, raised and pushed outboard of the lantern line
+  k.surf('metal', '#2a2624', { wet: 0.5, rough: 0.1 });
+  k.push(0, 2.52, 0.90, 0, 0, Math.PI / 2);
+  k.cyl(0, -W / 2 - 0.1, 0, 0.045, 0.045, W + 0.2, 10, { caps: false });
+  k.pop();
   wallSign(ctx, k, 'w_ramen', 0, 3.45, 3.6, { emit: 1, lit: true, spots: 4, key: 1.2, z: 0.1 });
   rig.sign(k, 'n_ramen', -1.5, 3.05, 0.12, 2.3, null, 0, { emit: 5, key: 2, power: 6 });
   projectingSign(ctx, k, 'n_rain', -2.6, 4.6, 1.9, { emit: 4, key: 1.5, z: 0.35, box: true });
@@ -138,6 +163,9 @@ function buildShop(ctx, k, R, steam) {
     const sx = -2.6 + (i + 0.5) * (5.2 / 64);
     k.box(sx, 0.48, -0.36, 0.055, 0.96, 0.05);
   }
+  // dark backing so no pale wall shows through the slat gaps
+  k.surf('woodfine', '#2a1a10', { wet: 0.2 });
+  k.box(0, 0.48, -0.40, 5.2, 0.96, 0.03);
   k.surf('metal', '#b08d4a', { wet: 0.4, rough: -0.2 });
   k.tube([[-2.6, 0.18, -0.15], [2.6, 0.18, -0.15]], 0.02, 8);
   for (const bx of [-2.4, 0, 2.4]) k.tube([[bx, 0.18, -0.15], [bx, 0.18, -0.34]], 0.012, 6);
@@ -176,65 +204,128 @@ function buildShop(ctx, k, R, steam) {
   k.push(-2.4, cy, cz - 0.05, 0, -0.3, 0);
   k.box(0, 0.06, 0, 0.12, 0.12, 0.01);
   k.pop();
-  // serving shelf dressing
-  bottle(k, -1.6, 1.22, -0.925, 0.16, 0.028, '#2a1a10');
-  bottle(k, -1.45, 1.22, -0.925, 0.14, 0.026, '#3a2a18');
-  k.surf('plain', '#c8b060', { wet: 0.4 });
-  k.lathe([[0, 0], [0.05, 0], [0.06, 0.02], [0.05, 0.1], [0.03, 0.12], [0, 0.12]], 0.6, 1.22, -0.925, 12);
 
-  // kitchen
+
+  // kitchen: white glazed tile, steel stove behind the counter, pots, shelf, rail
+  k.surf('tile', '#f2ead8', { wet: 0.35, rough: -0.15 });
+  k.box(0, 1.7, -3.17, 5.3, 3.4, 0.06);
   k.surf('metal', '#b8bcc0', { wet: 0.4, rough: -0.1 });
-  k.box(0, 0.945, -1.7, 4.8, 0.05, 0.8, { bevel: 0.01 });
-  for (const lx of [-2.3, 0, 2.3]) for (const lz of [-1.35, -2.05]) k.cyl(lx, 0, lz, 0.025, 0.025, 0.92, 8);
-  k.sign('in_kitchen', 0, 1.225, -3.15, 5.3, 2.45, 0, { emit: 0.9, lit: false });
-
-  const potX = [-1.4, -0.3, 0.8];
-  for (let i = 0; i < 3; i++) {
-    const px = potX[i], pz = -1.75, py = 1.02;
-    k.surf('metal', '#4a4a4e', { wet: 0.3 });
-    k.push(px, 0.99, pz, 0, Math.PI / 2, 0);
-    k.torus(0, 0, 0, 0.12, 0.02, 16, 6);
+  k.box(0, 0.90, -2.3, 4.9, 0.06, 1.1, { bevel: 0.01 });
+  k.surf('metal', '#8a8e92', { wet: 0.4 });
+  for (const lx of [-2.3, 0, 2.3]) for (const lz of [-1.7, -2.9]) k.cyl(lx, 0, lz, 0.03, 0.03, 0.87, 8);
+  // raised iron burner frame: three stock pots stand 1.12 -> 1.58 at z -1.55, clear of the serving shelf
+  const potDefs = [[-1.0, -1.55], [0.1, -1.55], [1.1, -1.55]];
+  k.surf('metal', '#3a3a3e', { wet: 0.3 });
+  k.box(0.05, 1.075, -1.55, 2.95, 0.05, 0.50, { bevel: 0.008 });
+  k.surf('metal', '#2a2a2e', { wet: 0.3 });
+  for (const lx of [-1.38, 1.48]) for (const lz of [-1.70, -1.40]) k.cyl(lx, 0, lz, 0.028, 0.028, 1.05, 8);
+  k.tube([[-1.38, 0.34, -1.40], [1.48, 0.34, -1.40]], 0.016, 6);
+  k.tube([[-1.38, 0.34, -1.70], [1.48, 0.34, -1.70]], 0.016, 6);
+  for (const [px, pz] of potDefs) {
+    k.surf('metal', '#2a2a2e', { wet: 0.3 });
+    k.cyl(px, 1.10, pz, 0.25, 0.25, 0.02, 18);
+    k.push(px, 1.115, pz, 0, Math.PI / 2, 0);
+    k.surf('plain', '#3a6aff', { emit: 7, wet: 0 });
+    k.torus(0, 0, 0, 0.15, 0.010, 18, 6);
+    k.surf('plain', '#ff7a20', { emit: 5, wet: 0 });
+    k.torus(0, 0, 0, 0.08, 0.009, 14, 6);
     k.pop();
-    k.surf('plain', '#3a6aff', { emit: 8, wet: 0 });
-    k.cyl(px, 0.97, pz, 0.07, 0.02, 0.05, 10);
-    k.surf('metal', '#d8dade', { wet: 0.3, rough: -0.15 });
-    k.lathe([[0, 0], [0.2, 0], [0.22, 0.015], [0.22, 0.43], [0.235, 0.445], [0.22, 0.455], [0.2, 0.44], [0.2, 0.02], [0, 0.02]], px, py, pz, 22);
-    for (const s of [-1, 1]) k.tube([[px + s * 0.22, py + 0.3, pz], [px + s * 0.28, py + 0.3, pz]], 0.012, 6);
-    k.push(px + 0.05, py + 0.46, pz, 0.3, 0.25 + R.range(-0.05, 0.05), 0);
-    k.lathe([[0, 0], [0.18, 0], [0.21, 0.015], [0.18, 0.03], [0, 0.03]], 0, 0, 0, 18);
+    const bl = k.toWorld(px, 1.12, pz);
+    rig.add({ pos: bl, color: '#4a7aff', power: 0.6, size: 0.2 });
+  }
+  // three stock pots r0.23, bodies 1.12 -> 1.58, rims above the serving shelf
+  for (const [px, pz] of potDefs) {
+    const py = 1.12;
+    k.surf('metal', '#d8dade', { wet: 0.35, rough: -0.15 });
+    k.lathe([[0, 0], [0.23, 0], [0.23, 0.44], [0.245, 0.45], [0.23, 0.46], [0.215, 0.44], [0.215, 0.02], [0, 0.02]], px, py, pz, 24);
+    for (const s of [-1, 1]) k.tube([[px + s * 0.23, py + 0.32, pz], [px + s * 0.30, py + 0.32, pz]], 0.013, 6);
+    k.surf('plain', '#c8b090', { wet: 1.0, rough: -0.3 });
+    k.cyl(px, py + 0.42, pz, 0.215, 0.215, 0.006, 22);
+    k.push(px + 0.06, py + 0.46, pz, 0.3, 0.25, 0);
+    k.lathe([[0, 0], [0.19, 0], [0.22, 0.015], [0.19, 0.03], [0, 0.03]], 0, 0, 0, 20);
     k.pop();
-    const wp = k.toWorld(px, py + 0.5, pz);
-    steam.push({ pos: [wp.x, wp.y, wp.z], radius: 0.32, rate: 1.0 });
-    const bl = k.toWorld(px, 1.0, pz);
-    rig.add({ pos: bl, color: '#3a6aff', power: 1.0, size: 0.2 });
+    const wp = k.toWorld(px, py + 0.46, pz);
+    steam.push({ pos: [wp.x, wp.y, wp.z], radius: 0.45, rate: 1.0, kind: 'pot', hot: true });
   }
-  // warm heat lamp hung under the hood, ~0.5 m above the pots
-  k.surf('metal', '#5a5e62', { wet: 0.3 });
-  k.tube([[-0.3, 1.99, -1.6], [-0.3, 1.9, -1.6]], 0.006, 5);
-  k.surf('metal', '#9aa0a4', { wet: 0.3, rough: -0.1 });
-  k.cyl(-0.3, 1.82, -1.6, 0.13, 0.05, 0.08, 16, { caps: false });
-  k.surf('plain', '#ffc98a', { emit: 12, wet: 0 });
-  k.sphere(-0.3, 1.82, -1.6, 0.045, 12);
-  const hwp = k.toWorld(-0.3, 1.82, -1.6);
-  rig.add({ pos: hwp, color: '#ffc98a', power: 3, key: 1.5, size: 0.15 });
-
-  // noodle boiler
-  const nx = 1.8, nz = -2.3;
-  k.surf('metal', '#9aa0a4', { wet: 0.5, rough: -0.1 });
-  k.box(nx, 0.2, nz, 0.7, 0.4, 0.5);
-  k.box(nx, 0.675, nz, 0.8, 0.55, 0.6, { bevel: 0.01 });
-  k.surf('plain', '#6a7a80', { wet: 1.0, rough: -0.3 });
-  k.box(nx, 0.94, nz, 0.72, 0.01, 0.52);
-  for (let i = 0; i < 6; i++) {
-    const bx = nx - 0.25 + (i % 3) * 0.25;
-    const bz = nz - 0.12 + Math.floor(i / 3) * 0.24;
-    k.surf('metal', '#8a8e92', { wet: 0.4 });
-    k.box(bx, 0.98, bz, 0.16, 0.1, 0.16);
-    k.surf('woodfine', '#a88858', { wet: 0.3 });
-    k.tube([[bx, 1.03, bz], [bx, 1.18, bz]], 0.012, 6);
+  // noodle boiler with strainer handles
+  {
+    const nx = 1.7, nz = -2.3;
+    k.surf('metal', '#9aa0a4', { wet: 0.5, rough: -0.1 });
+    k.box(nx, 0.93, nz, 0.8, 0.06, 0.6, { bevel: 0.01 });
+    k.surf('plain', '#6a7a80', { wet: 1.0, rough: -0.3 });
+    k.box(nx, 0.965, nz, 0.72, 0.01, 0.52);
+    k.surf('plain', '#3a6aff', { emit: 7, wet: 0 });
+    k.box(nx, 0.955, nz, 0.6, 0.006, 0.4);
+    for (let i = 0; i < 3; i++) {
+      const bx = nx - 0.22 + i * 0.22;
+      k.surf('metal', '#c8ccd0', { wet: 0.5 });
+      k.cyl(bx, 0.97, nz, 0.09, 0.09, 0.12, 12, { caps: false });
+      k.tube([[bx, 1.09, nz], [bx, 1.24, nz + 0.06]], 0.010, 6);
+      k.surf('woodfine', '#a88858', { wet: 0.3 });
+      k.cyl(bx, 1.24, nz + 0.06, 0.016, 0.016, 0.08, 8);
+    }
+    const nwp = k.toWorld(nx, 1.05, nz);
+    steam.push({ pos: [nwp.x, nwp.y, nwp.z], radius: 0.22, rate: 1.2, kind: 'pot', hot: true });
   }
-  const nwp = k.toWorld(nx, 1.05, nz);
-  steam.push({ pos: [nwp.x, nwp.y, nwp.z], radius: 0.3, rate: 1.2 });
+  // steel shelf, six stacks of five white bowls
+  k.surf('metal', '#b8bcc0', { wet: 0.4, rough: -0.1 });
+  k.box(0, 1.52, -3.0, 4.6, 0.03, 0.26, { bevel: 0.005 });
+  k.surf('metal', '#8a8e92', { wet: 0.4 });
+  for (const bx of [-2.2, 0, 2.2]) k.tube([[bx, 1.52, -3.12], [bx, 1.52, -2.88]], 0.012, 6);
+  k.surf('plain', '#f0ece2', { wet: 0.3, rough: -0.2 });
+  for (let s = 0; s < 6; s++) {
+    const sx = -2.0 + s * 0.8;
+    for (let i = 0; i < 5; i++) {
+      k.lathe([[0, 0], [0.035, 0], [0.05, 0.008], [0.062, 0.03], [0.065, 0.045], [0.058, 0.048], [0.045, 0.03], [0.025, 0.012], [0, 0.01]], sx, 1.535 + i * 0.032, -3.0, 12);
+    }
+  }
+  // rail at 1.78 with ladles, strainers and pans
+  k.surf('metal', '#8a8e92', { wet: 0.4 });
+  k.tube([[-2.3, 1.78, -2.95], [2.3, 1.78, -2.95]], 0.014, 6);
+  for (let i = 0; i < 7; i++) {
+    const hx = -2.1 + i * 0.7;
+    k.tube([[hx, 1.78, -2.95], [hx, 1.66, -2.95]], 0.006, 5);
+    if (i % 3 === 0) {
+      k.surf('metal', '#c8ccd0', { wet: 0.5 });
+      k.lathe([[0, 0], [0.05, 0], [0.06, 0.02], [0.05, 0.06], [0, 0.06]], hx, 1.58, -2.95, 12);
+    } else if (i % 3 === 1) {
+      k.surf('metal', '#b8bcc0', { wet: 0.5 });
+      k.torus(hx, 1.60, -2.95, 0.07, 0.008, 14, 6);
+      k.surf('plain', '#9aa0a4', { wet: 0.6, rough: -0.2 });
+      k.cyl(hx, 1.595, -2.95, 0.065, 0.065, 0.004, 14);
+    } else {
+      k.surf('metal', '#6a6e72', { wet: 0.4 });
+      k.push(hx, 1.60, -2.95, 0, Math.PI / 2, 0);
+      k.cyl(0, 0, 0, 0.09, 0.09, 0.03, 16);
+      k.pop();
+      k.tube([[hx + 0.09, 1.60, -2.95], [hx + 0.22, 1.60, -2.95]], 0.010, 6);
+    }
+  }
+  // handwritten menu strips on the tile, seen under the noren
+  k.sign('m_strips', -0.5, 2.14, -3.10, 3.8, null, 0, { emit: 0.35, lit: true });
+  k.sign('m_board', 2.15, 2.05, -3.10, 0.5, null, 0, { emit: 0.4, lit: true });
+  k.sign('m_note', -2.55, 2.02, -3.10, 0.3, null, 0, { emit: 0.35, lit: true });
+  // two warm bulbs over the counter
+  for (const bx of [-1.2, 1.2]) {
+    k.surf('plain', '#1a1a1a', { wet: 0.2 });
+    k.tube([[bx, 2.5, -0.5], [bx, 2.12, -0.5]], 0.006, 5);
+    k.surf('plain', '#ffcf98', { emit: 9, wet: 0 });
+    k.sphere(bx, 2.08, -0.5, 0.045, 12);
+    const wp = k.toWorld(bx, 2.08, -0.5);
+    rig.add({ pos: wp, color: '#ffcf98', power: 4, key: 2, size: 0.1 });
+  }
+  // warm fill so tile and steel read bright from inside
+  {
+    const a = k.toWorld(-1.4, 2.2, -2.5);
+    rig.add({ pos: a, color: '#ffcf98', power: 6, key: 1.5, size: 0.3 });
+    const b = k.toWorld(1.4, 2.0, -2.6);
+    rig.add({ pos: b, color: '#ffcf98', power: 5, key: 1.2, size: 0.3 });
+  }
+  // steam rising from the bowls on the counter
+  for (const bx of [-1.0, 0.0, 1.0]) {
+    const wp = k.toWorld(bx, 1.12, -0.55);
+    steam.push({ pos: [wp.x, wp.y, wp.z], radius: 0.07, rate: 0.5, kind: 'bowl', hot: true });
+  }
 
   // extractor hood + duct out above the eave
   k.surf('metal', '#b0b4b8', { wet: 0.4, rough: -0.1 });
@@ -248,15 +339,7 @@ function buildShop(ctx, k, R, steam) {
   const ewp = k.toWorld(0, 3.3, 0.6);
   steam.push({ pos: [ewp.x, ewp.y, ewp.z], radius: 0.4, rate: 1.5 });
 
-  // rail with ladles
-  k.surf('metal', '#8a8e92', { wet: 0.4 });
-  k.tube([[-2.2, 1.6, -2.6], [2.2, 1.6, -2.6]], 0.015, 6);
-  for (let i = 0; i < 4; i++) {
-    const lx = -1.8 + i * 1.2;
-    k.tube([[lx, 1.6, -2.6], [lx, 1.45, -2.6]], 0.008, 5);
-    k.surf('metal', '#c8ccd0', { wet: 0.5 });
-    k.lathe([[0, 0], [0.05, 0], [0.06, 0.02], [0.05, 0.05], [0, 0.05]], lx, 1.38, -2.6, 12);
-  }
+  // (hanging rail now lives on the tile wall)
   // lit refrigerator, far left end
   {
     const fx = -2.3, fz = -2.6;
@@ -288,33 +371,42 @@ function buildShop(ctx, k, R, steam) {
     const fwp2 = k.toWorld(fx, 1.0, fz + 0.6);
     rig.add({ pos: fwp2, color: '#cfe8ff', power: 1.5, key: 1.0, size: 0.3 });
   }
-  // serving-shelf colour: red + blue bowl stacks, sake bottles, lit jars, basket, towels
+  // serving-shelf dressing: bottles, chopstick box, jars, towels, plates — nothing emits
   {
     const sy = 1.22, sz = -0.925;
-    k.surf('plain', '#c03028', { wet: 0.35, rough: -0.2 });
-    for (let i = 0; i < 4; i++) k.lathe([[0, 0], [0.05, 0], [0.07, 0.015], [0.09, 0.05], [0.095, 0.08], [0.085, 0.085], [0.07, 0.05], [0.04, 0.02], [0, 0.018]], -1.9, sy + i * 0.05, sz, 14);
-    k.surf('plain', '#2850a0', { wet: 0.35, rough: -0.2 });
-    for (let i = 0; i < 4; i++) k.lathe([[0, 0], [0.05, 0], [0.07, 0.015], [0.09, 0.05], [0.095, 0.08], [0.085, 0.085], [0.07, 0.05], [0.04, 0.02], [0, 0.018]], -1.6, sy + i * 0.05, sz, 14);
-    bottle(k, -0.9, sy, sz, 0.24, 0.032, '#2a6a3a');
-    bottle(k, -0.72, sy, sz, 0.22, 0.03, '#3a7a4a');
-    const jarCols = ['#ffb066', '#7ad04a', '#ff5a5a', '#27d7ff'];
-    for (let i = 0; i < 4; i++) {
-      const jx = 0.1 + i * 0.3;
-      k.surf('plain', jarCols[i], { emit: 1.2, wet: 0.8, rough: -0.3 });
-      k.lathe([[0, 0], [0.05, 0], [0.06, 0.01], [0.06, 0.14], [0.05, 0.16], [0.05, 0.17], [0, 0.17]], jx, sy, sz, 14);
-      k.surf('metal', '#8a8e92', { wet: 0.4 });
-      k.cyl(jx, sy + 0.17, sz, 0.055, 0.055, 0.02, 14);
+    const bR = rng(404);
+    const bottleCols = ['#2a1a10', '#4a1410', '#3a2412', '#5a1a14', '#241408'];
+    const bottleX = [-2.30, -1.78, -1.42, -0.90, -0.46];
+    for (let i = 0; i < 5; i++) {
+      bottle(k, bottleX[i], sy, sz + bR.range(-0.03, 0.03), 0.20 + bR.range(-0.03, 0.06), 0.030 + bR.range(-0.004, 0.006), bottleCols[i]);
     }
-    k.surf('plain', '#e8c020', { wet: 0.4, rough: -0.1 });
-    k.box(1.8, sy + 0.01, sz, 0.3, 0.02, 0.22);
-    k.box(1.66, sy + 0.07, sz, 0.02, 0.12, 0.22);
-    k.box(1.94, sy + 0.07, sz, 0.02, 0.12, 0.22);
-    k.box(1.8, sy + 0.07, sz - 0.1, 0.3, 0.12, 0.02);
-    k.box(1.8, sy + 0.07, sz + 0.1, 0.3, 0.12, 0.02);
-    k.tube([[1.66, sy + 0.13, sz], [1.8, sy + 0.2, sz], [1.94, sy + 0.13, sz]], 0.008, 5);
-    k.surf('cloth', '#e8e4dc', { wet: 0.2 });
-    k.box(2.3, sy - 0.08, sz + 0.13, 0.16, 0.2, 0.015);
-    k.box(2.5, sy - 0.06, sz + 0.13, 0.14, 0.16, 0.015);
+    // small round wooden box of chopsticks
+    k.surf('woodfine', '#8a6a44', { wet: 0.3 });
+    k.lathe([[0, 0], [0.085, 0], [0.09, 0.01], [0.09, 0.07], [0.08, 0.075]], 0.02, sy, sz, 18);
+    k.surf('woodfine', '#c8a878', { wet: 0.25 });
+    for (let i = 0; i < 9; i++) {
+      const a = i * 0.7, rr = 0.02 + 0.05 * ((i * 37) % 10) / 10;
+      const cx = 0.02 + Math.cos(a) * rr, cz = sz + Math.sin(a) * rr;
+      k.tube([[cx, sy + 0.05, cz], [cx + 0.01, sy + 0.20 + 0.02 * ((i * 13) % 5) / 5, cz + 0.01]], 0.0035, 4);
+    }
+    // three ceramic jars: cream, ochre-brown, slate — no emission
+    const jarDefs = [[0.52, 0.080, 0.15, '#e8dcc0'], [0.94, 0.100, 0.18, '#a87838'], [1.44, 0.120, 0.21, '#5a6068']];
+    for (const [jx, jr, jh, jc] of jarDefs) {
+      k.surf('plain', jc, { wet: 0.4, rough: -0.15 });
+      k.lathe([[0, 0], [jr * 0.8, 0], [jr, jh * 0.25], [jr, jh * 0.72], [jr * 0.72, jh * 0.92], [jr * 0.78, jh], [0, jh]], jx, sy, sz, 18);
+      k.cyl(jx, sy + jh + 0.007, sz, jr * 0.82, jr * 0.82, 0.014, 18);
+    }
+    // two folded white towels
+    k.surf('cloth', '#ece8e0', { wet: 0.2 });
+    k.box(1.92, sy + 0.03, sz, 0.20, 0.06, 0.16, { bevel: 0.01 });
+    k.box(1.92, sy + 0.085, sz, 0.18, 0.05, 0.15, { bevel: 0.01 });
+    k.box(2.16, sy + 0.025, sz + 0.01, 0.16, 0.05, 0.14, { bevel: 0.01 });
+    k.box(2.16, sy + 0.07, sz + 0.01, 0.15, 0.04, 0.13, { bevel: 0.01 });
+    // stack of four small dark plates
+    k.surf('plain', '#2a2a30', { wet: 0.4, rough: -0.2 });
+    for (let i = 0; i < 4; i++) {
+      k.lathe([[0, 0], [0.03, 0], [0.065, 0.008], [0.07, 0.016], [0.062, 0.018], [0.03, 0.010], [0, 0.008]], 2.44, sy + i * 0.018, sz, 16);
+    }
   }
   // hanging bunch of dried chillies on the back wall
   {
@@ -368,33 +460,32 @@ function buildShop(ctx, k, R, steam) {
   k.box(2.35, 1.85, -3.13, 0.2, 0.02, 0.005);
 
   // menus
-  k.sign('m_strips', 0, 1.86, -2.95, 3.4, null, 0, { emit: 0.25, lit: true });
+
   k.sign('m_board', 2.55, 1.55, 0.12, 0.55, null, 0, { emit: 0.6, lit: true });
   k.sign('m_photo', 0.8, 0.7, -0.33, 0.4, null, 0, { emit: 0.3, lit: true });
   k.sign('m_hours', -2.5, 1.6, 0.1, 0.3, null, 0, { emit: 0.4, lit: true });
   k.sign('m_note', 2.4, 1.2, 0.1, 0.25, null, 0, { emit: 0.3, lit: true });
 
-  noren(ctx, k, 'noren_ramen', 0, 1.92, 4.9, 0.48, { panels: 5, z: 0.10, rod: true, sway: 0.035 });
-  lanterns(ctx, k, 'l_red', -2.0, 2.0, 2.42, 0.78, 5, { r: 0.17, h: 0.44, emit: 2.6, flick: 4, power: 0.9, key: 0.6 });
-  lanterns(ctx, k, 'l_red', 2.62, 2.05, 0.62, 0.5, 1, { r: 0.27, h: 0.72, emit: 2.4, flick: 4, power: 3, key: 1.2 });
-
-  // interior lamps
-  for (const bx of [-1.8, -0.6, 0.6, 1.8]) {
-    k.surf('plain', '#1a1a1a', { wet: 0.2 });
-    k.tube([[bx, 2.5, -0.7], [bx, 2.1, -0.7]], 0.006, 5);
-    k.surf('metal', '#c8c0b0', { wet: 0.3, rough: -0.1 });
-    k.cyl(bx, 2.0, -0.7, 0.14, 0.04, 0.1, 16, { caps: false });
-    k.surf('plain', '#ffbe78', { emit: 14, wet: 0 });
-    k.sphere(bx, 1.95, -0.7, 0.045, 12);
-    const wp = k.toWorld(bx, 1.95, -0.7);
-    rig.add({ pos: wp, color: '#ffbe78', power: 5, key: 2, size: 0.1 });
+  norenCurtain(k, 'noren_ramen', 0, 2.40, 4.9, 0.42, { panels: 5, z: 0.10 });
+  lanterns(ctx, k, 'l_red', -2.0, 2.0, 2.10, 0.78, 5, { r: 0.17, h: 0.44, emit: 3.9, flick: 4, power: 0.9, key: 0.6 });
+  lanterns(ctx, k, 'l_red', 2.62, 2.05, 0.62, 0.5, 1, { r: 0.27, h: 0.72, emit: 3.6, flick: 4, power: 3, key: 1.2 });
+  // small black caps directly on each paper lantern's top and bottom
+  k.surf('plain', '#14100e', { wet: 0.3 });
+  for (let i = 0; i < 5; i++) {
+    const lx = -2.0 + i;
+    k.cyl(lx, 2.10 + 0.22 + 0.0125, 0.78, 0.09, 0.09, 0.025, 14);
+    k.cyl(lx, 2.10 - 0.22 - 0.0125, 0.78, 0.09, 0.09, 0.025, 14);
   }
-  k.surf('plain', '#ffe2b8', { emit: 6, wet: 0 });
+  k.cyl(2.335, 0.62 + 0.36 + 0.0125, 0.5, 0.09, 0.09, 0.025, 16);
+  k.cyl(2.335, 0.62 - 0.36 - 0.0125, 0.5, 0.09, 0.09, 0.025, 16);
+
+  // (counter bulbs are hung in the kitchen block above)
+  k.surf('plain', '#ffcf98', { emit: 6, wet: 0 });
   k.box(0, 2.3, -2.2, 3.0, 0.04, 0.06);
   k.surf('metal', '#8a8e92', { wet: 0.3 });
   k.box(0, 2.34, -2.2, 3.1, 0.05, 0.1);
   const fwp = k.toWorld(0, 2.3, -2.2);
-  rig.add({ pos: fwp, color: '#ffe2b8', power: 5, key: 1.5, size: 0.3 });
+  rig.add({ pos: fwp, color: '#ffcf98', power: 6, key: 1.5, size: 0.3 });
 
   clutterLow(k, -2.7, -2.0, { seed: 3, z: 0.3, density: 0.8 });
   clutterLow(k, 2.2, 2.7, { seed: 4, z: 0.3, density: 0.6 });
@@ -498,8 +589,8 @@ export function build(ctx) {
   k.at(3.2, 0, 1.8, -Math.PI / 2, () => { buildBinAndUmbrella(ctx, k, R); });
 
   rig.blocks ??= [];
-  rig.blocks.push({ min: [3.2, 2.6, 3.6], max: [6.4, 6.9, 9.2] });
-  rig.blocks.push({ min: [4.4, 0.0, 3.6], max: [6.4, 2.6, 9.2] });
+  rig.blocks.push({ min: [3.2, 2.9, 3.6], max: [6.4, 6.9, 9.2] });
+  rig.blocks.push({ min: [6.5, 0.0, 3.6], max: [8.5, 2.6, 9.2] });
 
   const geo = k.geometry();
   const mat = cityMaterial();

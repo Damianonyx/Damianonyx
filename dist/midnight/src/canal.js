@@ -414,33 +414,51 @@ function toro(k, rig, x, z) {
 function buildBed() {
   const k = new Kit();
   const r = rng(777);
-  const bedY = (x, z) => -3.2
-    + 0.07 * Math.sin(x * 0.55) * Math.cos(z * 0.8)
-    + 0.04 * Math.sin(x * 1.7 + z * 1.1)
-    + 0.03 * Math.cos(x * 0.3 - z * 2.1);
 
-  k.surf('stone', '#565a54', { wet: 1, rough: 0.05, scale: 1 });
-  const nx = 190, nz = 12;
+  // perfectly flat silt: one large quad per 5 m so every normal is +Y
+  k.surf('concrete', '#0d1210', { wet: 0, rough: 0.8, scale: 2.5 });
+  const nx = Math.ceil((WX1 - WX0) / 5);
   for (let i = 0; i < nx; i++) {
-    for (let j = 0; j < nz; j++) {
-      const x0 = WX0 + i, x1 = x0 + 1;
-      const z0 = -16 + j, z1 = z0 + 1;
-      const a = [x0, bedY(x0, z0), z0];
-      const b = [x1, bedY(x1, z0), z0];
-      const c = [x1, bedY(x1, z1), z1];
-      const d = [x0, bedY(x0, z1), z1];
-      k.quad(a, d, c, b);   // +Y winding
+    const x0 = WX0 + i * 5;
+    const x1 = Math.min(x0 + 5, WX1);
+    k.quad([x0, -3.2, -16], [x0, -3.2, -4], [x1, -3.2, -4], [x1, -3.2, -16]);
+  }
+
+  // stones in irregular clusters, dry and matte, 40 % darker
+  const stoneA = new THREE.Color('#20261f').multiplyScalar(0.6);
+  const stoneB = new THREE.Color('#2c322a').multiplyScalar(0.6);
+  const tint = new THREE.Color();
+  for (let cIdx = 0; cIdx < 14; cIdx++) {
+    const cx = r.range(WX0 + 2, WX1 - 2);
+    const cz = r.range(-15.4, -4.6);
+    const n = r.int(4, 9);
+    for (let s = 0; s < n; s++) {
+      const x = cx + r.range(-0.9, 0.9);
+      const z = cz + r.range(-0.7, 0.7);
+      const rad = r.range(0.06, 0.30) * (r.chance(0.2) ? 1.6 : 1);
+      tint.copy(stoneA).lerp(stoneB, r());
+      k.surf('concrete', [tint.r, tint.g, tint.b], { wet: 0, rough: 0.5, scale: 0.4 });
+      k.sphere(x, -3.2 + rad * 0.30, z, rad, 8, r.range(0.4, 0.65));
     }
   }
 
-  // Rounded stones scattered on the bed.
-  const tints = ['#4a4a44', '#3e4038', '#555048', '#464840'];
-  for (let i = 0; i < 160; i++) {
+  // 60 thin dark leaves lying flat on the silt, 40 % darker
+  const leafCol = new THREE.Color('#3a2a18').multiplyScalar(0.6);
+  for (let i = 0; i < 60; i++) {
     const x = r.range(WX0 + 1, WX1 - 1);
     const z = r.range(-15.5, -4.5);
-    const rad = r.range(0.08, 0.32);
-    k.surf('stone', r.pick(tints), { wet: 1, rough: 0.05, scale: 0.4 });
-    k.sphere(x, bedY(x, z) + rad * 0.35, z, rad, 8, 0.6);
+    const y = -3.2 + 0.012;
+    const ang = r.range(0, Math.PI * 2);
+    const len = r.range(0.07, 0.16);
+    const wid = len * r.range(0.35, 0.55);
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const px = -sa, pz = ca;
+    const base = [x - ca * len, y, z - sa * len];
+    const tip = [x + ca * len, y + 0.006, z + sa * len];
+    const l = [x + px * wid, y + 0.003, z + pz * wid];
+    const rr = [x - px * wid, y + 0.003, z - pz * wid];
+    k.surf('concrete', [leafCol.r, leafCol.g, leafCol.b], { wet: 0, rough: 0.6, scale: 0.3 });
+    k.quad(base, l, tip, rr);
   }
   return k;
 }

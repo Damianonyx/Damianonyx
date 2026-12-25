@@ -110,7 +110,7 @@ void main() {
   slope += waveSlope(p, normalize(vec2(0.30, 1.00)), 0.62, 0.0015, 0.12, uTime);
   slope += noiseSlope(p, 0.38, uTime, 0.17) * 0.018;
   slope += noiseSlope(p, 2.40, uTime * 1.6, 0.43) * 0.0015;
-  slope *= mix(0.22, 1.0, detail);
+  slope *= mix(0.4, 1.0, detail);
 
   if (ringNear > 0.001) {
     slope += rainRings(p, uTime, 1.0) * ringNear;
@@ -125,36 +125,43 @@ void main() {
 
   vec4 muv = uMirrorMat * vec4(vWorld, 1.0);
   vec2 ruv = muv.xy / max(muv.w, 0.0001);
-  float k = clamp(2.2 / max(dist, 0.001), 0.03, 0.5);
+  float k = max(0.055, clamp(2.2 / max(dist, 0.001), 0.03, 0.5));
   vec2 offset = vec2(slope.x, slope.y * 4.0) * k;
+  if (uUnder > 0.5) offset *= 1.6;
   vec2 base = clamp(ruv, vec2(0.0), vec2(1.0)) + offset;
-  float spacing = mix(0.0009, 0.0085, blur);
+  float spacing = mix(0.0012, 0.010, blur);
+  // interleaved gradient noise: per-pixel jitter, half a tap, no state
+  float ign = fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y));
   vec3 reflection = vec3(0.0);
   float weightSum = 0.0;
-  for (int ti = -3; ti <= 3; ti++) {
+  for (int ti = -8; ti <= 8; ti++) {
     float fi = float(ti);
-    vec2 uv = base + vec2(0.0, fi * spacing);
+    vec2 uv = base + vec2(0.0, (fi + (ign - 0.5)) * spacing);
     uv = clamp(uv, vec2(0.001), vec2(0.999));
-    float lod = clamp(blur * 2.2 + (abs(fi) - 1.0) * 0.7, 0.0, 14.0);
+    float lod = clamp(blur * 1.2 + abs(fi) * 0.25, 0.0, 1.0);
     float w = 1.0 / (1.0 + abs(fi) * 0.4);
     reflection += textureLod(tMirror, uv, lod).rgb * w;
     weightSum += w;
   }
   reflection /= weightSum;
+  reflection *= 1.45; // artistic lift: the canal must read as black glass with neon ribbons
+  float rl = dot(reflection, vec3(0.2126, 0.7152, 0.0722));
+  reflection *= mix(0.22, 1.9, smoothstep(0.015, 0.45, rl));
 
-  vec3 murk = vec3(0.004, 0.012, 0.013) + 0.02 * max(volAvg(vWorld), vec3(0.0));
+  vec3 murk = vec3(0.0015, 0.004, 0.005) + 0.004 * volAvg(vWorld);
   vec3 underCol = murk;
   if (uUnder > 0.5) {
     vec2 screenUV = gl_FragCoord.xy / uRes;
-    vec2 underUV = clamp(screenUV + vec2(slope.x, -slope.y) * 0.06, vec2(0.001), vec2(0.999));
+    vec2 underUV = clamp(screenUV + vec2(slope.x, -slope.y) * 0.096, vec2(0.001), vec2(0.999));
     vec4 under = texture(tUnder, underUV);
     underCol = mix(murk, under.rgb, clamp(under.a, 0.0, 1.0));
   }
 
   float ndv = max(dot(N, V), 0.0);
-  float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-  F = clamp(F * 1.25, 0.0, 1.0);
-  vec3 col = mix(underCol, reflection, F);
+  float F = 0.05 + 0.95 * pow(1.0 - ndv, 3.2);
+  F = clamp(F * 1.5, 0.0, 1.0);
+  vec3 col = underCol * (1.0 - F) + reflection * F;
+  if (uUnder > 0.5) col += 0.32 * reflection * smoothstep(0.7, 0.9, ndv);
   col += keySpec(vWorld, N, V, 0.08, 0.02) * 0.65;
 
   if (dist < 13.0 && ringNear > 0.001) {
@@ -179,7 +186,7 @@ void main() {
 
   vec4 debris = floatingDebris(p, uTime);
   col = mix(col, debris.rgb, clamp(debris.a * 0.85, 0.0, 1.0));
-  col = applyFog(col, vWorld);
+
 
   if (any(isnan(col))) col = vec3(0.0);
   col = clamp(col, vec3(0.0), vec3(40.0));
