@@ -28,7 +28,7 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 
 ## Christmas Film
 
-A 45-second 3D Christmas film made with Three.js and WebGL lives at `/christmas/` and is linked from the AI & Builds folder in the archive. See [scripts/christmas](scripts/christmas/README.md) for how it works and how to rebuild it.
+A 45-second 3D Christmas film made with Three.js and WebGL lives at `/christmas/`. It is not linked from the portfolio. See [scripts/christmas](scripts/christmas/README.md) for how it works and how to rebuild it.
 
 ## Selected Work
 
