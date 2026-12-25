@@ -791,8 +791,8 @@ function createPaintMaterial(color, envIntensity) {
   const maxS = Math.max(srgb.r, srgb.g, srgb.b);
   const minS = Math.min(srgb.r, srgb.g, srgb.b);
   if (maxS > 1e-6 && (maxS - minS) / maxS > 0.22) {
-    srgb.g *= 0.80;
-    srgb.b *= 0.80;
+    srgb.g *= 0.96;
+    srgb.b *= 0.7;
   }
   const base = srgb.convertSRGBToLinear();
   const lum = 0.2126 * base.r + 0.7152 * base.g + 0.0722 * base.b;
@@ -899,9 +899,9 @@ function buildShared(tex) {
     exhaustTips.push(new THREE.Vector3(x, 0.515, -2.33));
   }
   // number plate + reverse lamps, mounted outside the lower bumper
-  const plateZ = -2.235 - 0.012;
-  addBox('black', 0.34, 0.10, 0.02, 0, 0.36, plateZ + 0.012);
-  add('decal', remapUV(plane(0.34, 0.10), ...ATLAS_RECTS.plate), mat4(0, 0.36, plateZ - 0.002, 0, Math.PI, 0));
+  const plateZ = -2.33 - 0.05;
+  addBox('black', 0.34, 0.10, 0.02, 0, 0.355, plateZ + 0.012);
+  add('decal', remapUV(plane(0.34, 0.10), ...ATLAS_RECTS.plate), mat4(0, 0.355, plateZ - 0.002, 0, Math.PI, 0));
   addBox('drl', 0.03, 0.02, 0.01, 0.12, 0.44, plateZ - 0.004);
   addBox('drl', 0.03, 0.02, 0.01, -0.12, 0.44, plateZ - 0.004);
   // solid lower bumper loft

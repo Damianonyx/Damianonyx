@@ -58,7 +58,7 @@ export function makeCar(id, spec) {
     },
     hitT: 0, slipstream: 0, skid: 0,
     // internal
-    _gripBlend: 0, _driftExit: 0, _lastS: -1, _wrongT: 0,
+    _gripBlend: 0, _driftExit: 0, _lastS: -1, _wrongT: 0, _wallT: 0,
     _pitchV: 0, _rollV: 0, _heaveV: 0, _accel: 0
   };
 }
@@ -73,7 +73,7 @@ export function placeCar(car, x, z, h) {
   car.pitch = 0; car.roll = 0; car.heave = 0;
   car._pitchV = 0; car._rollV = 0; car._heaveV = 0;
   car.wrongWay = false; car._wrongT = 0;
-  car.boosting = false; car.skid = 0; car.hitT = 0;
+  car.boosting = false; car.skid = 0; car.hitT = 0; car._wallT = 0;
   const p = TRACK.project(x, z, -1);
   car.s = p.s; car.d = p.d; car.idx = p.i; car._lastS = p.s;
 }
@@ -88,16 +88,26 @@ export function stepCar(car, input, dt, env) {
   const stIn = clamp(num(inp.steer, 0), -1, 1);
   const hb = !!inp.handbrake;
   const nit = !!inp.nitro;
+  const assist = clamp(num(inp.assist, 0), 0, 1);
+  // AI cars (no steering assist) take half the wall-contact penalties.
+  const wallPenalty = assist > 0 ? 1 : 0.5;
   const onHit = (env && env.onHit) || null;
   const others = (env && env.cars) || null;
 
   car.throttle = thr;
   car.brake = brk;
   car.hitT = Math.max(0, car.hitT - dt);
+  car._wallT = Math.max(0, car._wallT - dt);
   if (car.shiftT > 0) car.shiftT = Math.max(0, car.shiftT - dt);
 
   // ---- steering ------------------------------------------------------
-  const steerLambda = Math.abs(stIn) < 1e-4 ? 13 : 9;
+  let steerLambda = Math.abs(stIn) < 1e-4 ? 13 : 9;
+  if (assist > 0) {
+    // Counter-steer help: releasing the keys kills yaw quickly.
+    if (Math.abs(stIn) < 0.05) steerLambda = 13;
+    // Less nervous steering at high speed.
+    else if (car.speed > 40) steerLambda = 7;
+  }
   car.steer = damp(car.steer, stIn, steerLambda, dt);
   const steer = car.steer;
 
@@ -152,7 +162,50 @@ export function stepCar(car, input, dt, env) {
       }
     }
   }
-  car.yawRate = damp(car.yawRate, yawTarget, 9 * spec.handling, dt);
+
+  // ---- arcade steering assist (human player only) --------------------
+  // Gentle corner preview / lane keeping plus wall avoidance. Only active
+  // when the player is not drifting, not handbraking and moving forward.
+  if (assist > 0 && !car.drifting && !hb && u > 8) {
+    TRACK.at(car.s, _at);
+    const baseH = _at.h;
+    const baseRx = _at.rx;
+    const baseRz = _at.rz;
+    // Look ahead: average curvature at 0.25u and 0.5u down the track.
+    const k1 = TRACK.at(car.s + 0.25 * u, _at).k;
+    const k2 = TRACK.at(car.s + 0.5 * u, _at).k;
+    const kAhead = (k1 + k2) * 0.5;
+    const rel = wrapAngle(car.h - baseH);
+    const free = (1 - Math.abs(steer)) * (1 - Math.abs(steer));
+    if (Math.abs(rel) < 0.9) {
+      yawTarget += assist * free * (0.85 * u * kAhead - 2.2 * rel);
+      // Re-apply the understeer cap after the assist correction.
+      if (yawTarget > yawCap) yawTarget = yawCap;
+      else if (yawTarget < -yawCap) yawTarget = -yawCap;
+    }
+    // Wall avoidance: nudge the nose away when close to a barrier and
+    // closing on it. Active even while steering, at half weight.
+    const dAbs = Math.abs(car.d);
+    if (dAbs > TRACK.wall - 3.0) {
+      const side = car.d >= 0 ? 1 : -1;
+      const vLat = car.vx * baseRx + car.vz * baseRz;
+      const closing = vLat * side;
+      if (closing > 0) {
+        const scale = clamp((dAbs - (TRACK.wall - 3.0)) / 2.0, 0, 1) *
+          clamp(closing / 6, 0, 1);
+        const w = 1 - 0.5 * clamp(Math.abs(steer) * 4, 0, 1);
+        // d > 0 is the right side; turning away from it is a left turn
+        // (positive yaw), so the subtracted sign is -side.
+        const awaySign = -side;
+        yawTarget -= assist * 1.2 * scale * w * awaySign;
+      }
+    }
+  }
+
+  // Less nervous steering for the assisted player: scale the yaw rate.
+  if (assist > 0) yawTarget *= lerp(1, 0.86, assist);
+  const yawLambda = (assist > 0 && Math.abs(stIn) < 0.05) ? 13 : 9;
+  car.yawRate = damp(car.yawRate, yawTarget, yawLambda * spec.handling, dt);
 
   // ---- slipstream ----------------------------------------------------
   let slipT = 0;
@@ -271,6 +324,7 @@ export function stepCar(car, input, dt, env) {
   // ---- walls ---------------------------------------------------------
   let proj = TRACK.project(car.x, car.z, car.idx);
   let wallHit = false;
+  let scraped = false;
   for (let iter = 0; iter < 2; iter++) {
     TRACK.at(proj.s, _at);
     const rel = wrapAngle(car.h - _at.h);
@@ -278,6 +332,17 @@ export function stepCar(car, input, dt, env) {
     if (e > 1.7) e = 1.7;
     const over = Math.abs(proj.d) + e - TRACK.wall;
     if (over <= 0) break;
+    // Scraping friction: 5 m/s^2 along the tangent while in contact.
+    if (!scraped) {
+      scraped = true;
+      const tx = _at.tx;
+      const tz = _at.tz;
+      const vt = car.vx * tx + car.vz * tz;
+      const dv = Math.min(Math.abs(vt), 5 * dt * wallPenalty);
+      const sgn = vt < 0 ? -1 : 1;
+      car.vx -= sgn * dv * tx;
+      car.vz -= sgn * dv * tz;
+    }
     const side = proj.d >= 0 ? 1 : -1;
     car.x -= _at.rx * side * over;
     car.z -= _at.rz * side * over;
@@ -288,7 +353,8 @@ export function stepCar(car, input, dt, env) {
       car.vx -= (1 + WALL_REST) * vn * nx;
       car.vz -= (1 + WALL_REST) * vn * nz;
       const vt = car.vx * _at.tx + car.vz * _at.tz;
-      const k = 1 - Math.min(0.35, 0.018 * vn);
+      // Small-angle contact is a scrape: barely any tangential speed loss.
+      const k = vn < 5 ? 1 - 0.010 * vn : 1 - Math.min(0.35, 0.018 * vn);
       car.vx -= vt * (1 - k) * _at.tx;
       car.vz -= vt * (1 - k) * _at.tz;
       const impact = Math.min(1, vn / 8);
@@ -304,8 +370,15 @@ export function stepCar(car, input, dt, env) {
         car._driftExit = 0;
       }
       car.hitT = 0.3;
-      if (vn > 1.2 && onHit && !wallHit) {
+      if (vn > 1.2 && onHit && !wallHit && car._wallT <= 0) {
         wallHit = true;
+        car._wallT = 0.35;
+        // Extra penalty for a solid wall hit: tangential speed loss and
+        // nitro drain (halved for AI cars).
+        const pen = clamp(0.03 + 0.012 * vn, 0, 0.16) * wallPenalty;
+        car.vx -= vt0 * pen * _at.tx;
+        car.vz -= vt0 * pen * _at.tz;
+        car.nitro = Math.max(0, car.nitro - 0.05 * wallPenalty);
         onHit({ type: 'wall', x: car.x, z: car.z, force: vn, side: side });
       }
     }

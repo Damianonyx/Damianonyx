@@ -15,6 +15,7 @@ const COUNTDOWN = 3.6;
 const COUNT_MARKS = [0.6, 1.6, 2.6];
 const CLOCK_START = 32;
 const CP_BONUS = [9.5, 8.5, 8];
+const ASSIST_LEVELS = [1.0, 0.7, 0.35];
 const GRID = [
   { s: -14, d: -3.2 },
   { s: -14, d: 3.2 },
@@ -51,7 +52,7 @@ export class Race {
 
     // ---- cars ---------------------------------------------------------
     this.cars = [];
-    this.cars.push(makeCar(0, { name: 'YOU', color: '#ff5a00', number: 7, power: 1, grip: 1, top: 1, handling: 1 }));
+    this.cars.push(makeCar(0, { name: 'YOU', color: '#ff6a00', number: 7, power: 1, grip: 1, top: 1, handling: 1 }));
     for (let i = 0; i < OPPONENTS.length; i++) this.cars.push(makeCar(i + 1, OPPONENTS[i]));
 
     for (let i = 0; i < this.cars.length; i++) {
@@ -85,11 +86,19 @@ export class Race {
     this.drivers = [];
     this.aiSkill = [1];
     this.aiPace = [1, 1, 1, 1, 1];
+    // Difficulty 0 (Rookie): slower, spread-out AI. Both pace and skill are
+    // reduced so AI laps land around 50-53 s (a beginner needs ~50 s/lap).
+    // Difficulty 1 and 2 keep the default pace and skill.
+    if (this.difficulty === 0) {
+      for (let i = 0; i < this.aiPace.length; i++) this.aiPace[i] = 0.94;
+    }
     this.playerDriver = new Driver(this.cars[0], { skill: 1.0, aggression: 0.8, lane: 0, rng: this.rng });
     this.drivers.push(this.playerDriver);
     for (let i = 1; i < this.cars.length; i++) {
-      const base = 0.93 + (this.difficulty - 1) * 0.018 + (i - 1) * 0.011;
-      const skill = clamp(base, 0.90, 0.985);
+      const base = this.difficulty === 0
+        ? 0.861 + (i - 1) * 0.018
+        : 0.93 + (this.difficulty - 1) * 0.018 + (i - 1) * 0.011;
+      const skill = clamp(base, this.difficulty === 0 ? 0.84 : 0.90, 0.985);
       this.aiSkill.push(skill);
       this.drivers.push(new Driver(this.cars[i], {
         skill, aggression: 0.45 + 0.12 * i, lane: (i % 2 === 0 ? -1.4 : 1.4), rng: this.rng
@@ -230,6 +239,8 @@ export class Race {
         pInp.steer = clamp(pi.steer || 0, -1, 1);
         pInp.handbrake = !!pi.handbrake;
         pInp.nitro = !!pi.nitro;
+        // Arcade steering assist for the human player only (never AI/demo).
+        pInp.assist = ASSIST_LEVELS[this.difficulty] || 0;
       }
       this._inputs[0] = pInp;
 

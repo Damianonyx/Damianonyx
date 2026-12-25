@@ -1032,11 +1032,11 @@ body:has(#touch.visible) #demo-tag { bottom: 15.5cqw; }
 body:has(#touch.visible):not(.portrait) #speedo {
   left: auto;
   right: 1.5cqw;
-  top: 21cqw;
+  top: 116px;
   bottom: auto;
   transform: none;
-  width: 13cqw;
-  height: 13cqw;
+  width: min(11cqw, 80px);
+  height: min(11cqw, 80px);
 }
 
 /* portrait: instruments stay in their desktop bottom corners of the stage */
@@ -1061,13 +1061,14 @@ body.portrait:has(#touch.visible) #demo-tag { bottom: 2.2cqw; }
 /* ---------------- portrait touch: controls live in the free area below the stage ---------------- */
 body.portrait #touch { top: var(--stage-h, 0px); }
 body.portrait .tc-steer {
-  left: calc(3vmin + env(safe-area-inset-left, 0px));
+  left: calc(3vw + env(safe-area-inset-left, 0px));
   bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
-  width: calc(60vw + 2.5vmin);
+  width: 48vw;
   height: 30vw;
+  gap: 2vw;
 }
 body.portrait .tc-pad {
-  width: 30vw;
+  width: 23vw;
   height: 30vw;
 }
 body.portrait .tc-btn {
@@ -1076,24 +1077,27 @@ body.portrait .tc-btn {
   font-size: max(11px, 3.4vmin);
 }
 body.portrait .tc-btn.gas {
-  right: calc(3vmin + env(safe-area-inset-right, 0px));
+  right: calc(3vw + env(safe-area-inset-right, 0px));
   bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
 }
 body.portrait .tc-btn.brake {
-  right: calc(3vmin + 20vw + 2.5vmin + env(safe-area-inset-right, 0px));
+  right: calc(25vw + env(safe-area-inset-right, 0px));
   bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
 }
 body.portrait .tc-btn.nitro {
-  right: calc(3vmin + env(safe-area-inset-right, 0px));
+  right: calc(3vw + env(safe-area-inset-right, 0px));
   bottom: calc(14vh + 20vw + 2.5vmin + env(safe-area-inset-bottom, 0px));
 }
 body.portrait .tc-btn.drift {
-  right: calc(3vmin + 20vw + 2.5vmin + env(safe-area-inset-right, 0px));
+  right: calc(25vw + env(safe-area-inset-right, 0px));
   bottom: calc(14vh + 20vw + 2.5vmin + env(safe-area-inset-bottom, 0px));
 }
 
 /* ---------------- coarse pointers: every interactive target is at least 44 px ---------------- */
 @media (pointer: coarse) {
+  #hud-right { top: 50px; }
+  body.portrait.mode-race #tool-camera,
+  body.portrait.mode-race #tool-mute { display: none; }
   .tool { min-width: 44px; min-height: 44px; }
   .btn { min-height: 44px; }
   select { min-height: 44px; }
