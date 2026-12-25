@@ -173,7 +173,7 @@ function computeSpeedProfile(px, pz, tx, tz, line, n, step) {
     for (let i = 0; i < n; i++) {
       const j = (i - 1 + n) % n;
       const vj = v[j];
-      const acc = Math.min(11.5, 480 / (vj + 1)) - 0.0007 * vj * vj;
+      const acc = Math.min(11.5, 620 / (vj + 1)) - 0.0007 * vj * vj;
       const vmax = Math.sqrt(Math.max(0, vj * vj + 2 * acc * step));
       if (v[i] > vmax) v[i] = vmax;
     }
@@ -466,3 +466,4 @@ export function createTrack() {
 }
 
 export const TRACK = createTrack();
+export const SEA_Y = TRACK.SEA_Y;

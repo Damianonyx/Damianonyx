@@ -20,7 +20,7 @@ function std(opts = {}) {
 }
 
 function injectWorldPos(shader) {
-  if (shader.vertexShader.includes('vWorldPos')) return;
+  if (shader.vertexShader.includes('varying vec3 vWorldPos;')) return;
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vWorldPos;\nvarying vec3 vWorldNormal;\n// WORLD_POS_END')
     .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 wN = objectNormal;\n#ifdef USE_INSTANCING\nwN = mat3(instanceMatrix) * wN;\n#endif\nvWorldNormal = normalize(mat3(modelMatrix) * wN);')
@@ -78,7 +78,22 @@ float hash13(vec3 p) {
       .replace('#include <color_fragment>', `#include <color_fragment>
 vec3 wCell = floor(vWorldPos / 1.6);
 float wHash = hash13(wCell);
-diffuseColor.rgb *= 0.88 + 0.24 * wHash;`)
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.50, 0.60) * (0.85 + 0.3 * wHash), 0.92);
+// ~25% of panes get pale curtains / blinds in the lower or side part.
+vec3 wNrm = normalize(vWorldNormal);
+vec3 wTan = cross(vec3(0.0, 1.0, 0.0), wNrm);
+float wTanL = length(wTan);
+wTan = wTanL > 0.001 ? wTan / wTanL : vec3(1.0, 0.0, 0.0);
+vec2 wPaneF = fract(vec2(dot(vWorldPos, wTan) / 1.6, vWorldPos.y / 1.6));
+float curtainPane = step(0.75, wHash);
+float curtainLower = 1.0 - smoothstep(0.40, 0.46, wPaneF.y);
+float curtainSide = (1.0 - smoothstep(0.18, 0.24, wPaneF.x)) + smoothstep(0.76, 0.82, wPaneF.x);
+float curtainMask = curtainPane * clamp(curtainLower + curtainSide, 0.0, 1.0);
+float blindStripe = 0.5 + 0.5 * sin(wPaneF.y * 80.0);
+vec3 cream = vec3(0.93, 0.89, 0.78) * (0.92 + 0.08 * blindStripe);
+diffuseColor.rgb = mix(diffuseColor.rgb, cream, curtainMask * 0.55);`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+metalnessFactor = mix(metalnessFactor, 0.0, curtainMask);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 vec3 wN = normal;
 float h1 = hash13(wCell);
@@ -89,19 +104,26 @@ normal = normalize(wN);`);
   material.customProgramCacheKey = () => 'window';
 }
 
-function addTowerVariation(material) {
+function addTowerVariation(material, glassTint) {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vFacadeUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFacadeUv = uv;');
-    shader.fragmentShader = shader.fragmentShader
+    let fs = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec2 vFacadeUv;
 float hash13(vec3 p) {
   p = fract(p * 0.1031);
   p += dot(p, p.yzx + 33.33);
   return fract((p.x + p.y) * p.z);
-}`)
+}`);
+    if (glassTint) {
+      // Bright sky-reflecting curtain wall: lift the diffuse of metallic texels
+      // toward a light blue-green so the dark facade texture still reads as glass.
+      fs = fs.replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.62, 0.70), metalnessFactor * 0.75);`);
+    }
+    shader.fragmentShader = fs
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 vec2 fCell = floor(vFacadeUv * vec2(4.0 / 14.0, 4.0 / 13.2));
 float fh = hash13(vec3(fCell, 0.0));
@@ -110,7 +132,7 @@ vec3 fn = normal;
 fn.xy += (vec2(fh, fh2) - 0.5) * 0.03;
 normal = normalize(fn);`);
   };
-  material.customProgramCacheKey = () => 'tower';
+  material.customProgramCacheKey = () => 'tower' + (glassTint ? 'A' : '');
 }
 
 function addShopInterior(material, noiseTex) {
@@ -125,16 +147,11 @@ float hash13(vec3 p) {
   p += dot(p, p.yzx + 33.33);
   return fract((p.x + p.y) * p.z);
 }
-vec3 shopInterior(vec3 p) {
-  float n1 = texture2D(uNoise, p.xz * 0.25 + vec2(0.0, p.y * 0.1)).r;
-  float n2 = texture2D(uNoise, p.xy * 0.5 + vec2(p.z * 0.1, 0.0)).g;
-  vec3 col = vec3(0.9, 0.65, 0.45) * (0.5 + 0.5 * n1);
-  float shelf = smoothstep(0.45, 0.55, fract(p.y * 1.666 + n2 * 0.2));
-  col = mix(col, vec3(0.3, 0.2, 0.15), shelf * 0.6);
-  float light = smoothstep(1.2, 1.5, p.y) * (0.5 + 0.5 * sin(p.x * 3.0 + n1 * 6.283));
-  col += vec3(1.0, 0.9, 0.7) * light * 2.0;
-  col *= mix(0.4, 1.0, smoothstep(-1.5, -0.5, p.y));
-  return col;
+vec3 shopTint(float h) {
+  if (h < 0.40) return vec3(0.95, 0.88, 0.72);
+  if (h < 0.65) return vec3(0.86, 0.46, 0.38);
+  if (h < 0.85) return vec3(0.36, 0.72, 0.70);
+  return vec3(0.56, 0.38, 0.24);
 }
 // WORLD_POS_END`)
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
@@ -148,21 +165,83 @@ vec3 shopInterior(vec3 p) {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 D = -V;
   vec3 Dts = vec3(dot(D, T), dot(D, B), dot(D, N));
-  vec3 origin = vec3(0.0, 0.0, -0.01);
-  vec3 roomMin = vec3(-2.0, -1.5, -3.0);
-  vec3 roomMax = vec3(2.0, 1.5, 0.0);
-  vec3 invDir = 1.0 / (Dts + vec3(0.0001));
+
+  // Per-pixel room coordinates: rooms are 4 m wide along the wall, 3.4 m tall.
+  float along = dot(vWorldPos, T);
+  float cell = floor(along / 4.0);
+  float px = (fract(along / 4.0) - 0.5) * 4.0;
+  float roomY = vWorldPos.y < 3.4 ? clamp(vWorldPos.y, 0.0, 3.4) : mod(vWorldPos.y, 3.4);
+  float py = roomY - 1.7;
+  vec3 origin = vec3(px, py, 0.0);
+
+  // Sign-preserving epsilon so a zero direction component never divides by zero.
+  vec3 dir = Dts;
+  vec3 tiny = step(abs(dir), vec3(0.000001));
+  dir = mix(dir, vec3(0.000001, 0.000001, -0.000001), tiny);
+  vec3 invDir = 1.0 / dir;
+
+  vec3 roomMin = vec3(-2.0, -1.7, -3.0);
+  vec3 roomMax = vec3(2.0, 1.7, 0.0);
   vec3 t0 = (roomMin - origin) * invDir;
   vec3 t1 = (roomMax - origin) * invDir;
   vec3 tmin = min(t0, t1);
   vec3 tmax = max(t0, t1);
   float tEnter = max(max(tmin.x, tmin.y), tmin.z);
   float tExit = min(min(tmax.x, tmax.y), tmax.z);
-  float t = max(tEnter, 0.0);
-  vec3 hit = origin + Dts * t;
-  vec3 interior = shopInterior(hit);
+  float t = max(tExit, 0.0);
+  vec3 hit = origin + dir * t;
+
+  float ch = hash13(vec3(cell, floor(vWorldPos.y / 3.4), 0.0));
+  vec3 tint = shopTint(ch);
+  vec3 col;
+  float depth = t;
+
+  float ez = abs(hit.z + 3.0);
+  float ex = min(abs(hit.x - 2.0), abs(hit.x + 2.0));
+  if (ez < 0.01) {
+    // Back wall: warm cream tint per cell, 3 shelves 0.8 m apart, product blocks.
+    float rowF = floor((hit.y + 0.9) / 0.8);
+    float shelfBase = -0.9 + 0.8 * rowF;
+    float ly = hit.y - shelfBase;
+    float inRow = step(0.0, rowF) * step(rowF, 2.0);
+    col = tint * (0.82 + 0.18 * texture2D(uNoise, hit.xy * 0.6).r);
+    float shelfDark = (1.0 - smoothstep(0.0, 0.045, ly)) * inRow;
+    col = mix(col, vec3(0.10, 0.08, 0.06), shelfDark * 0.9);
+    vec2 pc = floor(vec2(hit.x, ly) / vec2(0.22, 0.30));
+    float ph = hash13(vec3(pc, rowF));
+    float filled = step(ph, 0.75) * inRow * step(0.03, ly) * step(ly, 0.33);
+    vec3 prodCol = 0.5 + 0.5 * cos(6.2831853 * (ph + vec3(0.0, 0.33, 0.67)));
+    prodCol *= 0.7 + 0.3 * hash13(vec3(pc + 7.0, rowF));
+    col = mix(col, prodCol, filled);
+    col *= 0.85 + 0.15 * smoothstep(-1.7, 0.6, hit.y);
+  } else if (ex < 0.01) {
+    // Side walls: plain.
+    col = tint * 0.62;
+  } else if (hit.y > 0.0) {
+    // Ceiling: two bright strip lights (HDR 2.5).
+    col = vec3(0.82, 0.80, 0.76);
+    float strip = step(abs(hit.z + 1.0), 0.12) + step(abs(hit.z + 2.2), 0.12);
+    col = mix(col, vec3(1.0, 0.96, 0.88) * 2.5, clamp(strip, 0.0, 1.0));
+  } else {
+    // Floor: wooden / tiled checker.
+    vec2 fc = floor(vec2(hit.x, hit.z) / 0.5);
+    float chk = mod(fc.x + fc.y, 2.0);
+    col = mix(vec3(0.42, 0.28, 0.16), vec3(0.30, 0.19, 0.11), chk);
+    col *= 0.85 + 0.15 * texture2D(uNoise, hit.xz * 1.5).r;
+  }
+
+  // Counter block silhouette across the lower back, tested as a plane at z = -1.7.
+  float tCounter = (-1.7 - origin.z) * invDir.z;
+  vec3 hitC = origin + dir * tCounter;
+  if (tCounter > 0.0 && tCounter < t && hitC.y < -0.7) {
+    col = mix(vec3(0.09, 0.06, 0.05), vec3(0.22, 0.15, 0.10), smoothstep(-0.95, -0.70, hitC.y));
+    depth = tCounter;
+  }
+
+  // Darken with depth, then blend with the pane's own reflection.
+  col *= 1.0 / (1.0 + 0.10 * depth);
   float fres = pow(1.0 - max(dot(N, V), 0.0), 5.0);
-  gl_FragColor.rgb = mix(interior, gl_FragColor.rgb, fres);
+  gl_FragColor.rgb = mix(col * 0.85, gl_FragColor.rgb, clamp(0.12 + fres, 0.0, 1.0));
 }`);
   };
   material.customProgramCacheKey = () => 'shopglass';
@@ -279,9 +358,9 @@ export function createMaterials(tex) {
 
   mats.window = std({
     color: 0x0a1a1a,
-    roughness: 0.06,
-    metalness: 0.85,
-    envMapIntensity: 1.6
+    roughness: 0.09,
+    metalness: 0.9,
+    envMapIntensity: 1.5
   });
   addWindowVariation(mats.window);
 
@@ -293,21 +372,21 @@ export function createMaterials(tex) {
   });
   addShopInterior(mats.shopglass, tex.noise);
 
-  const towerOpts = (fac) => ({
+  const towerOpts = (fac, envInt) => ({
     map: T(fac.map, 14, 13.2),
     roughnessMap: T(fac.rough, 14, 13.2),
     metalnessMap: T(fac.metal, 14, 13.2),
     emissiveMap: T(fac.emissive, 14, 13.2),
     emissive: 0xffffff,
-    emissiveIntensity: 1.0,
+    emissiveIntensity: 0.12,
     roughness: 1.0,
     metalness: 1.0,
-    envMapIntensity: 1.4
+    envMapIntensity: envInt
   });
-  mats.towerA = std(towerOpts(tex.facadeA));
-  mats.towerB = std(towerOpts(tex.facadeB));
-  mats.towerC = std(towerOpts(tex.facadeC));
-  addTowerVariation(mats.towerA);
+  mats.towerA = std(towerOpts(tex.facadeA, 1.7));
+  mats.towerB = std(towerOpts(tex.facadeB, 1.4));
+  mats.towerC = std(towerOpts(tex.facadeC, 1.4));
+  addTowerVariation(mats.towerA, true);
   addTowerVariation(mats.towerB);
   addTowerVariation(mats.towerC);
 

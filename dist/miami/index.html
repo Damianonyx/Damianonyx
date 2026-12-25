@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Miami Velocity</title>
+<meta name="claude:search" content="Miami Velocity is a premium 3D arcade street racer set on a sunlit Miami beach circuit. Race three laps against four rivals, drift, nitro and overtake with WASD or arrow keys, or large touch controls on mobile. Every texture, building, palm and sound is generated in code with Three.js for a rich, sunlit console-quality look." />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#05070c" />
+<meta name="description" content="Miami Velocity — a sunlit 3D arcade racer through Miami Beach, Biscayne Boulevard and Calle Ocho." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,700;1,800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="./style.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/addons/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="view" width="1920" height="1080"></canvas>
+
+  <!-- ============================ HUD ============================ -->
+  <div id="hud" aria-hidden="true">
+    <!-- top left: position + standings -->
+    <section id="hud-left">
+      <div id="pos-plate" class="plate">
+        <div id="pos-num-wrap">
+          <span id="pos-num">1</span><span id="pos-ord">st</span>
+        </div>
+        <div id="pos-side">
+          <div id="pos-total">/ 5</div>
+          <div id="pos-lap">LAP 1/3</div>
+        </div>
+      </div>
+      <ol id="standings" class="plate"></ol>
+    </section>
+
+    <!-- top centre: time left + checkpoint pips -->
+    <section id="hud-centre-top">
+      <div id="cd-plate" class="plate">
+        <div id="cd-label">TIME LEFT</div>
+        <div id="cd-time">3:30.0</div>
+      </div>
+      <div id="pips" class="plate"></div>
+    </section>
+
+    <!-- top right: race / lap / best -->
+    <section id="hud-right" class="plate">
+      <div class="time-row"><span class="t-label">RACE</span><span id="time-race" class="t-val">0:00</span></div>
+      <div class="time-row"><span class="t-label">LAP TIME</span><span id="time-lap" class="t-val">0:00.00</span></div>
+      <div class="time-row"><span class="t-label">BEST</span><span id="time-best" class="t-val">--:--.---</span></div>
+    </section>
+
+    <!-- centre: start lights + messages -->
+    <div id="hud-centre">
+      <div id="start-wrap">
+        <div id="start-lights"></div>
+        <div id="start-num">3</div>
+      </div>
+      <div id="message">
+        <div id="message-0" class="msg-line"></div>
+        <div id="message-1" class="msg-line"></div>
+      </div>
+    </div>
+
+    <!-- bottom left: minimap -->
+    <div id="minimap" class="plate"><canvas id="minimap-canvas"></canvas></div>
+
+    <!-- bottom right: speedometer -->
+    <div id="speedo" class="plate"><canvas id="speedo-canvas"></canvas></div>
+
+    <!-- demo / replay tag -->
+    <div id="demo-tag" class="plate">
+      <span id="demo-badge" class="demo-badge">DEMO</span>
+      <span id="demo-hint" class="demo-hint">Press any key or tap to take the wheel</span>
+    </div>
+  </div>
+
+  <!-- ============================ TOUCH ============================ -->
+  <div id="touch"></div>
+
+  <!-- ============================ TOOLBAR ============================ -->
+  <div id="toolbar">
+    <button id="tool-camera" class="tool" type="button" aria-label="Change camera" title="Camera (C)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 8h3.2l1.8-2.6h8l1.8 2.6H21v11H3z"/><circle cx="12" cy="13" r="3.4"/></svg>
+    </button>
+    <button id="tool-mute" class="tool" type="button" aria-label="Mute audio" title="Mute (M)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9.5v5h3.5L13 19V5L7.5 9.5z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg>
+    </button>
+    <button id="tool-full" class="tool" type="button" aria-label="Toggle fullscreen" title="Fullscreen (F)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+    <button id="tool-restart" class="tool" type="button" aria-label="Restart race" title="Restart (R)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
+    </button>
+    <button id="tool-pause" class="tool" type="button" aria-label="Pause" title="Pause (Esc)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M9 5v14M15 5v14"/></svg>
+    </button>
+  </div>
+
+  <!-- ============================ MENU ============================ -->
+  <div id="menu" class="overlay">
+    <div class="menu-inner">
+      <div class="logo-wrap">
+        <h1 class="logo"><span class="logo-miami">MIAMI</span><span class="logo-velocity">VELOCITY</span></h1>
+        <div class="logo-sub">A Miami Beach street race</div>
+      </div>
+
+      <div class="menu-actions">
+        <button id="btn-start" class="btn btn-primary" type="button">
+          <span class="btn-main">Start race</span>
+          <span class="btn-sub">3 laps · 5 racers</span>
+        </button>
+        <button id="btn-demo" class="btn btn-ghost" type="button">
+          <span class="btn-main">Watch 45 s demo</span>
+          <span class="btn-sub">Sit back · AI drives</span>
+        </button>
+      </div>
+
+      <div class="menu-options">
+        <label class="opt">
+          <span class="opt-label">Difficulty</span>
+          <select id="sel-difficulty">
+            <option value="rookie">Rookie</option>
+            <option value="pro" selected>Pro</option>
+            <option value="legend">Legend</option>
+          </select>
+        </label>
+        <label class="opt">
+          <span class="opt-label">Quality</span>
+          <select id="sel-quality">
+            <option value="auto" selected>Auto</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="chk-music" checked />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Music</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="chk-sound" checked />
+          <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          <span class="toggle-label">Sound</span>
+        </label>
+      </div>
+
+      <div class="controls">
+        <div class="ctrl"><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="ctrl-label">Drive</span></div>
+        <div class="ctrl"><span class="keys"><kbd>Space</kbd></span><span class="ctrl-label">Drift</span></div>
+        <div class="ctrl"><span class="keys"><kbd>Shift</kbd></span><span class="ctrl-label">Nitro</span></div>
+        <div class="ctrl"><span class="keys"><kbd>C</kbd></span><span class="ctrl-label">Camera</span></div>
+        <div class="ctrl"><span class="keys"><kbd>R</kbd></span><span class="ctrl-label">Restart</span></div>
+        <div class="ctrl"><span class="keys"><kbd>Esc</kbd></span><span class="ctrl-label">Pause</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ PAUSE ============================ -->
+  <div id="pause" class="overlay hidden">
+    <div class="panel plate">
+      <div class="panel-kicker">RACE CONTROL</div>
+      <h2 class="panel-title">Paused</h2>
+      <div class="panel-actions">
+        <button id="btn-resume" class="btn btn-primary" type="button"><span class="btn-main">Resume</span></button>
+        <button id="btn-restart" class="btn btn-ghost" type="button"><span class="btn-main">Restart</span></button>
+        <button id="btn-menu" class="btn btn-ghost" type="button"><span class="btn-main">Menu</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ RESULTS ============================ -->
+  <div id="results" class="overlay hidden">
+    <div class="panel results-panel plate">
+      <div class="panel-kicker">RACE COMPLETE</div>
+      <div class="results-head">
+        <div id="results-place" class="results-place">1st</div>
+        <div class="results-times">
+          <div class="rt"><span class="rt-label">RACE TIME</span><span id="results-time" class="rt-val">0:00.000</span></div>
+          <div class="rt"><span class="rt-label">BEST LAP</span><span id="results-best" class="rt-val aqua">--:--.---</span></div>
+        </div>
+      </div>
+      <table id="results-table">
+        <thead><tr><th>Pos</th><th></th><th>Driver</th><th>Total</th><th>Best</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="panel-actions">
+        <button id="btn-replay" class="btn btn-primary" type="button"><span class="btn-main">Replay</span></button>
+        <button id="btn-again" class="btn btn-ghost" type="button"><span class="btn-main">Restart</span></button>
+        <button id="btn-results-menu" class="btn btn-ghost" type="button"><span class="btn-main">Menu</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ LOADING ============================ -->
+  <div id="loading">
+    <div class="load-logo">MIAMI <span>VELOCITY</span></div>
+    <div class="load-bar"><div id="loading-bar"></div></div>
+    <div id="loading-text">Building Miami… 0%</div>
+  </div>
+
+  <!-- ============================ NOGL ============================ -->
+  <div id="nogl" class="hidden">
+    <div class="nogl-card">
+      <h2>WebGL2 required</h2>
+      <p>Miami Velocity needs WebGL2. Please open this page in a recent version of Chrome, Edge, Firefox or Safari with hardware acceleration enabled.</p>
+    </div>
+  </div>
+
+  <!-- ============================ ROTATE HINT ============================ -->
+  <div id="rotate-hint"><span class="rotate-icon"></span> Turn your phone sideways for the full experience</div>
+</div>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

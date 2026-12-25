@@ -56,7 +56,56 @@ function patchWindVertex(shader, strength) {
 }
 
 // ---------------------------------------------------------------------------
-// trunk: tube along a cubic bezier, flared base, ring-scar UVs, vertex colour
+// alpha-test mip bias: keep distant foliage from vanishing into mipmap alpha
+// ---------------------------------------------------------------------------
+function patchAlphaMip(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <map_fragment>',
+    `#include <map_fragment>
+     vec2 px = vMapUv * vec2(textureSize(map, 0));
+     float mip = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
+     diffuseColor.a *= 1.0 + mip * 0.28;
+    `
+  );
+}
+
+// ---------------------------------------------------------------------------
+// spherical normals for foliage cards (soft volume shading)
+// ---------------------------------------------------------------------------
+function setSphericalNormals(geo, center) {
+  const pos = geo.attributes.position;
+  const nor = geo.attributes.normal;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).sub(center);
+    if (v.lengthSq() < 1e-6) v.set(0, 1, 0);
+    v.normalize();
+    nor.setXYZ(i, v.x, v.y, v.z);
+  }
+  nor.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------------------
+// one foliage card: unit plane oriented to face `normal`, random roll + tilt
+// ---------------------------------------------------------------------------
+function createCardGeometry(size, pos, normal, roll, tilt, rng) {
+  const g = new THREE.PlaneGeometry(size, size, 1, 1);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+  const qRoll = new THREE.Quaternion().setFromAxisAngle(normal, roll);
+  q.premultiply(qRoll);
+  const axis = new THREE.Vector3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1));
+  axis.cross(normal);
+  if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0);
+  axis.normalize();
+  const qTilt = new THREE.Quaternion().setFromAxisAngle(axis, tilt);
+  q.premultiply(qTilt);
+  const m = new THREE.Matrix4().compose(pos, q, new THREE.Vector3(1, 1, 1));
+  g.applyMatrix4(m);
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// trunk: tube along a cubic bezier, thin grey-tan, ring-scar UVs ~0.12 m
 // ---------------------------------------------------------------------------
 function buildTrunkGeometry(v, rng) {
   const radial = 10, tubular = 14;
@@ -70,14 +119,25 @@ function buildTrunkGeometry(v, rng) {
   const positions = [], normals = [], uvs = [], colors = [], indices = [];
   const topPoint = curve.getPointAt(1);
   const topTangent = curve.getTangentAt(1);
+  const tBulb = 0.5 / v.height;
 
   for (let j = 0; j <= tubular; j++) {
     const t = j / tubular;
     const c = curve.getPointAt(t);
     const N = frames.normals[j];
     const B = frames.binormals[j];
-    let r = v.baseR + (v.topR - v.baseR) * t + v.flare * Math.exp(-t * 18);
-    if (v.type === 'royal' && t > 0.82) r += 0.035; // crownshaft swell
+    let r;
+    if (t < tBulb) {
+      const k = t / tBulb;
+      r = 0.27 + (0.19 - 0.27) * k;
+    } else if (t < 0.5) {
+      const k = (t - tBulb) / (0.5 - tBulb);
+      r = 0.19 + (0.12 - 0.19) * k;
+    } else {
+      const k = (t - 0.5) / 0.5;
+      r = 0.12 + (0.10 - 0.12) * k;
+    }
+    if (v.type === 'royal' && t > 0.82) r += 0.035;
     for (let i = 0; i <= radial; i++) {
       const a = (i / radial) * Math.PI * 2;
       const s = Math.sin(a), co = Math.cos(a);
@@ -86,13 +146,13 @@ function buildTrunkGeometry(v, rng) {
       const nz = co * N.z + s * B.z;
       positions.push(c.x + r * nx, c.y + r * ny, c.z + r * nz);
       normals.push(nx, ny, nz);
-      uvs.push(i / radial, t * 4.0);
+      uvs.push(i / radial, t * v.height / 2.4);
       let cr, cg, cb;
       if (v.type === 'royal') {
         if (t > 0.82) { cr = 0.30; cg = 0.52; cb = 0.20; }
-        else { const w = 0.72 + 0.07 * Math.sin(t * 22.0); cr = w; cg = w * 0.97; cb = w * 0.90; }
+        else { const w = 0.90 + 0.05 * Math.sin(t * 22.0); cr = w; cg = w * 0.98; cb = w * 0.92; }
       } else {
-        const w = 0.40 + 0.11 * t; cr = w * 1.06; cg = w * 0.88; cb = w * 0.70;
+        const w = 0.90 + 0.05 * Math.sin(t * 22.0); cr = w; cg = w * 0.97; cb = w * 0.90;
       }
       colors.push(cr, cg, cb);
     }
@@ -113,7 +173,6 @@ function buildTrunkGeometry(v, rng) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
 
-  // coconut cluster baked into the trunk geometry (bark material, brown)
   if (v.type === 'coconut') {
     const parts = [geo];
     const nCoco = 4;
@@ -138,49 +197,66 @@ function buildTrunkGeometry(v, rng) {
 }
 
 // ---------------------------------------------------------------------------
-// one frond: curved gravity-bent arc, V cross-section (3 columns), 7 segments
+// one frond: quadratic-bezier rachis, V-folded strip, 7 segments, random roll
 // ---------------------------------------------------------------------------
-function buildFrond(len, width, pitch, droop, yaw, rng) {
+function buildFrond(len, hw, pitchDeg, bendDeg, yaw, rollDeg, rng) {
   const segs = 7, rows = segs + 1, cols = 3;
   const positions = new Float32Array(rows * cols * 3);
   const uvs = new Float32Array(rows * cols * 2);
   const indices = [];
-  const twist = rng.range(-0.4, 0.4);
+  const pitch = THREE.MathUtils.degToRad(pitchDeg);
+  const bend = THREE.MathUtils.degToRad(bendDeg);
+  const endPitch = pitch - bend;
+  const a = len * 0.5;
+  const b = len * 0.5;
+  const p0 = new THREE.Vector3(0, 0, 0);
+  const p1 = new THREE.Vector3(0, a * Math.sin(pitch), a * Math.cos(pitch));
+  const p2 = new THREE.Vector3(0, p1.y + b * Math.sin(endPitch), p1.z + b * Math.cos(endPitch));
 
   const pts = [];
+  const tans = [];
   for (let i = 0; i < rows; i++) {
     const t = i / segs;
-    const z = len * t;
-    const y = len * (Math.sin(pitch) * t - droop * t * t * 0.5);
-    pts.push(new THREE.Vector3(0, y, z));
+    const mt = 1 - t;
+    const pt = new THREE.Vector3(
+      mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+      mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y,
+      mt * mt * p0.z + 2 * mt * t * p1.z + t * t * p2.z
+    );
+    const tan = new THREE.Vector3(
+      2 * mt * (p1.x - p0.x) + 2 * t * (p2.x - p1.x),
+      2 * mt * (p1.y - p0.y) + 2 * t * (p2.y - p1.y),
+      2 * mt * (p1.z - p0.z) + 2 * t * (p2.z - p1.z)
+    ).normalize();
+    pts.push(pt);
+    tans.push(tan);
   }
-  const T = new THREE.Vector3(), S = new THREE.Vector3(), U = new THREE.Vector3();
+
   const worldUp = new THREE.Vector3(0, 1, 0);
+  const S = new THREE.Vector3(), U = new THREE.Vector3(), T = new THREE.Vector3();
+  const roll = THREE.MathUtils.degToRad(rollDeg);
+  const fold = hw * Math.tan(THREE.MathUtils.degToRad(17.5));
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+
   for (let i = 0; i < rows; i++) {
     const t = i / segs;
     const p = pts[i];
-    if (i < rows - 1) T.subVectors(pts[i + 1], p);
-    else T.subVectors(p, pts[i - 1]);
-    T.normalize();
+    T.copy(tans[i]);
     S.crossVectors(T, worldUp);
     if (S.lengthSq() < 1e-4) S.set(1, 0, 0);
     S.normalize();
     U.crossVectors(S, T).normalize();
-    const tw = twist * t;
-    const ct = Math.cos(tw), st = Math.sin(tw);
-    const sx = S.x * ct + U.x * st, sy = S.y * ct + U.y * st, sz = S.z * ct + U.z * st;
-    const ux = -S.x * st + U.x * ct, uy = -S.y * st + U.y * ct, uz = -S.z * st + U.z * ct;
-    const fold = 0.05 * (width / 0.65);
-    const hw = width * 0.5;
-    positions[(i * cols + 0) * 3] = p.x - sx * hw;
-    positions[(i * cols + 0) * 3 + 1] = p.y - sy * hw;
-    positions[(i * cols + 0) * 3 + 2] = p.z - sz * hw;
-    positions[(i * cols + 1) * 3] = p.x + ux * fold;
-    positions[(i * cols + 1) * 3 + 1] = p.y + uy * fold;
-    positions[(i * cols + 1) * 3 + 2] = p.z + uz * fold;
-    positions[(i * cols + 2) * 3] = p.x + sx * hw;
-    positions[(i * cols + 2) * 3 + 1] = p.y + sy * hw;
-    positions[(i * cols + 2) * 3 + 2] = p.z + sz * hw;
+    const sx = S.x * cr + U.x * sr, sy = S.y * cr + U.y * sr, sz = S.z * cr + U.z * sr;
+    const ux = -S.x * sr + U.x * cr, uy = -S.y * sr + U.y * cr, uz = -S.z * sr + U.z * cr;
+    positions[(i * cols + 0) * 3] = p.x - sx * hw - ux * fold;
+    positions[(i * cols + 0) * 3 + 1] = p.y - sy * hw - uy * fold;
+    positions[(i * cols + 0) * 3 + 2] = p.z - sz * hw - uz * fold;
+    positions[(i * cols + 1) * 3] = p.x;
+    positions[(i * cols + 1) * 3 + 1] = p.y;
+    positions[(i * cols + 1) * 3 + 2] = p.z;
+    positions[(i * cols + 2) * 3] = p.x + sx * hw - ux * fold;
+    positions[(i * cols + 2) * 3 + 1] = p.y + sy * hw - uy * fold;
+    positions[(i * cols + 2) * 3 + 2] = p.z + sz * hw - uz * fold;
     uvs[(i * cols + 0) * 2] = 0.0; uvs[(i * cols + 0) * 2 + 1] = t;
     uvs[(i * cols + 1) * 2] = 0.5; uvs[(i * cols + 1) * 2 + 1] = t;
     uvs[(i * cols + 2) * 2] = 1.0; uvs[(i * cols + 2) * 2 + 1] = t;
@@ -197,7 +273,6 @@ function buildFrond(len, width, pitch, droop, yaw, rng) {
   geo.setIndex(indices);
   geo.computeVertexNormals();
   geo.rotateY(yaw);
-  // baked sway weight: 0 at base, 1 at tip (quadratic => stronger toward tips)
   const sway = new Float32Array(rows * cols);
   for (let i = 0; i < rows; i++) {
     const t = i / segs;
@@ -208,28 +283,51 @@ function buildFrond(len, width, pitch, droop, yaw, rng) {
 }
 
 // ---------------------------------------------------------------------------
-// crown: 20-26 fronds of varied age + hue, aligned to trunk-top tangent
+// crown: 26-30 fronds, full feathery mop, 2-3 dead hanging close
 // ---------------------------------------------------------------------------
 function buildCrownGeometry(v, rng, topPoint, topTangent) {
   const fronds = [];
   const count = v.frondCount;
   const up = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion().setFromUnitVectors(up, topTangent.clone().normalize());
+
+  const nDead = Math.min(3, Math.max(2, Math.round(count * 0.10)));
+  const nYoung = Math.round(count * 0.20);
+  const nOld = Math.round(count * 0.20);
+  const nMature = count - nDead - nYoung - nOld;
+  const ages = [];
+  for (let i = 0; i < nYoung; i++) ages.push(0);
+  for (let i = 0; i < nMature; i++) ages.push(1);
+  for (let i = 0; i < nOld; i++) ages.push(2);
+  for (let i = 0; i < nDead; i++) ages.push(3);
+  for (let i = ages.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = ages[i]; ages[i] = ages[j]; ages[j] = tmp;
+  }
+
   for (let f = 0; f < count; f++) {
-    const t = f / count;
-    let age;
-    if (f < count * 0.20) age = 0;       // young, upright
-    else if (f < count * 0.70) age = 1;  // mature, horizontal
-    else if (f < count * 0.90) age = 2;  // old, drooping
-    else age = 3;                        // dead, brown hanging
-    const yaw = t * Math.PI * 2 + rng.range(-0.2, 0.2);
-    const L = rng.range(3.2, 4.4);
-    let pitch, droop, len, width, base;
-    if (age === 0) { pitch = rng.range(0.9, 1.3); droop = rng.range(0.2, 0.6); len = L * 0.8; width = 0.50; base = new THREE.Color(0.45, 0.65, 0.25); }
-    else if (age === 1) { pitch = rng.range(0.15, 0.5); droop = rng.range(0.8, 1.4); len = L; width = 0.65; base = new THREE.Color(0.30, 0.55, 0.18); }
-    else if (age === 2) { pitch = rng.range(-0.2, 0.1); droop = rng.range(1.6, 2.4); len = L * 0.95; width = 0.60; base = new THREE.Color(0.28, 0.45, 0.15); }
-    else { pitch = rng.range(-0.5, -0.2); droop = rng.range(2.2, 3.0); len = L * 0.85; width = 0.50; base = new THREE.Color(0.45, 0.32, 0.15); }
-    const g = buildFrond(len, width, pitch, droop, yaw, rng);
+    const age = ages[f];
+    const yaw = (f / count) * Math.PI * 2 + rng.range(-0.2, 0.2);
+    const roll = rng.range(-25, 25);
+    let len, hw, pitch, bend, base;
+    if (age === 0) {
+      pitch = rng.range(65, 75); bend = rng.range(40, 60);
+      len = rng.range(3.6, 4.2); hw = rng.range(0.55, 0.65);
+      base = new THREE.Color(0.55, 0.75, 0.25);
+    } else if (age === 1) {
+      pitch = rng.range(10, 35); bend = rng.range(55, 75);
+      len = rng.range(3.8, 4.8); hw = rng.range(0.60, 0.70);
+      base = new THREE.Color(0.25, 0.50, 0.15);
+    } else if (age === 2) {
+      pitch = rng.range(-20, -60); bend = rng.range(40, 60);
+      len = rng.range(3.6, 4.4); hw = rng.range(0.55, 0.65);
+      base = new THREE.Color(0.35, 0.45, 0.15);
+    } else {
+      pitch = rng.range(-60, -80); bend = rng.range(10, 30);
+      len = rng.range(2.5, 3.2); hw = rng.range(0.45, 0.55);
+      base = new THREE.Color(0.45, 0.32, 0.15);
+    }
+    const g = buildFrond(len, hw, pitch, bend, yaw, roll, rng);
     const c = base.clone().offsetHSL(rng.range(-0.02, 0.02), rng.range(-0.05, 0.05), rng.range(-0.05, 0.05));
     addColorAttr(g, () => c);
     g.applyQuaternion(q);
@@ -242,36 +340,93 @@ function buildCrownGeometry(v, rng, topPoint, topTangent) {
 }
 
 // ---------------------------------------------------------------------------
-// undergrowth geometries
+// undergrowth: hedge core + cards, bush cards, agave blades
 // ---------------------------------------------------------------------------
-function buildHedgeGeometry(rng) {
-  const g = new THREE.BoxGeometry(1.3, 0.75, 0.9, 4, 3, 3);
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const n = Math.sin(x * 7.1 + y * 5.3) * Math.cos(z * 6.7 + y * 4.1) * 0.06;
-    pos.setXYZ(i, x + n * 0.5, y + n, z + n * 0.5);
-  }
-  g.computeVertexNormals();
+function buildHedgeCoreGeometry(rng) {
+  const g = new THREE.BoxGeometry(1.7, 0.75, 0.7, 4, 3, 3);
   addColorAttr(g, (i, x, y, z) => {
-    const v = 0.24 + 0.10 * Math.sin(x * 10 + z * 8);
-    return _col.setRGB(v * 0.6, v * 1.4, v * 0.5);
+    const v = 0.10 + 0.04 * Math.sin(x * 8 + z * 6);
+    return _col.setRGB(v * 0.5, v * 1.2, v * 0.4);
   });
+  g.translate(0, 0.375, 0);
   return g;
 }
 
-function buildSimpleBlade(len, width, pitch, yaw, rng) {
-  const segs = 5, rows = segs + 1, cols = 3;
+function buildHedgeCardGeometry(rng) {
+  const cards = [];
+  const n = 26;
+  const hx = 0.85, hy = 0.375, hz = 0.35;
+  const center = new THREE.Vector3(0, hy, 0);
+  for (let i = 0; i < n; i++) {
+    const face = rng.int(0, 5);
+    const pos = new THREE.Vector3();
+    const normal = new THREE.Vector3();
+    if (face === 0) { pos.set(hx, rng.range(-hy, hy), rng.range(-hz, hz)); normal.set(1, 0, 0); }
+    else if (face === 1) { pos.set(-hx, rng.range(-hy, hy), rng.range(-hz, hz)); normal.set(-1, 0, 0); }
+    else if (face === 2) { pos.set(rng.range(-hx, hx), hy, rng.range(-hz, hz)); normal.set(0, 1, 0); }
+    else if (face === 3) { pos.set(rng.range(-hx, hx), -hy, rng.range(-hz, hz)); normal.set(0, -1, 0); }
+    else if (face === 4) { pos.set(rng.range(-hx, hx), rng.range(-hy, hy), hz); normal.set(0, 0, 1); }
+    else { pos.set(rng.range(-hx, hx), rng.range(-hy, hy), -hz); normal.set(0, 0, -1); }
+    pos.add(center);
+    pos.addScaledVector(normal, 0.03);
+    const size = rng.range(0.55, 0.8);
+    const roll = rng.range(0, Math.PI * 2);
+    const tilt = rng.range(-0.5, 0.5);
+    cards.push(createCardGeometry(size, pos, normal, roll, tilt, rng));
+  }
+  const merged = mergeGeometries(cards, false);
+  setSphericalNormals(merged, center);
+  addColorAttr(merged, (i, x, y, z) => {
+    const v = 0.20 + 0.08 * Math.sin(x * 10 + z * 8);
+    return _col.setRGB(v * 0.5, v * 1.4, v * 0.5);
+  });
+  return merged;
+}
+
+function buildBushCardGeometry(rng, flower) {
+  const cards = [];
+  const n = rng.int(16, 20);
+  const center = new THREE.Vector3(0, 0.45, 0);
+  const radius = 0.55;
+  for (let i = 0; i < n; i++) {
+    const theta = rng.range(0, Math.PI * 2);
+    const y = rng.range(-0.2, 1.0);
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const dir = new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r).normalize();
+    const pos = center.clone().addScaledVector(dir, radius * rng.range(0.7, 1.0));
+    const size = rng.range(0.7, 1.1);
+    const roll = rng.range(0, Math.PI * 2);
+    const tilt = rng.range(-0.6, 0.6);
+    cards.push(createCardGeometry(size, pos, dir, roll, tilt, rng));
+  }
+  const merged = mergeGeometries(cards, false);
+  setSphericalNormals(merged, center);
+  if (flower) {
+    addColorAttr(merged, (i, x, y, z) => {
+      const v = 0.85 + 0.10 * Math.sin(x * 12 + z * 10);
+      return _col.setRGB(v, v * 0.95, v * 0.90);
+    });
+  } else {
+    addColorAttr(merged, (i, x, y, z) => {
+      const v = 0.20 + 0.08 * Math.sin(x * 12 + z * 10);
+      return _col.setRGB(v * 0.5, v * 1.3, v * 0.45);
+    });
+  }
+  return merged;
+}
+
+function buildAgaveBlade(len, width, pitch, yaw, rng) {
+  const segs = 7, rows = segs + 1, cols = 3;
   const positions = new Float32Array(rows * cols * 3);
   const uvs = new Float32Array(rows * cols * 2);
   const indices = [];
-  const droop = rng.range(0.3, 0.8);
+  const droop = rng.range(0.4, 0.9);
   for (let i = 0; i < rows; i++) {
     const t = i / segs;
     const z = len * t;
     const y = len * (Math.sin(pitch) * t - droop * t * t * 0.5);
-    const hw = width * 0.5 * (1.0 - t * 0.6);
-    const fold = 0.03;
+    const hw = width * 0.5 * (1.0 - t * 0.85);
+    const fold = 0.02;
     positions[(i * cols + 0) * 3] = -hw; positions[(i * cols + 0) * 3 + 1] = y; positions[(i * cols + 0) * 3 + 2] = z;
     positions[(i * cols + 1) * 3] = 0;   positions[(i * cols + 1) * 3 + 1] = y + fold; positions[(i * cols + 1) * 3 + 2] = z;
     positions[(i * cols + 2) * 3] = hw;  positions[(i * cols + 2) * 3 + 1] = y; positions[(i * cols + 2) * 3 + 2] = z;
@@ -294,15 +449,15 @@ function buildSimpleBlade(len, width, pitch, yaw, rng) {
   return geo;
 }
 
-function buildBladeClump(rng) {
+function buildAgaveGeometry(rng) {
   const blades = [];
-  const n = 8;
+  const n = rng.int(14, 18);
   for (let b = 0; b < n; b++) {
     const yaw = (b / n) * Math.PI * 2 + rng.range(-0.3, 0.3);
-    const pitch = rng.range(0.5, 1.1);
-    const len = rng.range(0.6, 1.2);
-    const width = rng.range(0.10, 0.20);
-    blades.push(buildSimpleBlade(len, width, pitch, yaw, rng));
+    const pitch = rng.range(0.4, 1.0);
+    const len = rng.range(0.7, 1.3);
+    const width = rng.range(0.12, 0.22);
+    blades.push(buildAgaveBlade(len, width, pitch, yaw, rng));
   }
   const merged = mergeGeometries(blades, false);
   addColorAttr(merged, (i, x, y, z) => {
@@ -312,22 +467,27 @@ function buildBladeClump(rng) {
   return merged;
 }
 
-function buildBushGeometry(rng, flower) {
-  const g = new THREE.SphereGeometry(0.55, 8, 6);
-  g.scale(1.0, 0.75, 1.0);
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const n = Math.sin(x * 9 + y * 7) * Math.cos(z * 8 + y * 5) * 0.08;
-    pos.setXYZ(i, x * (1 + n), y * (1 + n), z * (1 + n));
-  }
-  g.computeVertexNormals();
-  addColorAttr(g, (i, x, y, z) => {
-    if (y > 0.12 && rng.chance(0.35)) return flower;
-    const v = 0.20 + 0.08 * Math.sin(x * 12 + z * 10);
-    return _col.setRGB(v * 0.5, v * 1.3, v * 0.45);
+// ---------------------------------------------------------------------------
+// foliage material helpers
+// ---------------------------------------------------------------------------
+function makeCardMaterial(map, cacheKey) {
+  const m = new THREE.MeshStandardMaterial({
+    map, alphaTest: 0.35, side: THREE.DoubleSide,
+    roughness: 0.6, metalness: 0.0, vertexColors: true, transparent: false,
   });
-  return g;
+  m.onBeforeCompile = (shader) => { patchAlphaMip(shader); };
+  m.customProgramCacheKey = () => cacheKey;
+  return m;
+}
+
+function makeCardDepthMaterial(map, cacheKey) {
+  const m = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.BasicDepthPacking,
+    map, alphaTest: 0.35, side: THREE.DoubleSide,
+  });
+  m.onBeforeCompile = (shader) => { patchAlphaMip(shader); };
+  m.customProgramCacheKey = () => cacheKey;
+  return m;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,23 +499,18 @@ export function buildPalms(ctx) {
 
   // ---- 5 variants: 3 coconut, 2 royal -------------------------------------
   const defs = [
-    { type: 'coconut', height: 12.5, lean: 1.2, frondCount: 24 },
-    { type: 'coconut', height: 10.0, lean: 0.8, frondCount: 22 },
-    { type: 'coconut', height: 13.0, lean: 1.6, frondCount: 26 },
-    { type: 'royal',   height: 13.5, lean: 0.3, frondCount: 22 },
-    { type: 'royal',   height: 11.5, lean: 0.5, frondCount: 20 },
+    { type: 'coconut', height: 12.5, lean: 1.2, frondCount: 28 },
+    { type: 'coconut', height: 10.0, lean: 0.8, frondCount: 26 },
+    { type: 'coconut', height: 13.0, lean: 1.6, frondCount: 30 },
+    { type: 'royal',   height: 13.5, lean: 0.3, frondCount: 24 },
+    { type: 'royal',   height: 11.5, lean: 0.5, frondCount: 22 },
   ];
   const variants = [];
   for (let v = 0; v < 5; v++) {
     const d = defs[v];
     const leanX = (rng.chance(0.5) ? 1 : -1) * d.lean * rng.range(0.6, 1.0);
     const leanZ = (rng.chance(0.5) ? 1 : -1) * d.lean * rng.range(0.6, 1.0);
-    const variant = {
-      ...d, leanX, leanZ,
-      baseR: d.type === 'coconut' ? 0.24 : 0.22,
-      topR:  d.type === 'coconut' ? 0.13 : 0.14,
-      flare: d.type === 'coconut' ? 0.06 : 0.02,
-    };
+    const variant = { ...d, leanX, leanZ };
     const trunk = buildTrunkGeometry(variant, rng);
     const crown = buildCrownGeometry(variant, rng, trunk.topPoint, trunk.topTangent);
     variants.push({ trunkGeo: trunk.geometry, crownGeo: crown });
@@ -368,12 +523,13 @@ export function buildPalms(ctx) {
   });
 
   const frondMat = new THREE.MeshStandardMaterial({
-    map: tex.frond, alphaTest: 0.45, alphaToCoverage: false,
+    map: tex.frond, alphaTest: 0.35, alphaToCoverage: false,
     side: THREE.DoubleSide, roughness: 0.55, metalness: 0.0,
     vertexColors: true, transparent: false,
   });
   frondMat.onBeforeCompile = (shader) => {
     patchWindVertex(shader, 0.18);
+    patchAlphaMip(shader);
     shader.uniforms.uSunDir = { value: sun.clone().normalize() };
     shader.uniforms.uSunColor = { value: new THREE.Color(1.0, 0.92, 0.75) };
     shader.fragmentShader = shader.fragmentShader
@@ -385,23 +541,31 @@ export function buildPalms(ctx) {
         vec3 sunDirView = normalize( (viewMatrix * vec4(uSunDir, 0.0)).xyz );
         vec3 viewDir = normalize( vViewPosition );
         float back = pow( clamp( dot(viewDir, -sunDirView), 0.0, 1.0 ), 2.0 );
-        vec3 glow = diffuseColor.rgb * uSunColor * back * 0.6;
-        outgoingLight += glow;
+        vec3 glow = vec3(0.55, 0.85, 0.25) * uSunColor * back * 1.2;
+        outgoingLight += glow * diffuseColor.rgb;
         #include <opaque_fragment>
       `);
   };
-  frondMat.customProgramCacheKey = () => 'palm-frond-wind';
+  frondMat.customProgramCacheKey = () => 'palm-frond-wind-mip';
 
   const frondDepthMat = new THREE.MeshDepthMaterial({
     depthPacking: THREE.BasicDepthPacking,
-    map: tex.frond, alphaTest: 0.45, side: THREE.DoubleSide,
+    map: tex.frond, alphaTest: 0.35, side: THREE.DoubleSide,
   });
-  frondDepthMat.onBeforeCompile = (shader) => { patchWindVertex(shader, 0.18); };
-  frondDepthMat.customProgramCacheKey = () => 'palm-frond-depth-wind';
+  frondDepthMat.onBeforeCompile = (shader) => {
+    patchWindVertex(shader, 0.18);
+    patchAlphaMip(shader);
+  };
+  frondDepthMat.customProgramCacheKey = () => 'palm-frond-depth-wind-mip';
 
-  const underMat = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.65, metalness: 0.0, side: THREE.DoubleSide,
-  });
+  const hedgeCoreMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.0 });
+  const hedgeCardMat = makeCardMaterial(tex.leaves, 'hedge-card-mip');
+  const hedgeCardDepthMat = makeCardDepthMaterial(tex.leaves, 'hedge-card-depth-mip');
+  const bushLeavesMat = makeCardMaterial(tex.leaves, 'bush-leaves-mip');
+  const bushLeavesDepthMat = makeCardDepthMaterial(tex.leaves, 'bush-leaves-depth-mip');
+  const bushFlowersMat = makeCardMaterial(tex.flowers, 'bush-flowers-mip');
+  const bushFlowersDepthMat = makeCardDepthMaterial(tex.flowers, 'bush-flowers-depth-mip');
+  const agaveMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.0, side: THREE.DoubleSide });
 
   // ---- placement helpers --------------------------------------------------
   const crossings = [250, 520, 1180, 1500, 1900];
@@ -439,7 +603,6 @@ export function buildPalms(ctx) {
     _quat.setFromEuler(_euler);
     _scale.set(sc, sc * rng.range(0.95, 1.05), sc);
     _mat.compose(_pos, _quat, _scale);
-    // find chunk by nearest track s (cheap: use project once)
     const pr = track.project(x, z);
     const ci = Math.min(numChunks - 1, Math.floor(track.wrap(pr.s) / chunkLen));
     chunkData[ci].trunk[variantIdx].push(_mat.clone());
@@ -451,7 +614,7 @@ export function buildPalms(ctx) {
     addPalmAt(p.x, track.groundY(p.x, p.z), p.z, variantIdx);
   }
 
-  // ---- roadside rows: both sides |d| 12.6..13.2, every 14..18 m -----------
+  // ---- roadside rows ------------------------------------------------------
   let s = rng.range(0, 15);
   while (s < track.length) {
     if (!nearCrossing(s) && rng.chance(0.78)) {
@@ -463,7 +626,7 @@ export function buildPalms(ctx) {
     s += rng.range(14, 18);
   }
 
-  // ---- extra promenade rows on the beach straight (right, d 19..21) -------
+  // ---- extra promenade rows ----------------------------------------------
   for (let ss = 20; ss < 760; ss += rng.range(20, 28)) {
     if (nearCrossing(ss)) continue;
     for (const d of [19.2, 21.0]) {
@@ -471,7 +634,7 @@ export function buildPalms(ctx) {
     }
   }
 
-  // ---- natural beach clusters (coast 10..32, west / right side) -----------
+  // ---- natural beach clusters --------------------------------------------
   for (let i = 0; i < 10; i++) {
     const ss = rng.range(0, 760);
     const d = rng.range(22, 48);
@@ -486,7 +649,7 @@ export function buildPalms(ctx) {
     }
   }
 
-  // ---- infield park cluster (110, 60, r 60) -------------------------------
+  // ---- infield park cluster ----------------------------------------------
   for (let i = 0; i < 18; i++) {
     const a = rng.range(0, Math.PI * 2), r = Math.sqrt(rng.range(0, 1)) * 58;
     const x = 110 + Math.cos(a) * r, z = 60 + Math.sin(a) * r;
@@ -494,7 +657,7 @@ export function buildPalms(ctx) {
     addPalmAt(x, track.groundY(x, z), z, rng.int(0, 4));
   }
 
-  // ---- beach park near s 780..1100 (right, d 20..45) ----------------------
+  // ---- beach park near s 780..1100 ---------------------------------------
   for (let i = 0; i < 18; i++) {
     const ss = rng.range(780, 1100);
     const d = rng.range(20, 45);
@@ -533,13 +696,17 @@ export function buildPalms(ctx) {
     }
   }
 
-  // ---- undergrowth: ~260 clumps at |d| 13.4..15.5 -------------------------
-  const underGeos = [
-    buildHedgeGeometry(rng),
-    buildBladeClump(rng),
-    buildBushGeometry(rng, new THREE.Color(0.85, 0.15, 0.60)),
-  ];
-  const underInstances = [[], [], []];
+  // ---- undergrowth --------------------------------------------------------
+  const hedgeCoreGeo = buildHedgeCoreGeometry(rng);
+  const hedgeCardGeo = buildHedgeCardGeometry(rng);
+  const bushLeavesGeo = buildBushCardGeometry(rng, false);
+  const bushFlowersGeo = buildBushCardGeometry(rng, true);
+  const agaveGeo = buildAgaveGeometry(rng);
+
+  const hedgeMats = [];
+  const bushLeavesMats = [];
+  const bushFlowersMats = [];
+  const agaveMats = [];
   let underCount = 0;
   let us = rng.range(0, 16);
   while (us < track.length && underCount < 280) {
@@ -555,22 +722,34 @@ export function buildPalms(ctx) {
         const sc = rng.range(0.7, 1.3);
         _scale.set(sc, sc, sc);
         _mat.compose(_pos, _quat, _scale);
-        underInstances[rng.int(0, 2)].push(_mat.clone());
+        const m = _mat.clone();
+        const roll = rng();
+        if (roll < 0.30) hedgeMats.push(m);
+        else if (roll < 0.55) bushLeavesMats.push(m);
+        else if (roll < 0.75) bushFlowersMats.push(m);
+        else agaveMats.push(m);
         underCount++;
       }
     }
     us += rng.range(14, 18);
   }
-  for (let t = 0; t < 3; t++) {
-    const arr = underInstances[t];
-    if (!arr.length) continue;
-    const mesh = new THREE.InstancedMesh(underGeos[t], underMat, arr.length);
-    for (let i = 0; i < arr.length; i++) mesh.setMatrixAt(i, arr[i]);
+
+  function addUnderInstances(geo, mat, mats, castShadow, depthMat) {
+    if (!mats.length) return;
+    const mesh = new THREE.InstancedMesh(geo, mat, mats.length);
+    for (let i = 0; i < mats.length; i++) mesh.setMatrixAt(i, mats[i]);
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = true;
+    if (depthMat) mesh.customDepthMaterial = depthMat;
     mesh.computeBoundingSphere();
     scene.add(mesh);
   }
+  addUnderInstances(hedgeCoreGeo, hedgeCoreMat, hedgeMats, true, null);
+  addUnderInstances(hedgeCardGeo, hedgeCardMat, hedgeMats, true, hedgeCardDepthMat);
+  addUnderInstances(bushLeavesGeo, bushLeavesMat, bushLeavesMats, true, bushLeavesDepthMat);
+  addUnderInstances(bushFlowersGeo, bushFlowersMat, bushFlowersMats, true, bushFlowersDepthMat);
+  addUnderInstances(agaveGeo, agaveMat, agaveMats, true, null);
 
   // ---- update -------------------------------------------------------------
   const CULL_R2 = 620 * 620;

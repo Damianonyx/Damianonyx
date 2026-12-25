@@ -9,7 +9,7 @@ export function buildSky(ctx) {
   const _obj = new THREE.Object3D();
 
   // ---------------------------------------------------------------- fog
-  const fogColor = new THREE.Color(0xc5dcea);
+  const fogColor = new THREE.Color(0.78, 0.88, 0.94);
   scene.fog = new THREE.FogExp2(fogColor, 0.00085);
 
   // ---------------------------------------------------------------- sky dome
@@ -19,7 +19,8 @@ export function buildSky(ctx) {
     uTime: { value: 0 },
     uSunDisc: { value: 60 },
     uHorizon: { value: fogColor },
-    uZenith: { value: new THREE.Color(0.10, 0.27, 0.62) }
+    uMid: { value: new THREE.Color(0.26, 0.52, 0.88) },
+    uZenith: { value: new THREE.Color(0.13, 0.34, 0.78) }
   };
 
   const skyMat = new THREE.ShaderMaterial({
@@ -38,6 +39,7 @@ export function buildSky(ctx) {
       uniform float uTime;
       uniform float uSunDisc;
       uniform vec3 uHorizon;
+      uniform vec3 uMid;
       uniform vec3 uZenith;
       varying vec3 vDir;
 
@@ -78,10 +80,35 @@ export function buildSky(ctx) {
         }
         return v;
       }
-      float cumulusDensity(vec2 p) {
-        vec2 w = vec2(noise(p * 0.6 + 13.0), noise(p * 0.6 - 7.0));
-        float f = fbm4(p + w * 1.8);
-        return smoothstep(0.46, 0.70, f);
+      float fbm2(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 m = mat2(1.624, 1.218, -1.218, 1.624);
+        for (int i = 0; i < 2; i++) {
+          v += a * noise(p);
+          p = m * p;
+          a *= 0.5;
+        }
+        return v;
+      }
+      float fbm5(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 m = mat2(1.624, 1.218, -1.218, 1.624);
+        for (int i = 0; i < 5; i++) {
+          v += a * noise(p);
+          p = m * p;
+          a *= 0.5;
+        }
+        return v;
+      }
+      float cloudDensity(vec2 p) {
+        vec2 warp = 0.35 * vec2(fbm2(p * 1.7), fbm2(p * 1.7 + 5.2));
+        vec2 q = p + warp;
+        float shape = fbm5(q);
+        float d = smoothstep(0.54, 0.80, shape * (0.86 + 0.28 * noise(p * 0.23)));
+        d *= smoothstep(-0.15, 0.5, d - 0.35 * noise(p * 9.0) + 0.1);
+        return d;
       }
       void main() {
         vec3 dir = normalize(vDir);
@@ -92,7 +119,9 @@ export function buildSky(ctx) {
         float h = clamp(y, 0.0, 1.0);
         float horizonW = pow(1.0 - h, 4.0);
         vec3 horizonCol = mix(uHorizon, vec3(1.0, 0.72, 0.50), pow(max(mu, 0.0), 3.0) * 0.65);
-        vec3 col = mix(uZenith, horizonCol, horizonW);
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.36, h));
+        col = mix(col, uZenith, smoothstep(0.30, 0.96, h));
+        col = mix(col, horizonCol, horizonW);
         float below = smoothstep(0.0, 0.12, -y);
         col = mix(col, uHorizon * 0.85, below);
 
@@ -103,20 +132,26 @@ export function buildSky(ctx) {
         col += vec3(1.0, 0.93, 0.80) * disc * uSunDisc;
         col += vec3(1.0, 0.85, 0.65) * pow(max(mu, 0.0), 1500.0) * 6.0;
 
-        float cloudMask = smoothstep(0.0, 0.05, y) * (1.0 - smoothstep(0.42, 0.60, y));
-        if (cloudMask > 0.001) {
-          vec2 uv = dir.xz / (y + 0.12);
-          uv = uv * 0.55 + vec2(uTime * 0.004, uTime * 0.002);
-          float d = cumulusDensity(uv);
-          float ds = cumulusDensity(uv + uSunDir.xz * 0.10);
-          float trans = exp(-ds * 2.4);
-          vec3 cloudShadow = vec3(0.40, 0.48, 0.64);
-          vec3 cloudLit = vec3(1.15, 1.06, 0.96);
-          vec3 cloudCol = mix(cloudShadow, cloudLit, trans);
-          cloudCol *= mix(vec3(1.0), vec3(1.0, 0.86, 0.70), pow(max(mu, 0.0), 4.0) * 0.55);
-          float silver = pow(max(mu, 0.0), 10.0) * smoothstep(0.05, 0.30, d) * (1.0 - smoothstep(0.30, 0.85, d));
-          cloudCol += vec3(1.0, 0.92, 0.78) * silver * 1.4;
-          col = mix(col, cloudCol, d * cloudMask);
+        if (y > 0.02) {
+          vec2 wind = vec2(0.0035, 0.0022);
+          vec2 p = dir.xz / (y + 0.10) * 0.62 + wind * uTime;
+          float d = cloudDensity(p);
+          if (d > 0.001) {
+            vec2 sunXZ = normalize(uSunDir.xz);
+            float dl = cloudDensity(p + sunXZ * 0.10);
+            float dl2 = cloudDensity(p + sunXZ * 0.28);
+            float shadow = exp(-(dl * 1.1 + dl2 * 0.7));
+            vec3 cloudShadow = vec3(0.60, 0.68, 0.80);
+            vec3 cloudLit = vec3(1.30, 1.24, 1.15);
+            vec3 cloudCol = mix(cloudShadow, cloudLit, shadow);
+            float alpha = 1.0 - exp(-d * 3.2);
+            alpha = min(alpha, 0.96);
+            float fade = smoothstep(0.03, 0.12, y);
+            cloudCol = mix(horizonCol, cloudCol, fade);
+            alpha *= fade;
+            alpha *= 1.0 - 0.35 * smoothstep(0.75, 0.95, y);
+            col = mix(col, cloudCol, alpha);
+          }
         }
 
         if (y > 0.02) {
@@ -125,7 +160,7 @@ export function buildSky(ctx) {
           vec2 suv = cuv * vec2(0.30, 1.7);
           float c = fbm3(suv);
           float cir = smoothstep(0.52, 0.78, c) * smoothstep(0.02, 0.14, y) * (1.0 - smoothstep(0.45, 0.75, y));
-          col = mix(col, vec3(1.0, 0.96, 0.92), cir * 0.32);
+          col = mix(col, vec3(1.0, 0.96, 0.92), cir * 0.096);
         }
 
         float dith = (hash21(gl_FragCoord.xy) - 0.5) / 255.0;
