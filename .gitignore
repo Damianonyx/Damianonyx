@@ -5,3 +5,4 @@ node_modules/
 !.env.example
 /*.mp4
 *.parts/
+__pycache__/
