@@ -79,6 +79,7 @@ npm run check
 | `scripts/` | Generators for the original portrait, the projects wheel cards and the globe's land mask |
 | `dist/assets/` | Images, fonts, icons and animation assets |
 | `dist/universe/` | “Time and the universe”, a looping Three.js film served at `/universe`; see `scripts/universe/README.md` |
+| `dist/island/` | “The island”, a 45-second Three.js film served at `/island`; see `scripts/island/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |
 | `vite.config.js` | Development server configuration |
