@@ -243,12 +243,13 @@ function buildShop(ctx, k, R, steam) {
   // three stock pots r0.23, bodies 1.12 -> 1.58, rims above the serving shelf
   for (const [px, pz] of potDefs) {
     const py = 1.12;
-    k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
+    k.surf('steel', '#d4d8dc', { wet: 0.2 });
     k.lathe([[0, 0], [0.23, 0], [0.23, 0.44], [0.245, 0.45], [0.23, 0.46], [0.215, 0.44], [0.215, 0.02], [0, 0.02]], px, py, pz, 24);
+    k.surf('steel', '#8e9296', { wet: 0.2 });
     for (const s of [-1, 1]) k.tube([[px + s * 0.23, py + 0.32, pz], [px + s * 0.30, py + 0.32, pz]], 0.013, 6);
     k.surf('plain', '#c8b090', { wet: 1.0, rough: -0.3 });
     k.cyl(px, py + 0.42, pz, 0.215, 0.215, 0.006, 22);
-    k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
+    k.surf('wood', '#b08a58', { wet: 0.2 });
     k.push(px + 0.06, py + 0.46, pz, 0.3, 0.25, 0);
     k.lathe([[0, 0], [0.19, 0], [0.22, 0.015], [0.19, 0.03], [0, 0.03]], 0, 0, 0, 20);
     k.pop();
@@ -350,7 +351,7 @@ function buildShop(ctx, k, R, steam) {
 
   // extractor hood: tapered stainless canopy, rolled rim, baffle bank, duct out over the eave
   {
-    const steel = () => k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
+    const steel = () => k.surf('steel', '#d4d8dc', { wet: 0.2 });
     const x0 = -1.8, x1 = 1.8, zb = -2.30, zf = -1.30, yb = 1.90, yt = 2.35;
     const zt = zf - (yt - yb) * Math.tan(25 * Math.PI / 180); // front face leans back 25 deg
     steel();
@@ -360,16 +361,16 @@ function buildShop(ctx, k, R, steam) {
     k.quad([x0, yb, zb], [x0, yb, zf], [x0, yt, zt], [x0, yt, zb]);
     k.quad([x1, yb, zf], [x1, yb, zb], [x1, yt, zb], [x1, yt, zt]);
     k.quad([x0, yt, zb], [x1, yt, zb], [x1, yb, zb], [x0, yb, zb]);
-    k.surf('plain', '#aeb2b6', { wet: 0.5, rough: -0.45 });
+    k.surf('steel', '#8e9296', { wet: 0.2 });
     k.tube([[x0, yb, zf], [x1, yb, zf], [x1, yb, zb], [x0, yb, zb]], 0.018, 6, { closed: true });
-    k.surf('plain', '#6a6e72', { wet: 0.4, rough: -0.3 });
+    k.surf('steel', '#8e9296', { wet: 0.2 });
     k.box(0, yb - 0.006, -1.72, 3.4, 0.012, 0.62);
     k.surf('plain', '#4a4e52', { wet: 0.3, rough: -0.2 });
     for (let i = 0; i < 24; i++) k.box(-1.61 + i * 0.14, yb - 0.014, -1.72, 0.02, 0.008, 0.56);
     steel();
     k.box(0, 2.85, -1.85, 0.55, 1.0, 0.55, { bevel: 0.01 });
     k.box(0, 3.30, -0.70, 0.50, 0.34, 2.30, { bevel: 0.01 });
-    k.surf('plain', '#9aa0a4', { wet: 0.5, rough: -0.4 });
+    k.surf('steel', '#8e9296', { wet: 0.2 });
     for (const dy of [2.55, 2.95]) k.box(0, dy, -1.85, 0.58, 0.03, 0.58);
     const ewp = k.toWorld(0, 3.3, 0.4);
     steam.push({ pos: [ewp.x, ewp.y, ewp.z], radius: 0.4, rate: 1.5 });
@@ -615,19 +616,41 @@ function buildBinAndUmbrella(ctx, k, R) {
   k.surf('metal', '#c0c0c0', { wet: 0.5, rough: -0.2 });
   k.cyl(bx - 0.1, 0.9, bz, 0.03, 0.03, 0.12, 10);
   k.cyl(bx + 0.08, 0.9, bz + 0.05, 0.03, 0.03, 0.12, 10);
-  // clear plastic umbrella leaning at the machines
-  const ux = -0.8, uz = 0.5;
-  k.surf('plain', '#c8e0e8', { wet: 0.8, rough: -0.3 });
-  k.push(ux + 0.08, 0.95, uz + 0.04, 0.2, 0, 0.25);
-  k.cyl(0, 0, 0, 0.35, 0.02, 0.25, 12, { caps: false });
-  k.pop();
-  k.surf('metal', '#a0a0a0', { wet: 0.4 });
-  k.tube([[ux - 0.1, 0.05, uz - 0.05], [ux + 0.1, 1.0, uz + 0.05]], 0.012, 6);
-  k.tube([[ux - 0.1, 0.05, uz - 0.05], [ux - 0.15, 0.0, uz - 0.1]], 0.012, 6);
-  k.surf('plain', '#a8c0c8', { wet: 0.6 });
-  for (let i = 0; i < 6; i++) {
-    const a = i * Math.PI / 3;
-    k.tube([[ux + 0.08, 1.07, uz + 0.04], [ux + 0.08 + Math.cos(a) * 0.33, 0.95, uz + 0.04 + Math.sin(a) * 0.33]], 0.004, 4);
+  // closed umbrella: tip on the wet paving 0.22 m out from the machine fronts and
+  // just past the left edge of the first machine, so no product window is covered.
+  // Shaft leans back 12 deg toward the machine's front-left corner; 0.86 m long,
+  // highest point ~0.85 m. Built in a frame whose +Y is the shaft axis.
+  {
+    const lean = 12 * Math.PI / 180;
+    const hx = 0.25, hz = -0.968; // horizontal lean direction in the facade frame
+    k.push(-0.98, 0, 0.88, Math.atan2(hx, hz), lean, 0);
+    // steel ferrule at the tip, then the thin shaft
+    k.surf('metal', '#9aa0a4', { wet: 0.5, rough: -0.2 });
+    k.lathe([[0, 0], [0.007, 0.004], [0.007, 0.10], [0.005, 0.14], [0, 0.145]], 0, 0, 0, 8);
+    k.tube([[0, 0.10, 0], [0, 0.74, 0]], 0.008, 6);
+    // folded canopy: slim pointed spindle, 0.55 m, never wider than 0.035 m
+    k.surf('plain', '#aab8c4', { wet: 0.9, rough: -0.4 });
+    k.lathe([
+      [0.0, 0.0], [0.011, 0.02], [0.026, 0.10], [0.034, 0.22], [0.035, 0.30],
+      [0.030, 0.40], [0.020, 0.48], [0.008, 0.53], [0.0, 0.55]
+    ], 0, 0.14, 0, 10);
+    // velcro strap pinching the folds
+    k.surf('plain', '#2a2a30', { wet: 0.5 });
+    k.push(0, 0.44, 0, 0, Math.PI / 2, 0);
+    k.torus(0, 0, 0, 0.034, 0.005, 12, 5);
+    k.pop();
+    // white J handle: grip, hook over the top, short return
+    k.surf('plain', '#e8e4dc', { wet: 0.4, rough: -0.1 });
+    const hp = [[0, 0.70, 0], [0, 0.78, 0], [0, 0.825, 0]];
+    for (let i = 1; i <= 6; i++) {
+      const a = i * Math.PI / 12;
+      hp.push([0, 0.825 + 0.03 * Math.sin(a), 0.03 - 0.03 * Math.cos(a)]);
+    }
+    hp.push([0, 0.80, 0.06], [0, 0.775, 0.06]);
+    k.tube(hp, 0.011, 6);
+    k.surf('metal', '#8a8e92', { wet: 0.4 });
+    k.cyl(0, 0.695, 0, 0.013, 0.013, 0.02, 8);
+    k.pop();
   }
 }
 

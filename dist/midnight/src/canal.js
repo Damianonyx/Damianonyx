@@ -347,7 +347,9 @@ function buildBridge(ctx) {
 
   // Andon box lanterns on short posts along both rails. The -9.9 pair is shifted
   // off -9.0 so the camera never comes within 0.45 m of a lantern on its way over the rail.
-  for (const lz of [-4.6, -7.2, -9.9, -11.0, -12.8, -15.4]) {
+  // Second pair at -5.9: 0.4 m clear of the posts at -4.95 and -6.3 (no nudge needed), and
+  // far enough from the camera's line at t = 24.6 that it no longer whites out the frame.
+  for (const lz of [-4.6, -5.9, -9.9, -11.0, -12.8, -15.4]) {
     for (const sx of [-BRX, BRX]) {
       const base = deckY(lz);
       k.surf('woodfine', '#8e2f1c', { wet: 0.85 });

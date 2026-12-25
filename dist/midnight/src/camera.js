@@ -147,11 +147,13 @@ function computePose(t) {
   const w = gaitWeight(tt);
   let bob = 0, sway = 0, roll = 0, pitch = 0;
   if (w > 1e-4) {
+    // faster walks take smaller steps: damp the whole gait as speed rises
+    const q = Math.min(1, Math.pow(1.2 / Math.max(speedAt(tt), 0.05), 2.0));
     const ph = STEP_K * arcLength(tt);
-    bob = 0.014 * Math.sin(ph) * w;
-    sway = 0.009 * Math.sin(ph * 0.5) * w;
-    roll = 0.12 * DEG * Math.sin(ph * 0.5) * w;
-    pitch = 0.1 * DEG * Math.sin(ph) * w;
+    bob = Math.min(0.010, 0.014 * q) * Math.sin(ph) * w;
+    sway = 0.009 * q * Math.sin(ph * 0.5) * w;
+    roll = 0.12 * DEG * q * Math.sin(ph * 0.5) * w;
+    pitch = 0.1 * DEG * q * Math.sin(ph) * w;
   }
   _pos.set(px, py + bob, pz);
   _target.set(lx, ly, lz);
@@ -197,5 +199,5 @@ export function lens(t) {
 }
 
 export function curtain(t) {
-  return clamp(smooth(0, 1.4, t) * (1 - smooth(44.1, DURATION, t)), 0, 1);
+  return clamp(smooth(0, 1.4, t) * (1 - smooth(44.5, DURATION, t)), 0, 1);
 }

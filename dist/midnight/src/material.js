@@ -121,6 +121,11 @@ void main() {
   } else if (layer > 19.5) {
     albedo = tint;
     rough = 0.45;
+    if (layer > 20.5) {
+      // steel: brushed, mostly specular; fine roughness banding along world y
+      albedo *= 0.22;
+      rough = 0.32 + 0.05 * (0.6 * sin(p.y * 95.0 + p.x * 3.0) + 0.4 * sin(p.y * 23.0 + p.z * 5.0));
+    }
   } else {
     vec2 uvT = vUv / (2.0 * tsc);
     vec4 ta = texture(tAlbedo, vec3(uvT, layer));
@@ -224,6 +229,7 @@ void main() {
 
   float f0 = 0.04;
   if (abs(layer - 12.0) < 0.5) f0 = clamp(0.3 + 0.5 * dot(albedo, vec3(0.3333)), 0.04, 1.0);
+  if (abs(layer - 21.0) < 0.5) f0 = 0.62;
 
   vec3 irr = shIrr(p, N);
   vec3 diff = albedo / PI * irr * ao;

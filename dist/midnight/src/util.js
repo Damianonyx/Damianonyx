@@ -41,7 +41,7 @@ export function rng(seed) {
 export const SURF = {
   concrete: 0, plaster: 1, wood: 2, woodfine: 3, tile: 4, corrugated: 5,
   shutter: 6, stone: 7, paving: 8, asphalt: 9, brick: 10, kawara: 11,
-  metal: 12, cloth: 13, panel: 14, mosaic: 15, plain: 20, sign: 30, signLit: 31,
+  metal: 12, cloth: 13, panel: 14, mosaic: 15, plain: 20, steel: 21, sign: 30, signLit: 31,
 };
 
 const TAU = Math.PI * 2;

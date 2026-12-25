@@ -25,6 +25,7 @@ function exposureAt(t) {
   e = lerp(e, 1.6, pulse(10, 12, 18, 20, t));
   e = lerp(e, 2.0, pulse(23, 25, 30, 32, t));
   e = lerp(e, 2.1, pulse(31, 32, 45, 46, t));
+  e *= lerp(1.0, 1.22, smooth(40, 43, t));
   return e;
 }
 
