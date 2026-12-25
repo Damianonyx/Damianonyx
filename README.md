@@ -25,6 +25,10 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 - Responsive mobile layouts, keyboard controls, visible focus states and reduced-motion support.
 - Favicons, an Apple touch icon and social-sharing metadata.
 
+## Christmas Film
+
+A 45-second 3D Christmas film made with Three.js and WebGL lives at `/christmas/`. It is not linked from the portfolio. See [scripts/christmas](scripts/christmas/README.md) for how it works and how to rebuild it.
+
 ## Selected Work
 
 The archive contains exactly three categories:

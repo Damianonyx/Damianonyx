@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Joy to the World — a 45-second Christmas film</title>
+<meta name="description" content="A 45-second real-time 3D Christmas film made with Three.js and WebGL.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; touch-action: manipulation; }
+  body { display: grid; place-items: center; }
+  /* Always 16:9, as large as the window allows. */
+  canvas, video { display: block; width: min(100vw, 177.778vh); width: min(100vw, 177.778dvh); aspect-ratio: 16 / 9; outline: 0; -webkit-user-select: none; user-select: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="stage" width="1920" height="1080" role="img" aria-label="An animated Christmas film: a snowy village celebrates with Santa, a living snowman and a mischievous little green creature."></canvas>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

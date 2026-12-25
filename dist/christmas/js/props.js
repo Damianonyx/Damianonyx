@@ -1,0 +1,67 @@
+// The great tree, presents and Santa's sleigh.
+import * as THREE from 'three';
+import { TAU, PI, clamp, lerp, sstep, lin, mixc, noise3, rng } from './util.js';
+import { Geo, T, X, grid, ellipsoid, lathe, tube, torus, rbox, box, poly, extrude, lumpy, lumpyD, along } from './geo.js';
+import { bowTie, bulbs, BULB, ground } from './village.js';
+import { uber } from './materials.js';
+
+export const PAPER = [[0xc8202c, 0xf2c14e, 0], [0x1f7a3a, 0xf7efe0, 1], [0x2a5fb0, 0xf2f4fa, 3], [0xf2c14e, 0xc8202c, 2], [0x7a3a9a, 0xf2c14e, 0], [0xf0ece2, 0xc8202c, 1], [0x18a0a0, 0xf7efe0, 3], [0xe0588a, 0xf7efe0, 2], [0xf0ece2, 0x1f7a3a, 3]];
+export function gift(G, at, w, h, d, k, bone = 0, bow = 1) {
+  const [c, rb, pat] = PAPER[k % PAPER.length], sc = 5.5 / Math.max(w, h, d) * (Math.max(w, h, d) / .5) ** .4;
+  G.add(rbox(w, h, d, .018, 1), { at, c, t: T.WRAP, r: .38, loc: (p, uv, r) => { const a = Math.abs(r[1]) > h / 2 - .02 ? [r[0], r[2]] : Math.abs(r[0]) > w / 2 - .02 ? [r[2], r[1]] : [r[0], r[1]]; return [a[0] * sc, a[1] * sc, pat]; }, bone });
+  const t = .16 * Math.min(w, d); G.add(rbox(w + .012, h + .012, t, .006, 1), { at, c: rb, r: .28, m: .35, bone }); G.add(rbox(t, h + .012, d + .012, .006, 1), { at, c: rb, r: .28, m: .35, bone });
+  const s = Math.min(w, d) * .36 * bow, top = at.clone().multiply(X(0, h / 2 + .01, 0));
+  for (const q of [.5, 2.07, 3.64, 5.2]) G.add(tube([[0, .0, 0], [Math.cos(q) * s * .75, s * .62, Math.sin(q) * s * .75], [Math.cos(q) * s * 1.15, s * .30, Math.sin(q) * s * 1.15], [Math.cos(q) * s * .5, .01, Math.sin(q) * s * .5]], s * .20, 7, 10, .35), { at: top, c: rb, r: .28, m: .35, bone });
+  G.add(ellipsoid(s * .24, s * .2, s * .24, 8, 6), { at: top.clone().multiply(X(0, s * .16, 0)), c: rb, r: .28, m: .35, bone });
+}
+export function giftMesh(w, h, d, k, bow) { const G = new Geo(); gift(G, X(), w, h, d, k, 0, bow); const m = new THREE.Mesh(G.build(), giftMesh.mat ??= uber({ env: .7 })); m.castShadow = m.receiveShadow = true; return m; }
+
+export const TREE_H = 13.2;
+export const treeR = y => 4.35 * Math.pow(clamp(1 - (y - 1.0) / (TREE_H - 1.0)), .92) + .12;
+export function buildTree(scene) {
+  const mat = uber({ env: .7 }), g = new THREE.Group(); scene.add(g); const r = rng(77);
+  // one feathery bough, instanced many hundred times
+  const B = new Geo(), sn = lin(0xf0f5ff), dk = lin(0x0f3f24), lt = lin(0x2f8a48);
+  B.add(grid(10, 8, (u, v) => { const a = u * TAU, w = .17 * Math.sin(Math.min(1, v * 1.05 + .06) * PI) ** .8 + .02 * (1 - v); return [Math.sin(a) * w, .10 * Math.cos(a) * (1 - v * .6) - v * v * .24 + .05 * v, v]; }), { c: (p, uv) => mixc(mixc(dk, lt, uv[1]), sn, sstep(.02, .07, p[1] + uv[1] * uv[1] * .24 - .05 * uv[1]) * sstep(.25, .5, uv[1]) * .85), t: T.NEEDLE, r: .95 });
+  for (let i = 0; i < 9; i++) for (const s of [1, -1]) { const v = .12 + i * .10, L = .34 * Math.sin((v * .82 + .16) * PI) + .06, y0 = -v * v * .24 + .05 * v; B.add(tube([[0, y0, v], [s * L * .6, y0 - .015, v + L * .42], [s * L, y0 - .07 - .05 * v, v + L * .66]], [.045, .036, .006], 4, 4, .55), { c: (p, uv) => mixc(mixc(dk, lt, .35 + .65 * uv[1]), sn, uv[1] > .3 && uv[1] < .9 && i % 3 === 0 ? .45 : 0), t: T.NEEDLE, r: .95 }); }
+  const list = [], tips = []; let row = 0;
+  for (let y = 1.15; y < TREE_H - .35; y += lerp(.40, .26, y / TREE_H), row++) { const R = treeR(y), n = Math.max(5, Math.round(R * 7.2)); for (let i = 0; i < n; i++) { const a = (i + (row % 2) * .5 + (r() - .5) * .35) / n * TAU, L = lerp(.95, 1.5, clamp(R / 4)) * (.85 + .3 * r()), base = Math.max(0, R - L * .86), dr = .30 + .16 * r() - (y / TREE_H) * .12; list.push(X(Math.sin(a) * base, y + .30, Math.cos(a) * base, 0, a, 0).multiply(X(0, 0, 0, dr, 0, (r() - .5) * .3, L * 1.02, L, L))); const tr = base + L * Math.cos(dr) * .97, ty = y + .30 - L * (Math.sin(dr) + .22 * Math.cos(dr)); tips.push([Math.sin(a) * tr, ty, Math.cos(a) * tr, a]); } }
+  const im = new THREE.InstancedMesh(B.build(), mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; g.add(im);
+  const C = new Geo(); C.add(lathe([[.05, TREE_H - .2], [treeR(8) * .62, 8], [treeR(4) * .68, 4], [treeR(1.4) * .62, 1.5], [.4, 1.2]], 20, 16), { c: 0x0a2a18, t: T.NEEDLE, r: 1 }); C.add(tube([[0, 0, 0], [0, 1.6, 0]], .42, 14, 3), { c: 0x4a2e1c, t: T.WOOD, r: .95 });
+  C.add(lathe([[1.0, .62], [1.12, .60], [1.22, .3], [1.30, 0]], 30, 6), { c: 0x8a5a34, t: T.WOOD, r: .9, loc: p => [Math.atan2(p[0], p[2]) * 8, p[1] * .2, 0] }); C.add(torus(1.16, .06, 30, 8), { at: X(0, .5, 0), c: 0xe0a83a, m: .9, r: .3 }); C.add(ellipsoid(1.05, .18, 1.05, 24, 8, lumpyD(4, .1)), { at: X(0, .60, 0), c: 0xeef3ff, t: T.SNOW }); C.add(ellipsoid(4.2, .22, 4.2, 40, 8, lumpyD(4, .06)), { at: X(0, -.02, 0), c: 0xeef3ff, t: T.SNOW });
+  // red and gold ribbon winding up the tree
+  const turns = 6.5, rib = (off, w, c, m) => C.add(grid(420, 4, (u, v) => { const y = lerp(1.5, TREE_H - .7, u), a = u * turns * TAU * lerp(1, .9, u) + off, R = treeR(y) + .20 + .06 * Math.sin(a * 9); return [Math.sin(a) * R, y + (v - .5) * w - .10 * Math.abs(Math.sin(a * 4.5)), Math.cos(a) * R + 0]; }, false), { c, r: .35, m, e: .10 }); rib(0, .20, 0xc8162a, .1); rib(.0, .035, 0xffc850, .9);
+  C.add(grid(420, 4, (u, v) => { const y = lerp(1.5, TREE_H - .7, 1 - u), a = (1 - u) * turns * TAU * lerp(1, .9, 1 - u), R = treeR(y) + .19 + .06 * Math.sin(a * 9); return [Math.sin(a) * R, y + (v - .5) * .20 - .10 * Math.abs(Math.sin(a * 4.5)), Math.cos(a) * R]; }, false), { c: 0xc8162a, r: .35, e: .10 });
+  // baubles
+  const pick = tips.filter(() => r() < .34); for (const [x, y, z, a] of pick) { const k = Math.floor(r() * 6), c = [0xd8202c, 0xf2b83a, 0xd9e2ee, 0x2f6fd0, 0xf2b83a, 0x1fa05a][k], s = lerp(.15, .09, y / TREE_H) * (.85 + .4 * r()); C.add(ellipsoid(s, s * (r() < .2 ? 1.35 : 1), s, 14, 10), { at: X(x * 1.0, y - s * .9, z * 1.0), c, m: .55, r: .12, e: .10 }); C.add(ellipsoid(s * .2, s * .16, s * .2, 6, 4), { at: X(x, y + s * .12, z), c: 0xf2c14e, m: 1, r: .3 }); }
+  const cm = new THREE.Mesh(C.build(), mat); cm.castShadow = false; cm.receiveShadow = true; g.add(cm);
+  for (const [x, y, z] of tips) if (r() < .92) { const w = r(); bulbs.push({ p: [x * 1.02, y + .05, z * 1.02], c: w < .45 ? lin(0xffc46a) : BULB[Math.floor(r() * 6)], s: 1.75, tree: 1 }); if (r() < .5) bulbs.push({ p: [x * .86, y + .28, z * .86], c: lin(0xffb85a), s: 1.2, tree: 1 }); }
+  // star
+  const S = new Geo(), pts = []; for (let i = 0; i < 10; i++) { const q = i / 10 * TAU + PI / 2, R = i % 2 ? .34 : .86; pts.push([Math.cos(q) * R, Math.sin(q) * R]); }
+  for (const s of [1, -1]) for (let i = 0; i < 10; i++) { const a = pts[i], b = pts[(i + 1) % 10], p = [0, 0, s * .22, a[0], a[1], 0, b[0], b[1], 0], tri = { p, uv: [0, 0, 0, 0, 0, 0], i: s > 0 ? [0, 1, 2] : [0, 2, 1] }; const u = [a[0], a[1], -s * .22], v = [b[0], b[1], -s * .22]; const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]].map(q => q * s), l = Math.hypot(...n); tri.n = [...n, ...n, ...n].map(q => q / l); S.add(tri, { c: i % 2 ? 0xffc23a : 0xffe08a, m: .5, r: .2, e: i % 2 ? 1.5 : 2.6 }); }
+  const star = new THREE.Mesh(S.build(), mat); star.position.set(0, TREE_H + .85, 0); g.add(star);
+  // presents heaped around the foot
+  const P = new Geo(); for (let i = 0; i < 92; i++) { const a = i * 2.39996 + r() * .5, R = 2.0 + Math.sqrt(i / 92) * 2.9; if (R > 3.6 && Math.abs(((a % TAU) + TAU) % TAU - 5.5) < .33) continue; const big = R < 3.3 ? 1.35 : 1, w = (.34 + .42 * r()) * big, h = (.26 + .44 * r()) * big, d = (.34 + .40 * r()) * big, x = Math.sin(a) * R, z = Math.cos(a) * R; gift(P, X(x, .16 * sstep(4.4, 2, R) + h / 2, z, 0, r() * TAU, 0), w, h, d, Math.floor(r() * 9)); if (i % 3 === 0) { const w2 = w * .66, h2 = .2 + .2 * r(); gift(P, X(x, .16 * sstep(4.4, 2, R) + h + h2 / 2, z, 0, r() * TAU, 0), w2, h2, d * .62, Math.floor(r() * 9)); } }
+  for (const [q, R, k] of [[.55, 4.6, 0], [-.35, 4.9, 1], [2.4, 4.7, 0], [3.8, 4.8, 1]]) { const x = Math.sin(q) * R, z = Math.cos(q) * R; k ? teddy(P, X(x, .06, z, 0, q, 0, 1.25)) : drum(P, X(x, .06, z, 0, q, 0, 1.1)); }
+  const pm = new THREE.Mesh(P.build(), giftMesh.mat ??= uber({ env: .7 })); pm.castShadow = pm.receiveShadow = true; g.add(pm);
+  return { star, group: g };
+}
+function teddy(G, at) { const c = 0xa8703a, A = (g, x, y, z, o = {}, ...r) => G.add(g, { at: at.clone().multiply(X(x, y, z, ...r)), c, t: T.FUR, r: 1, ...o }); A(ellipsoid(.17, .19, .15, 18, 12), 0, .19, 0); A(ellipsoid(.11, .12, .05, 12, 8), 0, .18, .115, { c: 0xe0b888 }); A(ellipsoid(.14, .13, .13, 18, 12), 0, .46, .01); A(ellipsoid(.06, .048, .05, 10, 8), 0, .43, .125, { c: 0xe8c89a }); A(ellipsoid(.02, .015, .014, 8, 6), 0, .45, .17, { c: 0x1a100c, t: 0, r: .2 }); for (const s of [1, -1]) { A(ellipsoid(.05, .05, .03, 10, 8), s * .11, .57, 0); A(ellipsoid(.018, .02, .014, 8, 6), s * .05, .49, .128, { c: 0x120a08, t: 0, r: .15 }); A(ellipsoid(.055, .12, .055, 10, 8), s * .19, .24, .05, {}, .6, 0, s * .7); A(ellipsoid(.065, .065, .14, 10, 8), s * .12, .07, .15, {}, 0, s * .3, 0); } bowTie(G, at.clone().multiply(X(0, .34, .12)), .09, 0xc8202c); }
+function drum(G, at) { const L = [[.0, .34], [.24, .34], [.255, .33], [.255, .29], [.24, .28], [.24, .06], [.255, .05], [.255, .01], [.24, .0], [.0, .0]]; G.add(lathe(L, 26, 40), { at, c: p => { const y = p[1] - at.elements[13]; return y > .35 ? 0xf7efe0 : (y > .29 || y < .06) ? 0xf2b83a : 0xc8202c; }, r: .4 }); for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, b = (i + .5) / 10 * TAU; for (const [p, q] of [[a, b], [b, (i + 1) / 10 * TAU]]) G.add(tube([[Math.sin(p) * .247, p === a ? .28 : .06, Math.cos(p) * .247], [Math.sin(q) * .247, p === a ? .06 : .28, Math.cos(q) * .247]], .006, 4, 2), { at, c: 0xf7efe0 }); } }
+
+export function buildSleigh() {
+  const G = new Geo(), red = 0xb3101c, gold = 0xf2b63a, g = new THREE.Group();
+  const side = [[-.95, .62], [-1.12, 1.25], [-1.02, 1.62], [-.72, 1.66], [-.45, 1.38], [-.05, 1.08], [.45, .98], [.82, 1.05], [1.10, 1.32], [1.28, 1.38], [1.36, 1.18], [1.22, .84], [.85, .58], [.1, .50]];
+  for (const s of [1, -1]) { const at = X(s * .62, 0, 0, 0, -PI / 2, 0); G.add(extrude(side, .07, .03, 8), { at, c: red, r: .22 }); const rim = [...side, side[0], side[1]].map(q => [q[0], q[1], 0]); G.add(tube(rim, .036, 8, 90), { at, c: gold, m: .95, r: .22 });
+    G.add(tube([[-.62, 1.28, 0], [-.80, 1.02, 0], [-.58, .80, 0], [-.30, .92, 0], [-.42, 1.08, 0], [-.55, .98, 0]], .020, 6, 30), { at: X(s * .685, 0, 0, 0, -PI / 2, 0), c: gold, m: .95, r: .22 }); G.add(tube([[.15, .74, 0], [.55, .82, 0], [.95, .98, 0], [1.10, 1.14, 0], [1.0, 1.2, 0], [.94, 1.1, 0]], .020, 6, 26), { at: X(s * .685, 0, 0, 0, -PI / 2, 0), c: gold, m: .95, r: .22 }); G.add(poly(Array.from({ length: 10 }, (_, i) => { const q = i / 10 * TAU + PI / 2, R = i % 2 ? .045 : .11; return [Math.cos(q) * R, Math.sin(q) * R]; }), .02), { at: X(s * .69, .78, -.12, 0, PI / 2, 0), c: gold, m: .9, r: .2 });
+    G.add(tube([[-1.45, .16, 0], [-1.2, .06, 0], [0, .05, 0], [1.2, .06, 0], [1.72, .22, 0], [1.88, .58, 0], [1.68, .82, 0], [1.50, .70, 0], [1.60, .58, 0]].map(q => [s * .56, q[1], q[0]]), .038, 9, 70), { c: gold, m: .95, r: .22 }); for (const z of [-.7, 0, .7]) G.add(tube([[s * .56, .06, z], [s * .54, .30, z * .9], [s * .50, .60, z * .82]], .028, 7, 8), { c: gold, m: .95, r: .25 }); }
+  G.add(grid(4, 30, (u, v) => { const q = along([[1.28, 1.36], [1.34, 1.12], [1.16, .82], [.8, .60], [.1, .52], [-.6, .55], [-.95, .66], [-1.10, 1.22], [-1.02, 1.58]], v); return [(u - .5) * 1.24, q[1], q[0]]; }, false), { c: 0x7a0c16, r: .6 }); G.add(grid(4, 30, (u, v) => { const q = along([[1.28, 1.36], [1.34, 1.12], [1.16, .82], [.8, .60], [.1, .52], [-.6, .55], [-.95, .66], [-1.10, 1.22], [-1.02, 1.58]], 1 - v); return [(u - .5) * 1.24, q[1] - .02, q[0] + .01]; }, false), { c: red, r: .25 });
+  G.add(rbox(1.16, .34, .55, .10, 3), { at: X(0, .80, -.20), c: 0x1f5a34, r: .8 }); G.add(rbox(1.16, .62, .20, .09, 3), { at: X(0, 1.18, -.46, -.18, 0, 0), c: 0x1f5a34, r: .8 }); G.add(torus(.52, .06, 30, 8, lumpy(7, .3), 1.16, .22), { at: X(0, 1.46, -.52), c: 0xffffff, t: T.FUR, r: 1 });
+  // toy sack and presents behind the seat
+  G.add(ellipsoid(.50, .56, .36, 28, 20, d => 1 + .06 * Math.sin(Math.atan2(d[0], d[2]) * 7) * (d[1] > 0 ? 1 : .4) + .10 * noise3(d[0] * 3, d[1] * 3, d[2] * 3)), { at: X(-.02, 1.28, -.86), c: 0x8a5a34, t: T.KNIT, loc: p => [p[0] * 60, p[1] * 60, 0], r: 1 }); G.add(torus(.20, .05, 20, 8), { at: X(-.02, 1.78, -.88), c: gold, r: .4, m: .5 }); G.add(lathe([[.30, .24], [.27, .16], [.17, .02], [.16, -.06]], 20, 8, 1, 1, a => 1 + .12 * Math.sin(a * 6)), { at: X(-.02, 1.80, -.88), c: 0x9a683e, r: 1 });
+  gift(G, X(.42, 1.80, -.78, .1, .5, .2), .34, .30, .34, 0); gift(G, X(-.42, 1.72, -.78, .1, .2, -.2), .30, .36, .30, 2); gift(G, X(.02, 2.05, -.88, .1, .9, .1), .32, .26, .32, 3); gift(G, X(.40, 1.45, -1.0, 0, .3, .1), .36, .36, .3, 1);
+  for (const s of [1, -1]) { G.add(box(.10, .14, .10), { at: X(s * .62, 1.52, 1.28), c: 0xffb14a, e: 6 }); G.add(lathe([[0, .10], [.10, 0], [.09, -.02]], 4, 3), { at: X(s * .62, 1.60, 1.28, 0, PI / 4, 0), c: gold, m: .9, r: .3 }); }
+  for (let i = 0; i < 11; i++) { const q = i / 10; G.add(ellipsoid(.032), { at: X(lerp(-.6, .6, q), 1.32 - .10 * Math.sin(q * PI), 1.36), c: 0xffc23d, m: 1, r: .18 }); }
+  const m = new THREE.Mesh(G.build(), uber({ env: .8 })); m.castShadow = m.receiveShadow = true; g.add(m); g.rotation.order = 'YXZ'; return g;
+}
+export { ground };
