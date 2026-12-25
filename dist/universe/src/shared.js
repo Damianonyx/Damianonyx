@@ -1,5 +1,5 @@
 // Uniforms that many materials read. Updated once per frame by the director.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 
 export const U = {
   uTime: { value: 0 },

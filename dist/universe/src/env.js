@@ -1,6 +1,6 @@
 // Image-based lighting. Gold is almost entirely reflection, so the studio here
 // matters more than any lamp: softboxes, strips and a window for the catchlight.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 
 const W = 512, H = 256;
 

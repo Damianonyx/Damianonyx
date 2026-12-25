@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { U, NOISE_TEX } from './shared.js';
 import { guillocheNormal, perlageNormal, brushedNormal, scrollNormal } from './textures.js';
 

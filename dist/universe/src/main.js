@@ -1,20 +1,23 @@
 import { createFilm } from './film.js';
 import { DURATION } from './timeline.js';
 
-const SCORE = window.CHRONOS_SCORE ?? './assets/score.mp3';
+const SCORE = new URL('../assets/score.mp3', import.meta.url);
 const LEAD = 0.25;
 const canvas = document.getElementById('film');
 const params = new URLSearchParams(location.search);
 
 if (params.has('still')) {
-  // Frame-by-frame mode for tools/render.mjs: nothing plays, the caller asks for frames.
+  // Frame-by-frame mode for scripts/universe/render.mjs: nothing plays, the caller asks for frames.
   const w = +(params.get('w') ?? 1920);
   canvas.width = w;
   canvas.height = Math.round((w * 9) / 16);
   window.film = await createFilm(canvas, { samples: +(params.get('msaa') ?? 4) });
   document.documentElement.dataset.ready = '1';
 } else {
-  play(await createFilm(canvas));
+  createFilm(canvas).then(play).catch((e) => {
+    document.body.classList.add('still');
+    console.error(e);
+  });
 }
 
 async function play(film) {
@@ -27,8 +30,6 @@ async function play(film) {
     film.draw(t, 0);
     await wait();
   }
-  film.setScale(1);
-  film.draw(0, 0);
 
   /* ---- sound ---- */
   let ctx = null, buffer = null, source = null, anchor = 0;
@@ -75,7 +76,8 @@ async function play(film) {
 
   /* ---- picture quality steps down until 60 fps holds ---- */
   const TIERS = [[1, 4], [0.85, 4], [0.75, 2], [0.62, 2], [0.5, 0]]; // [resolution, MSAA]
-  let tier = 0, n = 0, sum = 0, last = 0, settle = 6, first = 0, governed = true;
+  const TOP = matchMedia('(pointer: coarse)').matches ? 2 : 0; // phones and tablets start lighter
+  let tier = TOP, n = 0, sum = 0, last = 0, settle = 6, first = 0, governed = true;
   const setTier = (k) => {
     tier = k;
     film.post.samples = TIERS[k][1];
@@ -97,7 +99,7 @@ async function play(film) {
     } else {
       governed = false;
       // cheaper frames came no faster: the display itself is capped, so give the detail back
-      if (mean > first * 0.92) setTier(0);
+      if (mean > first * 0.92) setTier(TOP);
     }
   };
 
@@ -117,6 +119,9 @@ async function play(film) {
     // the very first loop fades up from black; later ones never touch it
     film.draw(Math.max(0, t), t > 2 ? 1 : Math.min(1, Math.max(0, t / 1.4)) ** 1.5);
   };
+  setTier(TOP);
+  film.draw(0, 0);
+  settle = 6;
   t0 = performance.now();
   requestAnimationFrame(frame);
 }

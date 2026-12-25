@@ -1,10 +1,10 @@
 // The score, synthesised from nothing. Every sound is placed from the same cue
 // sheet as the picture, rendered offline, and folded so that its tail wraps
 // into its own beginning: the loop has no seam to hear.
-// `node tools/score.mjs` runs this in a browser and writes assets/score.mp3.
-import { DURATION, CUE, TICKS } from '../src/timeline.js';
-import { RING_TIMES } from '../src/tunnel.js';
-import { rng, smooth, lerp, clamp, TAU } from '../src/util.js';
+// `node scripts/universe/score.mjs` runs this in a browser and writes dist/universe/assets/score.mp3.
+import { DURATION, CUE, TICKS } from '../../dist/universe/src/timeline.js';
+import { RING_TIMES } from '../../dist/universe/src/tunnel.js';
+import { rng, smooth, lerp, clamp, TAU } from '../../dist/universe/src/util.js';
 
 export const RATE = 48000;
 const TAIL = 9;

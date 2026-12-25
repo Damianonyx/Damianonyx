@@ -1,6 +1,6 @@
 // Everything far away: the smoky studio dark of the watch scenes, the star
 // field of the space scenes, and the dust that hangs in the light.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { U, NOISE_TEX, NOISE_3D } from './shared.js';
 import { rng, TAU } from './util.js';
 

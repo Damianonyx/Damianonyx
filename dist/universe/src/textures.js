@@ -1,5 +1,5 @@
 // Procedural textures: no image files are loaded anywhere in this piece.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { rng, TAU } from './util.js';
 
 /** Tileable gradient noise, RGBA = coarse fbm, finer fbm, ridged, white. */

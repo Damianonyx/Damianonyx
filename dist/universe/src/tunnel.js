@@ -1,7 +1,7 @@
 // Through the pupil: a gullet of turning wheels, embers and bent space-time.
 // It is grown around the camera's own path, so every ring is centred on the
 // moment the lens flies through it.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { U, NOISE_TEX } from './shared.js';
 import { gear, ringGear, polarUV } from './geometry.js';
 import { WARP_VERT } from './materials.js';

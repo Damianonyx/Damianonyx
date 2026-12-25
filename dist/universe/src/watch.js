@@ -1,6 +1,6 @@
 // The pocket watch, and how it comes apart and back together.
-import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as THREE from '../vendor/three.module.min.js';
+import { mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { TAU, DEG, lerp, clamp, smooth, smoother, easeOutBack, easeOutCubic, easeInCubic, rng } from './util.js';
 import {
   extrude, gear, escapeWheel, bridgeGeometry, sectorPlate, enamelPanel, lathe, smoothProfile, ropeRing, coinEdge,

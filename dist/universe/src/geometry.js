@@ -1,6 +1,6 @@
 // Geometry builders: gears, bridges, numerals, ropes, stones.
-import * as THREE from 'three';
-import { toCreasedNormals, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import * as THREE from '../vendor/three.module.min.js';
+import { toCreasedNormals, mergeGeometries } from '../vendor/BufferGeometryUtils.js';
 import { TAU, rng } from './util.js';
 
 const polar = (r, a) => new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r);

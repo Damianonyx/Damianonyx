@@ -1,6 +1,6 @@
 // Renders the film frame by frame to an MP4 with its soundtrack.
 //
-//   node tools/render.mjs [out.mp4] [--width 1920] [--fps 60] [--workers 3] [--msaa 4] [--crf 18]
+//   node scripts/universe/render.mjs [out.mp4] [--width 1920] [--fps 60] [--workers 3] [--msaa 4] [--crf 18]
 //
 // Needs Playwright's Chromium and ffmpeg. Every frame is drawn from its own
 // timestamp, so the result is exact however slow the machine is. Set
@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { open, ROOT } from './browser.mjs';
-import { DURATION } from '../src/timeline.js';
+import { open, FILM } from './browser.mjs';
+import { DURATION } from '../../dist/universe/src/timeline.js';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -19,7 +19,7 @@ const opt = (name, fallback) => {
   return i < 0 ? fallback : +args.splice(i, 2)[1];
 };
 const width = opt('width', 1920), fps = opt('fps', 60), workers = opt('workers', 3), msaa = opt('msaa', 4), crf = opt('crf', 18);
-const out = path.resolve(args[0] ?? 'chronos.mp4');
+const out = path.resolve(args[0] ?? 'universe.mp4');
 const parts = `${out}.${width}x${fps}.parts`;
 fs.mkdirSync(parts, { recursive: true });
 
@@ -42,7 +42,7 @@ const work = async () => {
   const { browser, url, close } = await open();
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.error(e));
-  await page.goto(`${url}/index.html?still&w=${width}&msaa=${msaa}`);
+  await page.goto(`${url}/dist/universe/index.html?still&w=${width}&msaa=${msaa}`);
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 300000 });
   for (let i; (i = todo.shift()) !== undefined; ) {
     const tmp = file(i) + '.tmp.mp4';
@@ -68,7 +68,7 @@ await Promise.all(Array.from({ length: Math.min(workers, todo.length) }, work));
 
 // join the chunks and lay the score under them, minus its run-in
 fs.writeFileSync(path.join(parts, 'list.txt'), queue.map((i) => `file '${file(i)}'`).join('\n'));
-await done(ffmpeg('-f', 'concat', '-safe', '0', '-i', path.join(parts, 'list.txt'), '-i', path.join(ROOT, 'assets/score.mp3'),
+await done(ffmpeg('-f', 'concat', '-safe', '0', '-i', path.join(parts, 'list.txt'), '-i', path.join(FILM, 'assets/score.mp3'),
   '-filter_complex', `[1:a]atrim=0.25:${0.25 + DURATION},asetpts=PTS-STARTPTS[a]`, '-map', '0:v', '-map', '[a]',
   '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-t', String(DURATION), '-movflags', '+faststart', out));
 fs.rmSync(parts, { recursive: true });

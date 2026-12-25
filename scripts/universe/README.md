@@ -6,11 +6,9 @@ tunnel of gears, comes out at Saturn, and the planet turns back into the watch.
 
 ## Watch it
 
-It uses ES modules, so it needs a web server rather than a double-click:
-
-```sh
-npx serve chronos        # or: python3 -m http.server -d chronos
-```
+Live at <https://damianonyx.dev/universe>. Locally it uses ES modules, so it
+needs a web server rather than a double-click: `npm run dev`, then open
+`/universe/`.
 
 It starts by itself, 1920×1080 inside a 16:9 frame. Browsers hold sound back
 until the page is touched, so the ticking comes in with the first click or key,
@@ -22,8 +20,8 @@ until it does.
 ## Make a video
 
 ```sh
-node chronos/tools/render.mjs film.mp4                       # 1080p, 60 fps
-node chronos/tools/render.mjs small.mp4 --width 1280 --fps 30
+node scripts/universe/render.mjs film.mp4                       # 1080p, 60 fps
+node scripts/universe/render.mjs small.mp4 --width 1280 --fps 30
 ```
 
 Needs `playwright` and `ffmpeg`. Every frame is drawn from its own timestamp, so
@@ -32,7 +30,9 @@ there is no GPU.
 
 ## How it is put together
 
-Every frame depends only on the loop time, which is why the end meets the start.
+The film is in `dist/universe/`; this folder holds the tools that make its sound
+and video. Every frame depends only on the loop time, which is why the end meets
+the start.
 
 | File | What it holds |
 | --- | --- |
@@ -43,9 +43,9 @@ Every frame depends only on the loop time, which is why the end meets the start.
 | `src/post.js` | depth of field, bloom, occlusion, grain and grade |
 | `src/film.js` | puts it together and draws any moment |
 | `src/main.js` | the player: clock, sound sync, quality steps |
-| `tools/score.js` | the soundtrack, synthesised from the cue sheet |
+| `scripts/universe/score.js` | the soundtrack, synthesised from the cue sheet |
 
 After moving a cue in `timeline.js`, rebuild the sound with
-`node chronos/tools/score.mjs`.
+`node scripts/universe/score.mjs`.
 
-Three.js 0.180 is included in `vendor/` under its MIT licence.
+Three.js 0.180 is included in `dist/universe/vendor/` under its MIT licence.

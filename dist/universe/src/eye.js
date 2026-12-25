@@ -1,6 +1,6 @@
 // A human eye: wet cornea over a refracted iris, veined sclera, lids of skin
 // that turn to gold leaf where they meet the machine, and individual lashes.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { U, NOISE_TEX, NOISE_3D, bake } from './shared.js';
 import { rng, TAU, lerp, clamp, smooth, smoother, pulse, DEG } from './util.js';
 import { CUE } from './timeline.js';

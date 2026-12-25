@@ -5,7 +5,7 @@
 // tunnel. Positions are keyed in an "unrolled" space where the second visit
 // lies at the far end of the tunnel, so the path is a single spline whose end
 // matches its beginning.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { DURATION, CUE, swing } from './timeline.js';
 import { clamp, smooth, DEG } from './util.js';
 

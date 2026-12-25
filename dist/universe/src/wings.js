@@ -1,5 +1,5 @@
 // Four seraph wings: some 700 individually placed feathers on a folding arm.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { featherTextures } from './textures.js';
 import { U } from './shared.js';
 import { rng, lerp, clamp, smoother, smooth, DEG } from './util.js';

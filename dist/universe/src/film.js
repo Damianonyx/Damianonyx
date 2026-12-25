@@ -1,6 +1,6 @@
 // Builds the world and draws any moment of the film. Every frame is a pure
 // function of the loop time, which is what makes the loop seamless.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { DURATION, CUE } from './timeline.js';
 import { U } from './shared.js';
 import { noiseTexture } from './textures.js';
