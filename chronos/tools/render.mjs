@@ -35,10 +35,11 @@ for (let i = 0; i * size < total; i++) queue.push(i);
 const file = (i) => path.join(parts, `${String(i).padStart(3, '0')}.mp4`);
 const todo = queue.filter((i) => !fs.existsSync(file(i)));
 
-const { browser, url, close } = await open();
 const began = Date.now();
 let drawn = 0;
 const work = async () => {
+  // a browser each: tabs of one browser would queue for the same graphics process
+  const { browser, url, close } = await open();
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.error(e));
   await page.goto(`${url}/index.html?still&w=${width}&msaa=${msaa}`);
@@ -61,9 +62,9 @@ const work = async () => {
     fs.renameSync(tmp, file(i));
     console.log(`second ${i} done, ${((Date.now() - began) / drawn).toFixed(0)} ms per frame overall`);
   }
+  await close();
 };
 await Promise.all(Array.from({ length: Math.min(workers, todo.length) }, work));
-await close();
 
 // join the chunks and lay the score under them, minus its run-in
 fs.writeFileSync(path.join(parts, 'list.txt'), queue.map((i) => `file '${file(i)}'`).join('\n'));
