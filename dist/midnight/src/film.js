@@ -3,7 +3,7 @@ import { U, buildNoise } from './shared.js';
 import { Rig, flickers } from './lights.js';
 import { loadFonts, buildAtlas } from './atlas.js';
 import { buildSurfaces } from './surfaces.js';
-import { Kit, lerp, pulse } from './util.js';
+import { Kit, lerp, pulse, smooth } from './util.js';
 import { groundMaterial, Mirror } from './material.js';
 import { DURATION, poseCamera, lens, curtain } from './camera.js';
 import { Post } from './post.js';
@@ -31,8 +31,8 @@ function exposureAt(t) {
 function fogAt(t) {
   let f = 1;
   f = lerp(f, 0.45, pulse(23, 24, 30, 31, t));
-  f = lerp(f, 0.75, pulse(31, 32, 38, 39, t));
-  f = lerp(f, 0.42, pulse(39, 40, 45, 46, t));
+  f = lerp(f, 0.5, pulse(31, 32, 37.5, 39, t));
+  f = lerp(f, 0.3, pulse(37.5, 41, 45, 46, t));
   return f;
 }
 
@@ -203,6 +203,7 @@ export async function createFilm(canvas, { samples = 4, scale = 1, only = null }
     flickers(t);
     poseCamera(camera, t);
     U.uTime.value = t;
+    U.uFogDen.value = 0.0095 * lerp(1, 0.35, smooth(38.5, 41.5, t));
     U.uCam.value.copy(camera.position);
     U.uRes.value.set(postW, postH);
     rig.update(t, camera);

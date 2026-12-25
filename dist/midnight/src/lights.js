@@ -197,8 +197,13 @@ export class Rig {
     const N = gx * gy * gz;
     const acc = new Float32Array(N * 12);
     const voxel = (vx + vy + vz) / 3;
+    const invVoxel = 1 / voxel;
+    const minx = min[0], miny = min[1], minz = min[2];
     const rawBlocks = this.blocks || [];
-    const blocks = [];
+    // block bounds flattened once, so the light loop never allocates
+    const bMin = new Float64Array(rawBlocks.length * 3);
+    const bMax = new Float64Array(rawBlocks.length * 3);
+    let nblk = 0;
     for (let bi = 0; bi < rawBlocks.length; bi++) {
       const b = rawBlocks[bi];
       if (!b || !b.min || !b.max) continue;
@@ -211,11 +216,17 @@ export class Rig {
       const x2 = Array.isArray(mx) ? mx[2] : mx.z;
       if (!Number.isFinite(m0) || !Number.isFinite(m1) || !Number.isFinite(m2) ||
           !Number.isFinite(x0) || !Number.isFinite(x1) || !Number.isFinite(x2)) continue;
-      blocks.push({
-        min: [Math.min(m0, x0), Math.min(m1, x1), Math.min(m2, x2)],
-        max: [Math.max(m0, x0), Math.max(m1, x1), Math.max(m2, x2)]
-      });
+      const o = nblk * 3;
+      bMin[o] = Math.min(m0, x0); bMin[o + 1] = Math.min(m1, x1); bMin[o + 2] = Math.min(m2, x2);
+      bMax[o] = Math.max(m0, x0); bMax[o + 1] = Math.max(m1, x1); bMax[o + 2] = Math.max(m2, x2);
+      nblk++;
     }
+    // scratch: per-light block slabs, and per-axis offset tables
+    const sOff = new Float64Array(nblk * 6);
+    const sD2 = new Float64Array(nblk);
+    const axD = new Float64Array(gx), ax2 = new Float64Array(gx), axI = new Float64Array(gx), axC = new Float64Array(gx);
+    const ayD = new Float64Array(gy), ay2 = new Float64Array(gy), ayI = new Float64Array(gy), ayC = new Float64Array(gy);
+    const azD = new Float64Array(gz), az2 = new Float64Array(gz), azI = new Float64Array(gz), azC = new Float64Array(gz);
     const lights = this.lights;
     const THR = 0.0015;
     const CAP = 26;
@@ -240,76 +251,86 @@ export class Rig {
       const iz1 = Math.min(gz - 1, Math.floor((pz + R - min[2]) / vz - 0.5));
       if (ix0 > ix1 || iy0 > iy1 || iz0 > iz1) continue;
 
-      let nb = null;
-      if (blocks) {
-        nb = [];
-        for (let bi = 0; bi < blocks.length; bi++) {
-          const b = blocks[bi];
-          const dx = Math.max(b.min[0] - px, 0, px - b.max[0]);
-          const dy = Math.max(b.min[1] - py, 0, py - b.max[1]);
-          const dz = Math.max(b.min[2] - pz, 0, pz - b.max[2]);
-          const d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 > R2) continue;
-          nb.push({
-            d2,
-            ox0: b.min[0] - px, oy0: b.min[1] - py, oz0: b.min[2] - pz,
-            ox1: b.max[0] - px, oy1: b.max[1] - py, oz1: b.max[2] - pz,
-          });
-        }
-        if (nb.length === 0) nb = null;
+      // blocks within R of the light: slab offsets relative to the light + box distance^2
+      let nNear = 0, minD2 = Infinity;
+      for (let bi = 0; bi < nblk; bi++) {
+        const o3 = bi * 3;
+        const ox0 = bMin[o3] - px, oy0 = bMin[o3 + 1] - py, oz0 = bMin[o3 + 2] - pz;
+        const ox1 = bMax[o3] - px, oy1 = bMax[o3 + 1] - py, oz1 = bMax[o3 + 2] - pz;
+        const ex = Math.max(ox0, 0, -ox1);
+        const ey = Math.max(oy0, 0, -oy1);
+        const ez = Math.max(oz0, 0, -oz1);
+        const d2 = ex * ex + ey * ey + ez * ez;
+        if (d2 > R2) continue;
+        const o6 = nNear * 6;
+        sOff[o6] = ox0; sOff[o6 + 1] = oy0; sOff[o6 + 2] = oz0;
+        sOff[o6 + 3] = ox1; sOff[o6 + 4] = oy1; sOff[o6 + 5] = oz1;
+        sD2[nNear] = d2;
+        if (d2 < minD2) minD2 = d2;
+        nNear++;
       }
+      const wantBlock = nNear > 0;
 
       const cr = L.col[0], cg = L.col[1], cb = L.col[2];
       const dir = L.dir;
-      const dxr = dir ? dir[0] : 0, dyr = dir ? dir[1] : 0, dzr = dir ? dir[2] : 0;
+      const hasDir = dir !== null;
+      const dxr = hasDir ? dir[0] : 0, dyr = hasDir ? dir[1] : 0, dzr = hasDir ? dir[2] : 0;
+      // per-axis offset, offset^2, 1/offset, dir*offset: once per light, not per voxel
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const d = minx + (ix + 0.5) * vx - px;
+        axD[ix] = d; ax2[ix] = d * d; axI[ix] = 1 / (d === 0 ? 1e-12 : d); axC[ix] = dxr * d;
+      }
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const d = miny + (iy + 0.5) * vy - py;
+        ayD[iy] = d; ay2[iy] = d * d; ayI[iy] = 1 / (d === 0 ? 1e-12 : d); ayC[iy] = dyr * d;
+      }
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const d = minz + (iz + 0.5) * vz - pz;
+        azD[iz] = d; az2[iz] = d * d; azI[iz] = 1 / (d === 0 ? 1e-12 : d); azC[iz] = dzr * d;
+      }
 
       for (let iz = iz0; iz <= iz1; iz++) {
-        const wz = min[2] + (iz + 0.5) * vz;
-        const dz = wz - pz;
-        const dz2 = dz * dz;
+        const dz = azD[iz], dz2 = az2[iz];
         if (dz2 > R2) continue;
         const rz2 = R2 - dz2;
+        const dzI = azI[iz], dzC = azC[iz];
         for (let iy = iy0; iy <= iy1; iy++) {
-          const wy = min[1] + (iy + 0.5) * vy;
-          const dy = wy - py;
-          const dy2 = dy * dy;
+          const dy = ayD[iy], dy2 = ay2[iy];
           if (dy2 > rz2) continue;
-          const ry2 = rz2 - dy2;
-          const rx = Math.sqrt(ry2);
-          const ax0 = Math.max(ix0, Math.ceil((px - rx - min[0]) / vx - 0.5));
-          const ax1 = Math.min(ix1, Math.floor((px + rx - min[0]) / vx - 0.5));
-          const rowBase = ((iz * gy) + iy) * gx * 12;
-          for (let ix = ax0; ix <= ax1; ix++) {
-            const wx = min[0] + (ix + 0.5) * vx;
-            const dx = wx - px;
-            const d2 = dx * dx + dy2 + dz2;
+          const rx = Math.sqrt(rz2 - dy2);
+          const ax0 = Math.max(ix0, Math.ceil((px - rx - minx) / vx - 0.5));
+          const ax1 = Math.min(ix1, Math.floor((px + rx - minx) / vx - 0.5));
+          const rowBase = (iz * gy + iy) * gx * 12;
+          const dyI = ayI[iy], dyC = ayC[iy];
+          let o = rowBase + ax0 * 12;
+          for (let ix = ax0; ix <= ax1; ix++, o += 12) {
+            const d2 = ax2[ix] + dy2 + dz2;
             if (d2 > R2) continue;
             const d = Math.sqrt(d2);
             let E = P / (d2 + s2);
-            if (dir) {
-              const cos = (dxr * dx + dyr * dy + dzr * dz) / d;
+            if (hasDir) {
+              const cos = (axC[ix] + dyC + dzC) / d;
               E *= Math.max(0, 0.15 + 0.85 * cos);
             }
-            if (nb) {
+            if (wantBlock && d2 >= minD2) {
+              // three reciprocals per voxel instead of three per block
+              const invx = axI[ix], invy = dyI, invz = dzI;
               let hit = false;
-              for (let bi = 0; bi < nb.length; bi++) {
-                const b = nb[bi];
-                if (d2 < b.d2) continue;
+              for (let bi = 0; bi < nNear; bi++) {
+                if (d2 < sD2[bi]) continue;
+                const b6 = bi * 6;
                 let tmin = 0, tmax = 1;
-                let inv = 1 / (dx === 0 ? 1e-12 : dx);
-                let t1 = b.ox0 * inv, t2 = b.ox1 * inv;
+                let t1 = sOff[b6] * invx, t2 = sOff[b6 + 3] * invx;
                 if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
                 if (t1 > tmin) tmin = t1;
                 if (t2 < tmax) tmax = t2;
                 if (tmin > tmax) continue;
-                inv = 1 / (dy === 0 ? 1e-12 : dy);
-                t1 = b.oy0 * inv; t2 = b.oy1 * inv;
+                t1 = sOff[b6 + 1] * invy; t2 = sOff[b6 + 4] * invy;
                 if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
                 if (t1 > tmin) tmin = t1;
                 if (t2 < tmax) tmax = t2;
                 if (tmin > tmax) continue;
-                inv = 1 / (dz === 0 ? 1e-12 : dz);
-                t1 = b.oz0 * inv; t2 = b.oz1 * inv;
+                t1 = sOff[b6 + 2] * invz; t2 = sOff[b6 + 5] * invz;
                 if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; }
                 if (t1 > tmin) tmin = t1;
                 if (t2 < tmax) tmax = t2;
@@ -320,11 +341,10 @@ export class Rig {
               if (hit) continue;
             }
             const inv = 1 / d;
-            let wf = d / voxel;
+            let wf = d * invVoxel;
             if (wf >= 1) wf = 1; else wf = wf * wf * (3 - 2 * wf);
-            const wxs = -dx * inv * wf, wys = -dy * inv * wf, wzs = -dz * inv * wf;
+            const wxs = -axD[ix] * inv * wf, wys = -dy * inv * wf, wzs = -dz * inv * wf;
             const k0 = 0.282095 * E, k1 = 0.488603 * E;
-            const o = rowBase + ix * 12;
             acc[o] += k0 * cr; acc[o + 1] += k0 * cg; acc[o + 2] += k0 * cb;
             acc[o + 3] += k1 * cr * wxs; acc[o + 4] += k1 * cg * wxs; acc[o + 5] += k1 * cb * wxs;
             acc[o + 6] += k1 * cr * wys; acc[o + 7] += k1 * cg * wys; acc[o + 8] += k1 * cb * wys;

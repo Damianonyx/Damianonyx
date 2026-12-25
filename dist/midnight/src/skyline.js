@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { rng } from './util.js';
 import { uniforms, GLSL_MATH, GLSL_FOG } from './shared.js';
+import { buildGeometry, HEAD_Z, BODY_LEN } from './koi.js';
 
 // ---------- merged-geometry builder for towers (world space, flat normals) ----------
 class Geo {
@@ -128,7 +129,6 @@ function addTower(g, t, r) {
     }
   } else if (form === 4) {
     g.cyl(t.x, 0, t.z, t.w * 0.32, t.w * 0.22, t.h * 0.72, 12, at, bt);
-    for (let k = 1; k <= 4; k++) g.cyl(t.x, t.h * 0.72 * k / 5, t.z, t.w * 0.5, t.w * 0.5, 0.9, 16, atE, bt);
     g.cyl(t.x, t.h * 0.72, t.z, t.w * 0.1, 0.02, t.h * 0.28, 8, at, bt);
     g.box(t.x, t.h + 0.4, t.z, 0.7, 0.7, 0.7, atW, bt);
   } else {
@@ -175,38 +175,7 @@ function buildAdGeometry(ads) {
   return g;
 }
 
-function makeKoi() {
-  const prof = [[-17, 0.15], [-14, 0.5], [-10, 1.2], [-6, 2.2], [-2, 3.0], [2, 3.2], [6, 2.8], [10, 2.0], [13, 1.2], [15, 0.7], [17, 0.2]];
-  const M = 16, pos = [], uv = [], part = [], idx = []; let v = 0;
-  for (let i = 0; i < prof.length; i++) {
-    const [x, rr] = prof[i];
-    for (let j = 0; j <= M; j++) {
-      const a = j / M * Math.PI * 2;
-      pos.push(x, Math.cos(a) * rr * 1.1, Math.sin(a) * rr * 0.8);
-      uv.push(i / (prof.length - 1), j / M); part.push(0); v++;
-    }
-  }
-  const ring = M + 1;
-  for (let i = 0; i < prof.length - 1; i++) for (let j = 0; j < M; j++) {
-    const a = i * ring + j, b = a + 1, c = a + ring + 1, d = a + ring;
-    idx.push(a, b, c, a, c, d);
-  }
-  const fin = (verts, uvs) => {
-    const base = v;
-    for (let k = 0; k < verts.length; k++) { pos.push(...verts[k]); uv.push(...uvs[k]); part.push(1); v++; }
-    for (let k = 1; k < verts.length - 1; k++) idx.push(base, base + k, base + k + 1);
-  };
-  fin([[-17, 0, 0], [-21, 2.5, 0], [-21, -2.5, 0]], [[0, 0], [0.1, 0.5], [0.1, 0.5]]);
-  fin([[-6, 3.0, 0], [2, 3.4, 0], [0, 6.5, 0]], [[0.3, 0], [0.6, 0], [0.45, 0.5]]);
-  fin([[4, 0, 2.2], [8, 0, 2.0], [6, -2.5, 4.5]], [[0.5, 0], [0.7, 0], [0.6, 0.5]]);
-  fin([[4, 0, -2.2], [8, 0, -2.0], [6, -2.5, -4.5]], [[0.5, 0], [0.7, 0], [0.6, 0.5]]);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 1));
-  g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
-  return g;
-}
+
 
 
 
@@ -370,54 +339,81 @@ void main(){
 }
 `;
 
-const koiVert = `
+// Hologram koi: the real fish model, bent slowly in the vertex shader.
+const holoVert = `
 uniform float uTime;
 in float aPart;
+in vec2 aData;
 out vec3 vWorld;
-out vec3 vNormal;
-out vec2 vUv;
+out vec3 vNormalW;
+out vec3 vLocal;
 out float vPart;
 void main(){
   vec3 p = position;
-  float x = p.x;
-  float t = uTime;
-  float wave = sin(x * 0.25 - t * 1.5) * 0.6;
-  p.z += wave * (0.3 + 0.7 * smoothstep(-17.0, 17.0, x));
-  if (aPart > 0.5) {
-    float amp = 0.35;
-    p.y += sin(t * 2.0 + x * 0.4) * amp * (0.5 + 0.5 * sin(x * 0.3));
-    p.z += cos(t * 1.7 + x * 0.3) * amp * 0.5;
+  float s = clamp((${HEAD_Z.toFixed(3)} - p.z) / ${BODY_LEN.toFixed(3)}, 0.0, 1.0);
+  float omega = 6.2831853 / 3.4;
+  float wave = sin(s * 5.2 - uTime * omega);
+  p.x += (0.012 + 0.070 * pow(s, 1.7)) * wave;
+  if (aPart > 0.5 && aPart < 4.5) {
+    float v = aData.x;
+    p.x += 0.020 * v * sin(uTime * 1.6 + p.z * 6.0 + aPart);
+    p.y += 0.008 * v * sin(uTime * 1.1 + p.z * 4.0);
   }
   vec4 wp = modelMatrix * vec4(p, 1.0);
   vWorld = wp.xyz;
-  vNormal = normalize(mat3(modelMatrix) * normal);
-  vUv = uv;
+  vLocal = position;
+  vNormalW = normalize(mat3(modelMatrix) * normal);
   vPart = aPart;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
-const koiFrag = GLSL_MATH + `
-uniform vec3 uCam;
+const holoFrag = GLSL_MATH + `
 uniform float uTime;
 in vec3 vWorld;
-in vec3 vNormal;
-in vec2 vUv;
+in vec3 vNormalW;
+in vec3 vLocal;
 in float vPart;
 out vec4 outColor;
+float blobMask(float s, float y, float cs, float cy, float rs, float ry){
+  vec2 d = vec2((s - cs) / rs, (y - cy) / ry);
+  float dist = length(d);
+  float edge = 0.70 + 0.55 * fbm(vec2(s * 9.0, y * 34.0) + cs * 17.0);
+  return 1.0 - smoothstep(edge - 0.18, edge + 0.18, dist);
+}
 void main(){
-  vec3 V = normalize(uCam - vWorld);
-  vec3 N = normalize(vNormal);
-  float fres = pow(1.0 - abs(dot(N, V)), 2.0);
-  vec3 cyan = vec3(0.18, 0.80, 1.0);
-  vec3 orange = vec3(1.0, 0.42, 0.10);
-  float patch = smoothstep(0.30, 0.48, vUv.x) * (1.0 - smoothstep(0.60, 0.78, vUv.x));
-  patch *= 0.55 + 0.45 * sin(vUv.y * 6.283 + 1.0);
-  vec3 col = mix(cyan, orange, clamp(patch, 0.0, 1.0) * 0.9);
-  col *= 0.30 + 0.70 * fres;
-  float n = fbm(vWorld.xz * 0.08 + vec2(uTime * 0.02, 0.0));
-  float alpha = (0.30 + 0.45 * fres) * (0.55 + 0.45 * n);
-  alpha *= exp(-length(uCam - vWorld) * 0.004);
-  outColor = vec4(col * 1.7, alpha);
+  vec3 N = normalize(vNormalW);
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(cameraPosition - vWorld);
+  float ndv = max(dot(N, V), 0.0);
+  vec3 p = vLocal;
+  float s = clamp((${HEAD_Z.toFixed(3)} - p.z) / ${BODY_LEN.toFixed(3)}, 0.0, 1.0);
+  // one patch on the head, four down the body, wrapping the flanks to the belly
+  float kohaku = 0.0;
+  kohaku = max(kohaku, blobMask(s, p.y, 0.07, 0.020, 0.085, 0.085));
+  kohaku = max(kohaku, blobMask(s, p.y, 0.27, 0.015, 0.080, 0.090));
+  kohaku = max(kohaku, blobMask(s, p.y, 0.46, 0.020, 0.085, 0.085));
+  kohaku = max(kohaku, blobMask(s, p.y, 0.65, 0.010, 0.080, 0.090));
+  kohaku = max(kohaku, blobMask(s, p.y, 0.84, 0.015, 0.075, 0.085));
+  kohaku *= smoothstep(-0.075, -0.050, p.y);
+  kohaku = clamp(kohaku, 0.0, 1.0);
+  vec3 base = vec3(0.55, 0.92, 1.0) * 0.75;
+  vec3 orange = vec3(1.0, 0.16, 0.03) * 1.9;
+  vec3 col = mix(base, orange, kohaku);
+  float rim = pow(1.0 - ndv, 2.0);
+  col += vec3(0.30, 0.70, 1.0) * rim * 0.96;
+  // dark round eye with a bright ring on both sides of the head
+  float sideMask = smoothstep(0.012, 0.030, abs(p.x));
+  float ed = length(vec2(p.y - 0.030, p.z - (${HEAD_Z.toFixed(3)} - 0.075)));
+  float eyeDark = (1.0 - smoothstep(0.0115, 0.0140, ed)) * sideMask;
+  float eyeRing = smoothstep(0.0130, 0.0145, ed) * (1.0 - smoothstep(0.0170, 0.0195, ed)) * sideMask;
+  col = mix(col, vec3(0.01, 0.01, 0.02), eyeDark);
+  col += vec3(0.7, 0.95, 1.0) * eyeRing * 1.4;
+  // fine rays on fins and tail, 30 % contrast
+  float fin = (vPart > 0.5 && vPart < 4.5) ? 1.0 : 0.0;
+  float ray = 0.5 + 0.5 * sin(vLocal.z * 62.0 + vLocal.y * 24.0 + vLocal.x * 8.0);
+  col *= 1.0 - 0.30 * fin * ray;
+  col *= 1.0 - 0.25 * (0.5 + 0.5 * cos(vWorld.y * 17.952));
+  outColor = vec4(col, mix(1.0, 0.5, fin));
 }
 `;
 
@@ -568,16 +564,17 @@ export function build(ctx) {
   const adMesh = new THREE.Mesh(adGeom, adMat);
   adMesh.name = 'skyline-ads'; adMesh.frustumCulled = false;
 
-  // hologram koi
-  const koiGeom = makeKoi();
+  // hologram koi: the real fish model, 17 m long, additive and depth-tested
+  const koiGeom = buildGeometry();
   const koiMat = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, uniforms: uniforms(),
-    vertexShader: koiVert, fragmentShader: koiFrag,
-    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+    vertexShader: holoVert, fragmentShader: holoFrag,
+    transparent: true, depthTest: true, depthWrite: false,
+    blending: THREE.AdditiveBlending, side: THREE.DoubleSide
   });
   const koi = new THREE.Mesh(koiGeom, koiMat);
-  koi.scale.setScalar(0.7);
-  koi.name = 'hologram-koi'; koi.frustumCulled = false; koi.renderOrder = 10;
+  koi.scale.setScalar(21);
+  koi.name = 'hologram-koi'; koi.userData.moves = true; koi.frustumCulled = false;
 
   // flying traffic
   const trafficGeom = buildTraffic(r);
@@ -603,10 +600,12 @@ export function build(ctx) {
   return {
     meshes,
     update(t, camera) {
-      // slow curved swim, broadside to the final camera so the whole fish stays in frame
-      const a = t * 0.055;
-      koi.position.set(75 + Math.sin(a) * 9, 30 + Math.sin(a * 0.7) * 2.0, -45 + Math.cos(a) * 6);
-      koi.rotation.set(0, Math.PI / 2 + Math.sin(a * 0.6) * 0.18, Math.sin(a * 0.4) * 0.06);
+      // one slow ellipse above the canal, broadside to the final camera
+      koi.visible = t >= 28;
+      const a = t * 0.10472 + 0.314;
+      koi.position.set(66 + 14 * Math.sin(a), 19 + 1.2 * Math.sin(a * 0.7), -10 + 9 * Math.cos(a));
+      const yaw = Math.atan2(14 * Math.cos(a), -9 * Math.sin(a));
+      koi.rotation.set(0, yaw, 0.8, 'YZX');
     }
   };
 }

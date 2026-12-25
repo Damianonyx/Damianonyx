@@ -221,10 +221,10 @@ export function streetLight(ctx, k, h, { style = 'modern', color = '#ffd2a0', po
   }
 }
 
-export function willow(k, h, seed, { strands = 190, leafStep = 0.055, crown = 3.4 } = {}) {
+export function willow(k, h, seed, { strands = 150, leafStep = 0.075, crown = 3.4 } = {}) {
   const r = rng(seed);
-  const near = strands >= 140;
-  const nStrands = near ? 190 : 80;
+  const near = strands >= 120;
+  const nStrands = strands;
   const seg = near ? 6 : 4;
   const R = crown * 0.5;
   const leanA = r.range(0, Math.PI * 2);
@@ -263,7 +263,7 @@ export function willow(k, h, seed, { strands = 190, leafStep = 0.055, crown = 3.
     const u = f - j;
     return [lerp(pts[j][0], pts[j + 1][0], u), lerp(pts[j][1], pts[j + 1][1], u), lerp(pts[j][2], pts[j + 1][2], u)];
   };
-  const cA = new THREE.Color('#4c6a34'), cB = new THREE.Color('#26401f');
+  const cA = new THREE.Color('#6b8a48'), cB = new THREE.Color('#3c5a2c');
   const perLimb = nStrands / limbs.length;
   for (let i = 0; i < nStrands; i++) {
     const limb = limbs[i % limbs.length];
@@ -285,34 +285,35 @@ export function willow(k, h, seed, { strands = 190, leafStep = 0.055, crown = 3.
       const sway = Math.sin(tt * Math.PI * 1.2 + phase) * amp * tt;
       pts.push([p0[0] + rx * bow * tt + tx * sway, p0[1] - L * tt, p0[2] + rz * bow * tt + tz * sway]);
     }
-    k.surf('plain', [col.r * 0.45, col.g * 0.45, col.b * 0.45], { wet: 0.8 });
-    const hw = 0.0035;
+    k.surf('plain', [col.r * 0.45, col.g * 0.45, col.b * 0.45], { wet: 0.8, rough: 0.1 });
+    const hw = 0.008;
     for (let s = 0; s < seg; s++) {
       const a = pts[s], b = pts[s + 1];
       k.quad([a[0] - tx * hw, a[1], a[2] - tz * hw], [a[0] + tx * hw, a[1], a[2] + tz * hw],
              [b[0] + tx * hw, b[1], b[2] + tz * hw], [b[0] - tx * hw, b[1], b[2] - tz * hw]);
     }
-    k.surf('plain', [col.r, col.g, col.b], { wet: 0.8 });
+    k.surf('plain', [col.r, col.g, col.b], { wet: 0.8, rough: 0.1 });
     const nRows = Math.max(4, Math.floor(L / leafStep));
+    const bw = near ? r.range(0.026, 0.036) : 0.05;
+    const blen = near ? r.range(0.11, 0.17) : 0.2;
     for (let q = 0; q < nRows; q++) {
-      if (r() < 0.15) continue;
+      if (r() < 0.1) continue;
       const tt = (q + r.range(0.15, 0.85)) / nRows;
       const p = onPoly(pts, tt);
       const a = r.range(0, Math.PI * 2);
-      const droop = (50 + r.range(0, 30)) * Math.PI / 180 + r.range(-0.14, 0.14);
+      const droop = r.range(60, 85) * Math.PI / 180;
       const ca = Math.cos(a), sa = Math.sin(a), cd = Math.cos(droop), sd = Math.sin(droop);
       const dx = ca * cd, dy = -sd, dz = sa * cd;
       let sx = -dz, sz = dx;
       const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
-      const len = r.range(0.07, 0.12);
-      const w = r.range(0.010, 0.014);
       const bx = p[0], by = p[1], bz = p[2];
-      const ex = bx + dx * len, ey = by + dy * len, ez = bz + dz * len;
-      const bw = w * 0.5, tw = w * 0.09;
-      k.quad([bx - sx * bw, by, bz - sz * bw],
-             [bx + sx * bw, by, bz + sz * bw],
-             [ex + sx * tw, ey, ez + sz * tw],
-             [ex - sx * tw, ey, ez - sz * tw]);
+      const mx = bx + dx * blen * 0.4, my = by + dy * blen * 0.4, mz = bz + dz * blen * 0.4;
+      const ex = bx + dx * blen, ey = by + dy * blen, ez = bz + dz * blen;
+      const hw2 = bw * 0.5;
+      k.quad([bx, by, bz],
+             [mx + sx * hw2, my, mz + sz * hw2],
+             [ex, ey, ez],
+             [mx - sx * hw2, my, mz - sz * hw2]);
     }
   }
 }
@@ -526,7 +527,7 @@ export function build(ctx) {
   }
   const farWillowX = [-6, 5.5, 13.5, 24, 35, 46, 57, 68, 79, 90];
   for (let i = 0; i < farWillowX.length; i++) {
-    kFar.at(farWillowX[i], 0, -16.9, 0, () => willow(kFar, 5.0 + hash1(i) * 2, 70 + i, { strands: 80 }));
+    kFar.at(farWillowX[i], 0, -16.9, 0, () => willow(kFar, 5.0 + hash1(i) * 2, 70 + i, { strands: 80, leafStep: 0.16 }));
   }
   kFar.at(-12, 0, -19.5, 0, () => bench(kFar));
   kFar.at(18, 0, -19.5, 0, () => bench(kFar));

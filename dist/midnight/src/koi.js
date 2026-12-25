@@ -4,9 +4,9 @@ import { uniforms, GLSL_MATH, GLSL_LIGHT } from './shared.js';
 
 const COUNT = 30;
 const NEAR_COUNT = 24;
-const HEAD_Z = 0.45;
-const TAIL_Z = -0.28;
-const BODY_LEN = 0.73;
+export const HEAD_Z = 0.45;
+export const TAIL_Z = -0.28;
+export const BODY_LEN = 0.73;
 const TAU = Math.PI * 2;
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -276,7 +276,7 @@ function profile(s) {
   return [lerp(a[1], b[1], f), lerp(a[2], b[2], f)];
 }
 
-function buildGeometry() {
+export function buildGeometry() {
   const positions = [];
   const uvs = [];
   const parts = [];

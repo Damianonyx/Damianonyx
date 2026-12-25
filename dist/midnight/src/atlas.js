@@ -105,18 +105,27 @@ export function buildAtlas() {
     g.restore();
   }
 
-  // smear border pixels into the gutter so mipmaps do not bleed
+  // Smear border pixels into the gutter so mipmaps do not bleed.
+  // Drawing a canvas onto itself snapshots the whole 4096^2 backing store per call,
+  // so take ONE copy and read every smear source from it.
+  const src = document.createElement('canvas');
+  src.width = SIZE;
+  src.height = SIZE;
+  const srcG = src.getContext('2d');
+  srcG.drawImage(canvas, 0, 0);
   for (const p of placed) {
     const x = Math.round(p.x), y = Math.round(p.y), w = Math.round(p.w), h = Math.round(p.h);
-    g.drawImage(canvas, x, y, w, 1, x, y - SMEAR, w, SMEAR);
-    g.drawImage(canvas, x, y + h - 1, w, 1, x, y + h, w, SMEAR);
-    g.drawImage(canvas, x, y, 1, h, x - SMEAR, y, SMEAR, h);
-    g.drawImage(canvas, x + w - 1, y, 1, h, x + w, y, SMEAR, h);
-    g.drawImage(canvas, x, y, 1, 1, x - SMEAR, y - SMEAR, SMEAR, SMEAR);
-    g.drawImage(canvas, x + w - 1, y, 1, 1, x + w, y - SMEAR, SMEAR, SMEAR);
-    g.drawImage(canvas, x, y + h - 1, 1, 1, x - SMEAR, y + h, SMEAR, SMEAR);
-    g.drawImage(canvas, x + w - 1, y + h - 1, 1, 1, x + w, y + h, SMEAR, SMEAR);
+    g.drawImage(src, x, y, w, 1, x, y - SMEAR, w, SMEAR);
+    g.drawImage(src, x, y + h - 1, w, 1, x, y + h, w, SMEAR);
+    g.drawImage(src, x, y, 1, h, x - SMEAR, y, SMEAR, h);
+    g.drawImage(src, x + w - 1, y, 1, h, x + w, y, SMEAR, h);
+    g.drawImage(src, x, y, 1, 1, x - SMEAR, y - SMEAR, SMEAR, SMEAR);
+    g.drawImage(src, x + w - 1, y, 1, 1, x + w, y - SMEAR, SMEAR, SMEAR);
+    g.drawImage(src, x, y + h - 1, 1, 1, x - SMEAR, y + h, SMEAR, SMEAR);
+    g.drawImage(src, x + w - 1, y + h - 1, 1, 1, x + w, y + h, SMEAR, SMEAR);
   }
+  src.width = 0;
+  src.height = 0;
 
   // linear mean colour per entry, sampled from a 512 downscale
   const small = document.createElement('canvas');

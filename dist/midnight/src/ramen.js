@@ -166,6 +166,13 @@ function buildShop(ctx, k, R, steam) {
   // dark backing so no pale wall shows through the slat gaps
   k.surf('woodfine', '#2a1a10', { wet: 0.2 });
   k.box(0, 0.48, -0.40, 5.2, 0.96, 0.03);
+  // warm strip light under the counter edge, full length, washing the slats down to the floor
+  k.surf('plain', '#ffb878', { emit: 4, wet: 0 });
+  k.box(0, 0.948, -0.325, 5.2, 0.015, 0.02);
+  for (const lx of [-1.9, 0, 1.9]) {
+    const lp = k.toWorld(lx, 0.90, -0.28);
+    rig.add({ pos: lp, color: '#ffb878', power: 1.6, key: 0.3, size: 0.3 });
+  }
   k.surf('metal', '#b08d4a', { wet: 0.4, rough: -0.2 });
   k.tube([[-2.6, 0.18, -0.15], [2.6, 0.18, -0.15]], 0.02, 8);
   for (const bx of [-2.4, 0, 2.4]) k.tube([[bx, 0.18, -0.15], [bx, 0.18, -0.34]], 0.012, 6);
@@ -207,7 +214,7 @@ function buildShop(ctx, k, R, steam) {
 
 
   // kitchen: white glazed tile, steel stove behind the counter, pots, shelf, rail
-  k.surf('tile', '#f2ead8', { wet: 0.35, rough: -0.15 });
+  k.surf('tile', '#d9d3c4', { wet: 0.35, rough: -0.15 });
   k.box(0, 1.7, -3.17, 5.3, 3.4, 0.06);
   k.surf('metal', '#b8bcc0', { wet: 0.4, rough: -0.1 });
   k.box(0, 0.90, -2.3, 4.9, 0.06, 1.1, { bevel: 0.01 });
@@ -236,11 +243,12 @@ function buildShop(ctx, k, R, steam) {
   // three stock pots r0.23, bodies 1.12 -> 1.58, rims above the serving shelf
   for (const [px, pz] of potDefs) {
     const py = 1.12;
-    k.surf('metal', '#d8dade', { wet: 0.35, rough: -0.15 });
+    k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
     k.lathe([[0, 0], [0.23, 0], [0.23, 0.44], [0.245, 0.45], [0.23, 0.46], [0.215, 0.44], [0.215, 0.02], [0, 0.02]], px, py, pz, 24);
     for (const s of [-1, 1]) k.tube([[px + s * 0.23, py + 0.32, pz], [px + s * 0.30, py + 0.32, pz]], 0.013, 6);
     k.surf('plain', '#c8b090', { wet: 1.0, rough: -0.3 });
     k.cyl(px, py + 0.42, pz, 0.215, 0.215, 0.006, 22);
+    k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
     k.push(px + 0.06, py + 0.46, pz, 0.3, 0.25, 0);
     k.lathe([[0, 0], [0.19, 0], [0.22, 0.015], [0.19, 0.03], [0, 0.03]], 0, 0, 0, 20);
     k.pop();
@@ -301,8 +309,21 @@ function buildShop(ctx, k, R, steam) {
       k.tube([[hx + 0.09, 1.60, -2.95], [hx + 0.22, 1.60, -2.95]], 0.010, 6);
     }
   }
-  // handwritten menu strips on the tile, seen under the noren
-  k.sign('m_strips', -0.5, 2.14, -3.10, 3.8, null, 0, { emit: 0.35, lit: true });
+  // handwritten menu strip taped across the hood front, on a thin bamboo rod
+  {
+    const rect = Kit.atlas && Kit.atlas.rects && Kit.atlas.rects['m_strips'];
+    const mw = 2.7, mh = rect && rect.aspect ? mw / rect.aspect : 0.36;
+    const my = 1.99, mz = -1.27;
+    k.sign('m_strips', 0, my, mz, mw, mh, 0, { emit: 0.9, lit: true });
+    k.surf('woodfine', '#b89868', { wet: 0.3 });
+    k.push(0, my + mh / 2 + 0.022, mz + 0.012, 0, 0, Math.PI / 2);
+    k.cyl(0, -mw / 2 - 0.05, 0, 0.012, 0.012, mw + 0.1, 8);
+    k.pop();
+  }
+  // four single paper strips of handwriting on the plank wall left of the counter
+  for (const [sz, nm, sw] of [[-0.75, 'm_note', 0.32], [-1.15, 'm_board', 0.55], [-1.55, 'm_note', 0.32], [-1.95, 'm_board', 0.55]]) {
+    k.sign(nm, -2.585, 1.75, sz, sw, null, Math.PI / 2, { emit: 0.7, lit: true });
+  }
   k.sign('m_board', 2.15, 2.05, -3.10, 0.5, null, 0, { emit: 0.4, lit: true });
   k.sign('m_note', -2.55, 2.02, -3.10, 0.3, null, 0, { emit: 0.35, lit: true });
   // two warm bulbs over the counter
@@ -317,9 +338,9 @@ function buildShop(ctx, k, R, steam) {
   // warm fill so tile and steel read bright from inside
   {
     const a = k.toWorld(-1.4, 2.2, -2.5);
-    rig.add({ pos: a, color: '#ffcf98', power: 6, key: 1.5, size: 0.3 });
+    rig.add({ pos: a, color: '#ffcf98', power: 9.6, key: 1.5, size: 0.3 });
     const b = k.toWorld(1.4, 2.0, -2.6);
-    rig.add({ pos: b, color: '#ffcf98', power: 5, key: 1.2, size: 0.3 });
+    rig.add({ pos: b, color: '#ffcf98', power: 8.0, key: 1.2, size: 0.3 });
   }
   // steam rising from the bowls on the counter
   for (const bx of [-1.0, 0.0, 1.0]) {
@@ -327,17 +348,32 @@ function buildShop(ctx, k, R, steam) {
     steam.push({ pos: [wp.x, wp.y, wp.z], radius: 0.07, rate: 0.5, kind: 'bowl', hot: true });
   }
 
-  // extractor hood + duct out above the eave
-  k.surf('metal', '#b0b4b8', { wet: 0.4, rough: -0.1 });
-  k.box(0, 2.05, -1.8, 3.6, 0.12, 0.9, { bevel: 0.01 });
-  k.box(0, 1.95, -1.8, 3.4, 0.1, 0.8);
-  k.surf('metal', '#7a7e82', { wet: 0.3 });
-  for (let i = 0; i < 8; i++) k.box(-1.5 + i * 0.43, 1.9, -1.8, 0.36, 0.02, 0.7);
-  k.surf('metal', '#a0a4a8', { wet: 0.4 });
-  k.box(0, 2.65, -1.8, 0.5, 1.2, 0.5);
-  k.box(0, 3.25, -0.6, 0.5, 0.35, 2.4);
-  const ewp = k.toWorld(0, 3.3, 0.6);
-  steam.push({ pos: [ewp.x, ewp.y, ewp.z], radius: 0.4, rate: 1.5 });
+  // extractor hood: tapered stainless canopy, rolled rim, baffle bank, duct out over the eave
+  {
+    const steel = () => k.surf('plain', '#c6cace', { wet: 0.5, rough: -0.45 });
+    const x0 = -1.8, x1 = 1.8, zb = -2.30, zf = -1.30, yb = 1.90, yt = 2.35;
+    const zt = zf - (yt - yb) * Math.tan(25 * Math.PI / 180); // front face leans back 25 deg
+    steel();
+    k.quad([x0, yb, zf], [x1, yb, zf], [x1, yt, zt], [x0, yt, zt]);
+    k.quad([x0, yt, zt], [x1, yt, zt], [x1, yt, zb], [x0, yt, zb]);
+    k.quad([x0, yb, zb], [x1, yb, zb], [x1, yb, zf], [x0, yb, zf]);
+    k.quad([x0, yb, zb], [x0, yb, zf], [x0, yt, zt], [x0, yt, zb]);
+    k.quad([x1, yb, zf], [x1, yb, zb], [x1, yt, zb], [x1, yt, zt]);
+    k.quad([x0, yt, zb], [x1, yt, zb], [x1, yb, zb], [x0, yb, zb]);
+    k.surf('plain', '#aeb2b6', { wet: 0.5, rough: -0.45 });
+    k.tube([[x0, yb, zf], [x1, yb, zf], [x1, yb, zb], [x0, yb, zb]], 0.018, 6, { closed: true });
+    k.surf('plain', '#6a6e72', { wet: 0.4, rough: -0.3 });
+    k.box(0, yb - 0.006, -1.72, 3.4, 0.012, 0.62);
+    k.surf('plain', '#4a4e52', { wet: 0.3, rough: -0.2 });
+    for (let i = 0; i < 24; i++) k.box(-1.61 + i * 0.14, yb - 0.014, -1.72, 0.02, 0.008, 0.56);
+    steel();
+    k.box(0, 2.85, -1.85, 0.55, 1.0, 0.55, { bevel: 0.01 });
+    k.box(0, 3.30, -0.70, 0.50, 0.34, 2.30, { bevel: 0.01 });
+    k.surf('plain', '#9aa0a4', { wet: 0.5, rough: -0.4 });
+    for (const dy of [2.55, 2.95]) k.box(0, dy, -1.85, 0.58, 0.03, 0.58);
+    const ewp = k.toWorld(0, 3.3, 0.4);
+    steam.push({ pos: [ewp.x, ewp.y, ewp.z], radius: 0.4, rate: 1.5 });
+  }
 
   // (hanging rail now lives on the tile wall)
   // lit refrigerator, far left end
@@ -497,13 +533,38 @@ function buildVendingBuilding(ctx, k, R) {
   body(k, W, H, D, { surf: 'concrete', tint: '#5a5a5e', roof: 'flat', parapet: 0.5, clutter: true, seed: 21 });
   wall(k, W, 0, H, [], { surf: 'concrete', tint: '#6a6a6e', thick: 0.2, wet: 0.5 });
   for (const wx of [-0.9, 0.9]) {
-    windowUnit(ctx, k, wx, 2.3, 0.9, 1.2, { glow: 'win_curtain', emit: 0.8, frame: '#22201e', style: 'sash', sill: true, light: true });
-    windowUnit(ctx, k, wx, 6.4, 0.9, 1.2, { glow: 'win_curtain', emit: 0.6, frame: '#22201e', style: 'sash', sill: true, light: false });
+    windowUnit(ctx, k, wx, 2.3, 0.9, 1.2, { glow: 'win_curtain', emit: 2.4, frame: '#22201e', style: 'sash', sill: true, light: true });
+    windowUnit(ctx, k, wx, 6.4, 0.9, 1.2, { glow: 'win_curtain', emit: 2.4, frame: '#22201e', style: 'sash', sill: true, light: true });
   }
   pipes(k, -1.6, 0, H, { n: 3, seed: 12 });
   pipes(k, 1.6, 0, H, { n: 2, seed: 13 });
   rig.sign(k, 'n_koi', 0, 4.3, 0.12, 2.6, null, 0, { emit: 5, key: 2, power: 6 });
   acUnit(k, -1.2, 7.9, 0.32, { s: 1 });
+  // vertical banner high on the alley-facing wall, clear of the windows and the koi board
+  {
+    const sy = 7.4, sh = 2.4;
+    const rect = Kit.atlas && Kit.atlas.rects && Kit.atlas.rects['b_hair'];
+    const sw = Math.min(sh * (rect && rect.aspect ? rect.aspect : 0.4), 0.9);
+    k.surf('metal', '#232326', { wet: 0.7 });
+    k.box(0, sy, 0.06, sw + 0.1, sh + 0.1, 0.12);
+    k.sign('b_hair', 0, sy, 0.126, sw, sh, 0, { emit: 4, wet: 0.25 });
+    k.surf('metal', '#3a3a3e', { wet: 0.6 });
+    for (const by of [-0.8, 0.8]) k.box(0, sy + by, 0.03, 0.05, 0.05, 0.1);
+    rig.add({ pos: k.toWorld(0, sy, 0.7), color: '#ff5a8a', power: 5, key: 0.8, size: 0.5 });
+  }
+  // canopy over the vending bay, its fascia framed by two thin neon tubes
+  k.surf('metal', '#2e2e32', { wet: 0.7, rough: 0.1 });
+  k.box(0, 2.20, 0.5, 3.4, 0.06, 1.0);
+  k.surf('metal', '#232326', { wet: 0.6 });
+  k.box(0, 2.08, 0.98, 3.4, 0.18, 0.05);
+  const tubes = [['#ff2e7e', 2.12], ['#27d7ff', 2.00]];
+  for (const [col, ty] of tubes) {
+    k.surf('plain', col, { emit: 7, wet: 0 });
+    k.push(0, ty, 1.01, 0, 0, Math.PI / 2);
+    k.cyl(0, -1.7, 0, 0.02, 0.02, 3.4, 8);
+    k.pop();
+    rig.add({ pos: k.toWorld(0, ty, 1.25), color: col, power: 2, key: 0.6, size: 0.3 });
+  }
 }
 
 function buildMachine(ctx, k, R, name, lightCol) {

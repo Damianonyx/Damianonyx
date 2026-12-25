@@ -291,12 +291,7 @@ function glazedLeaf(k, cx, y0, lw, lh, tint, interior, emit) {
   k.box(cx, y0 + t / 2, 0, lw, t, 0.06, { bevel: 0.005 });
   k.box(cx, y0 + lh * 0.62, 0, lw - t * 2, 0.035, 0.05);
   // the lit room seen through the pane
-  k.sign(interior, cx, y0 + lh * 0.5, -0.02, lw - t * 2, lh - t * 2, 0, { emit: emit * 0.55, wet: 0.6 });
-  // diagonal sheen
-  k.surf('plain', '#2a3a4a', { emit: 0.05, wet: 0.9, rough: -0.6 });
-  const z = 0.032;
-  k.quad([cx - lw * 0.4, y0 + lh * 0.1, z], [cx - lw * 0.1, y0 + lh * 0.1, z],
-    [cx + lw * 0.35, y0 + lh * 0.9, z], [cx + lw * 0.05, y0 + lh * 0.9, z]);
+  k.sign(interior, cx, y0 + lh * 0.5, -0.02, lw - t * 2, lh - t * 2, 0, { emit: emit * 1.25, wet: 0.6 });
   // handle + sticker
   k.surf('metal', '#8a9094', { wet: 0.4 });
   k.box(cx + lw * 0.3, y0 + lh * 0.45, 0.045, 0.028, 0.18, 0.03, { bevel: 0.004 });

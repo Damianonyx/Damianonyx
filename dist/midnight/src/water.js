@@ -144,7 +144,7 @@ void main() {
     weightSum += w;
   }
   reflection /= weightSum;
-  reflection *= 1.45; // artistic lift: the canal must read as black glass with neon ribbons
+  reflection *= uUnder > 0.5 ? 1.45 : 2.1; // long bright ribbons in the final reveal
   float rl = dot(reflection, vec3(0.2126, 0.7152, 0.0722));
   reflection *= mix(0.22, 1.9, smoothstep(0.015, 0.45, rl));
 

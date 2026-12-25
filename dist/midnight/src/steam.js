@@ -247,18 +247,26 @@ void main() {
   vec2 q = vUv * 2.0 - 1.0;
   float r = length(q * mix(vec2(1.0), vec2(1.0, 0.72), pot));
   if (r > 1.0) discard;
-  float freq = mix(1.0, 1.9, pot);
-  vec3 np = vec3(q * 0.42 * freq + vSeed.xy, vSeed.z + uTime * 0.018);
-  float n0 = texture(tNoise, np).r;
-  vec3 wp = np + vec3(n0 - 0.5, n0 * 0.35 - 0.2, 0.0) * 0.45;
-  float n = n0 * 0.55;
-  n += texture(tNoise, wp * 2.03 * freq + vec3(0.13, 0.27, 0.0)).g * 0.30;
-  n += texture(tNoise, wp * 4.01 * freq + vec3(0.41, 0.11, uTime * 0.006)).b * 0.15;
-  float radial = exp(-r * r * 2.0) * (1.0 - smoothstep(0.45, 1.0, r));
-  float lo = mix(0.26, 0.46, pot);
-  float hi = mix(0.80, 0.58, pot);
-  float erode = smoothstep(lo, hi, n + radial * mix(0.26, 0.12, pot));
-  float a = min(pow(radial, 1.25) * erode * vOpacity, 0.55);
+  float a;
+  if (pot > 0.5) {
+    // soft vapour: two low-frequency octaves, gaussian core, no hard erosion
+    vec3 np = vec3(q * 0.13 + vSeed.xy, vSeed.z + uTime * 0.010);
+    float n = texture(tNoise, np).r * 0.62;
+    n += texture(tNoise, np * 2.0 + vec3(0.31, 0.57, uTime * 0.004)).g * 0.38;
+    n = smoothstep(0.15, 0.95, n);
+    float g = exp(-r * r * 2.4) * (1.0 - smoothstep(0.5, 1.0, r));
+    a = g * n * vOpacity * 0.7;
+  } else {
+    vec3 np = vec3(q * 0.42 + vSeed.xy, vSeed.z + uTime * 0.018);
+    float n0 = texture(tNoise, np).r;
+    vec3 wp = np + vec3(n0 - 0.5, n0 * 0.35 - 0.2, 0.0) * 0.45;
+    float n = n0 * 0.55;
+    n += texture(tNoise, wp * 2.03 + vec3(0.13, 0.27, 0.0)).g * 0.30;
+    n += texture(tNoise, wp * 4.01 + vec3(0.41, 0.11, uTime * 0.006)).b * 0.15;
+    float radial = exp(-r * r * 2.0) * (1.0 - smoothstep(0.45, 1.0, r));
+    float erode = smoothstep(0.26, 0.80, n + radial * 0.26);
+    a = min(pow(radial, 1.25) * erode * vOpacity, 0.55);
+  }
   float gy = mix(0.0, -1.7, vStyle2.z);
   float gw = mix(0.45, 0.50, vStyle2.z);
   a *= smoothstep(gy, gy + gw, vWorld.y);

@@ -245,9 +245,9 @@ function buildBridge(ctx) {
   const k = new Kit();
   const r = rng(1357);
   const rig = ctx.rig;
-  const sideTints = ['#8a6a50', '#7d5f48', '#6e5240', '#846448'];
-  const midTints = ['#9b8570', '#93795f', '#a08a72', '#8a7058'];
-  const railTints = ['#8e2f1c', '#8e2f1c', '#8e2f1c', '#6b3a2a'];
+  const sideTints = ['#c9a27c', '#bd9670', '#b08a66', '#c49a74'];
+  const midTints = ['#d8b896', '#d2b08c', '#dcbe9e', '#cfa884'];
+  const railTints = ['#c8402a', '#c8402a', '#c8402a', '#a83824'];
 
   // Deck: transverse planks, tilted to the arch, worn strip down the middle.
   const nP = 64, pitch = BLEN / nP;
@@ -257,11 +257,11 @@ function buildBridge(ctx) {
     const rx = -Math.atan(slopeAt(z));
     const t = r.pick(sideTints), tm = r.pick(midTints);
     k.push(0, y - 0.025, z, 0, rx, 0, 1);
-    k.surf('woodfine', t, { wet: 0.95, rough: -0.1 });
+    k.surf('woodfine', t, { wet: 0.95, rough: -0.3 });
     k.box(-1.125, 0, 0, 1.15, 0.05, pitch - 0.008);
-    k.surf('woodfine', tm, { wet: 0.95, rough: -0.1 });
+    k.surf('woodfine', tm, { wet: 0.95, rough: -0.3 });
     k.box(0, 0, 0, 1.1, 0.05, pitch - 0.008);
-    k.surf('woodfine', t, { wet: 0.95, rough: -0.1 });
+    k.surf('woodfine', t, { wet: 0.95, rough: -0.3 });
     k.box(1.125, 0, 0, 1.15, 0.05, pitch - 0.008);
     k.pop();
   }
@@ -312,7 +312,7 @@ function buildBridge(ctx) {
     const z = postZ[i];
     const y = deckY(z);
     for (const sx of [-BRX, BRX]) {
-      k.surf('woodfine', r.chance(0.25) ? '#6b3a2a' : '#8e2f1c', { wet: 0.85, rough: -0.05 });
+      k.surf('woodfine', r.chance(0.25) ? '#a83824' : '#c8402a', { wet: 0.85, rough: -0.05 });
       k.box(sx, y + 0.48, z, 0.13, 1.08, 0.13);
       if (i % 3 === 0 || i === postZ.length - 1) {
         k.surf('metal', '#6f7a5a', { wet: 0.6, rough: 0.1 });
@@ -345,8 +345,9 @@ function buildBridge(ctx) {
     railRun(sx, 0.16, 0.035, 4);
   }
 
-  // Andon box lanterns on short posts along both rails.
-  for (const lz of [-4.6, -7.2, -12.8, -15.4]) {
+  // Andon box lanterns on short posts along both rails. The -9.9 pair is shifted
+  // off -9.0 so the camera never comes within 0.45 m of a lantern on its way over the rail.
+  for (const lz of [-4.6, -7.2, -9.9, -11.0, -12.8, -15.4]) {
     for (const sx of [-BRX, BRX]) {
       const base = deckY(lz);
       k.surf('woodfine', '#8e2f1c', { wet: 0.85 });
@@ -359,11 +360,27 @@ function buildBridge(ctx) {
       }
       k.box(sx, cy + 0.15, lz, 0.22, 0.02, 0.22);
       k.box(sx, cy - 0.15, lz, 0.22, 0.02, 0.22);
-      k.sign('l_plain', sx + 0.10, cy, lz, 0.18, 0.26, Math.PI / 2, { emit: 3, lit: true, two: true });
-      k.sign('l_plain', sx - 0.10, cy, lz, 0.18, 0.26, -Math.PI / 2, { emit: 3, lit: true, two: true });
-      k.sign('l_plain', sx, cy, lz + 0.10, 0.18, 0.26, 0, { emit: 3, lit: true, two: true });
-      k.sign('l_plain', sx, cy, lz - 0.10, 0.18, 0.26, Math.PI, { emit: 3, lit: true, two: true });
-      rig.add({ pos: [sx, cy, lz], color: '#ffb066', power: 1.6, size: 0.25, key: 1.2 });
+      k.sign('l_plain', sx + 0.10, cy, lz, 0.18, 0.26, Math.PI / 2, { emit: 6.5, lit: true, two: true });
+      k.sign('l_plain', sx - 0.10, cy, lz, 0.18, 0.26, -Math.PI / 2, { emit: 6.5, lit: true, two: true });
+      k.sign('l_plain', sx, cy, lz + 0.10, 0.18, 0.26, 0, { emit: 6.5, lit: true, two: true });
+      k.sign('l_plain', sx, cy, lz - 0.10, 0.18, 0.26, Math.PI, { emit: 6.5, lit: true, two: true });
+      rig.add({ pos: [sx, cy, lz], color: '#ffb066', power: 6, size: 0.25, key: 1.2 });
+    }
+  }
+
+  // Tiny warm foot lights on the inner face of both lower rails: every 1.2 m,
+  // skipped where a railing post stands, so the planks catch pools of warm light.
+  const nFoot = Math.floor(BLEN / 1.2);
+  for (let i = 0; i <= nFoot; i++) {
+    const z = BZ0 - 0.6 - i * 1.2;
+    if (z < BZ1 + 0.2) break;
+    if (postZ.some(pz => Math.abs(pz - z) < 0.14)) continue;
+    const y = deckY(z);
+    for (const sx of [-BRX, BRX]) {
+      const fx = Math.sign(sx) * (BRX - 0.06);
+      k.surf('plain', '#ffb060', { emit: 6 });
+      k.box(fx, y + 0.20, z, 0.05, 0.03, 0.05);
+      rig.add({ pos: [fx, y + 0.24, z], color: '#ffb060', power: 0.7, size: 0.15, key: 0.15 });
     }
   }
 
@@ -376,10 +393,11 @@ function buildBridge(ctx) {
   k.sign('s_arrow_bridge', BRX, deckY(BZ0) + 0.7, BZ0 + 0.075, 0.22, 0.3, 0,
     { emit: 0.35, lit: true });
 
-  // Granite thresholds where the deck meets each quay.
+  // Granite thresholds, top flush at y = 0.004 with no bevel: a proud slab would
+  // poke through the y = 0 mirror plane and cut bright triangles out of the reflection.
   k.surf('stone', '#9a9e96', { wet: 0.9 });
-  k.box(0, 0.02, -3.15, 3.6, 0.08, 0.9, { bevel: 0.015 });
-  k.box(0, 0.02, -16.85, 3.6, 0.08, 0.9, { bevel: 0.015 });
+  k.box(0, -0.036, -3.15, 3.3, 0.08, 0.9);
+  k.box(0, -0.036, -16.85, 3.3, 0.08, 0.9);
 
   return k;
 }
@@ -407,7 +425,7 @@ function toro(k, rig, x, z) {
   k.cyl(x, 1.13, z, 0.44, 0.08, 0.18, 6);        // roof
   k.sphere(x, 1.36, z, 0.08, 10);                // finial
   k.cyl(x, 1.42, z, 0.03, 0.0, 0.08, 6);
-  rig.add({ pos: [x, 0.91, z], color: '#ffb066', power: 2.2, size: 0.3, key: 1.5 });
+  rig.add({ pos: [x, 0.91, z], color: '#ffb066', power: 4.4, size: 0.3, key: 1.5 });
 }
 
 // ------------------------------------------------------------------ bed
