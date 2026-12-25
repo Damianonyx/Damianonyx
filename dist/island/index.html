@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>
+  // served as /island or /island/: either way, files are found next to this page
+  if (location.pathname.endsWith('/island')) history.replaceState(null, '', location.pathname + '/' + location.search);
+</script>
+<title>The island</title>
+<meta name="description" content="A 45-second film drawn live in your browser: a sailing ship, a jungle path to a waterfall, a storm, and a lantern-lit treehouse under the stars.">
+<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  body { display: grid; place-items: center; }
+  /* without WebGL the page rests on a still from the film */
+  body.still { background: #000 url(./assets/preview.jpg) center / contain no-repeat; }
+  body.still canvas { visibility: hidden; }
+  /* 16:9, letterboxed to whatever window it plays in */
+  canvas { display: block; width: min(100vw, 177.7778vh); height: min(100vh, 56.25vw); }
+</style>
+<script type="importmap">{ "imports": { "three": "../universe/vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="film" width="1920" height="1080" aria-label="A camera glides over a turquoise sea past a sailing ship to a tropical island, follows a wooden path to a waterfall, rides out a storm, finds a lantern-lit treehouse and rises above the island at night"></canvas>
+<script type="module">import './src/main.js';</script>
+</body>
+</html>
