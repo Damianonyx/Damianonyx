@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>
+  // served as /universe or /universe/: either way, files are found next to this page
+  if (location.pathname.endsWith('/universe')) history.replaceState(null, '', location.pathname + '/' + location.search);
+</script>
+<title>Time and the universe</title>
+<meta name="description" content="A 45-second film drawn live in your browser: a gold pocket watch, a blue eye, a tunnel of gears and Saturn, in one endless loop.">
+<link rel="canonical" href="https://damianonyx.dev/universe">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Time and the universe">
+<meta property="og:description" content="A gold pocket watch, a blue eye, a tunnel of gears and Saturn, drawn live in your browser in one endless loop.">
+<meta property="og:url" content="https://damianonyx.dev/universe">
+<meta property="og:image" content="https://damianonyx.dev/universe/assets/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://damianonyx.dev/universe/assets/preview.jpg">
+<meta name="theme-color" content="#000000">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+  body { display: grid; place-items: center; }
+  /* without WebGL the page rests on a still from the film */
+  body.still { background: #000 url(./assets/preview.jpg) center / contain no-repeat; }
+  body.still canvas { visibility: hidden; }
+  /* 16:9, letterboxed to whatever window it plays in */
+  canvas { display: block; width: min(100vw, 177.7778vh); height: min(100vh, 56.25vw); }
+</style>
+</head>
+<body>
+<canvas id="film" width="1920" height="1080" aria-label="A golden pocket watch unfolds into an eye, a tunnel of gears and Saturn, then closes again"></canvas>
+<script type="module">import './src/main.js';</script>
+</body>
+</html>

@@ -3,4 +3,6 @@ node_modules/
 .env
 .env.*
 !.env.example
+/*.mp4
+*.parts/
 __pycache__/

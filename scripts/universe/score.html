@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<script type="module">
+  import { renderAct } from './score.js';
+  // hands one act back to node as base64 float PCM, interleaved
+  window.act = async (n) => {
+    const b = await renderAct(n), L = b.getChannelData(0), R = b.getChannelData(1);
+    const f = new Float32Array(b.length * 2);
+    for (let i = 0; i < b.length; i++) { f[i * 2] = L[i]; f[i * 2 + 1] = R[i]; }
+    const u = new Uint8Array(f.buffer), out = [];
+    for (let i = 0; i < u.length; i += 24576) out.push(btoa(String.fromCharCode.apply(null, u.subarray(i, i + 24576))));
+    return out.join('');
+  };
+</script>
