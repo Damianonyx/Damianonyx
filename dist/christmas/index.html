@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+  // served as /christmas or /christmas/: either way, files are found next to this page
+  if (location.pathname.endsWith('/christmas')) history.replaceState(null, '', location.pathname + '/' + location.search);
+</script>
 <title>Joy to the World — a 45-second Christmas film</title>
 <meta name="description" content="A 45-second real-time 3D Christmas film made with Three.js and WebGL.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +20,6 @@
 </head>
 <body>
 <canvas id="stage" width="1920" height="1080" role="img" aria-label="An animated Christmas film: a snowy village celebrates with Santa, a living snowman and a mischievous little green creature."></canvas>
-<script type="module" src="./js/main.js"></script>
+<script type="module">import './js/main.js';</script>
 </body>
 </html>
