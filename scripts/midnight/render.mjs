@@ -48,7 +48,7 @@ const work = async () => {
   for (let i; (i = todo.shift()) !== undefined; ) {
     const tmp = file(i) + '.tmp.mp4';
     const enc = ffmpeg('-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(fps), '-i', '-', '-c:v', 'libx264', '-preset', 'medium', '-crf', String(crf),
-      '-pix_fmt', 'yuv420p', '-vf', 'scale=in_range=full:out_range=tv:out_color_matrix=bt709', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', tmp);
+      '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2:in_range=full:out_range=tv:out_color_matrix=bt709', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', tmp);
     const ended = done(enc);
     for (let f = i * size; f < Math.min(total, (i + 1) * size); f++) {
       const jpg = await page.evaluate((t) => {
