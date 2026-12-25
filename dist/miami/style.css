@@ -485,6 +485,10 @@ button, select, input { font-family: inherit; }
 .tool svg { width: 60%; height: 60%; display: block; }
 .tool.active { color: var(--aqua); border-color: var(--aqua); }
 
+/* ---------------- body-mode driven visibility ---------------- */
+body.mode-menu #toolbar { display: none; }
+body.overlay-open #hud { opacity: 0.12; }
+
 /* ---------------- overlays ---------------- */
 .overlay {
   position: absolute;
@@ -578,14 +582,14 @@ button, select, input { font-family: inherit; }
   background: var(--orange);
 }
 .btn-main {
-  font-size: 2.4cqw;
+  font-size: max(11px, 2.4cqw);
   font-weight: 800;
   font-style: italic;
   letter-spacing: 0.05cqw;
   line-height: 1;
 }
 .btn-sub {
-  font-size: 1.15cqw;
+  font-size: max(11px, 1.15cqw);
   font-weight: 600;
   letter-spacing: 0.02cqw;
   color: rgba(255, 255, 255, 0.62);
@@ -710,6 +714,17 @@ kbd {
   color: rgba(255, 255, 255, 0.6);
   text-transform: uppercase;
 }
+.controls-touch {
+  display: none;
+  font-size: max(11px, 1.3cqw);
+  font-weight: 600;
+  letter-spacing: 0.06cqw;
+  color: rgba(255, 255, 255, 0.8);
+}
+@media (pointer: coarse) {
+  .controls { display: none; }
+  .controls-touch { display: block; }
+}
 .menu-footer {
   position: absolute;
   right: 2cqw;
@@ -722,8 +737,8 @@ kbd {
 
 /* ---------------- pause + results panels ---------------- */
 .panel {
-  width: 46cqw;
-  max-width: 90%;
+  width: max(560px, 46cqw);
+  max-width: 92%;
   padding: 2.4cqw 3cqw 2.6cqw;
   display: flex;
   flex-direction: column;
@@ -731,14 +746,14 @@ kbd {
   background: rgba(5, 8, 14, 0.92);
 }
 .panel-kicker {
-  font-size: 1.1cqw;
+  font-size: max(11px, 1.1cqw);
   font-weight: 600;
   letter-spacing: 0.4cqw;
   color: var(--aqua);
 }
 .panel-title {
   margin: 0;
-  font-size: 6cqw;
+  font-size: max(11px, 6cqw);
   font-weight: 800;
   font-style: italic;
   line-height: 0.85;
@@ -746,27 +761,27 @@ kbd {
 .panel-actions { display: flex; gap: 1cqw; flex-wrap: wrap; }
 .panel-actions .btn { min-width: 12cqw; align-items: center; text-align: center; }
 
-.results-panel { width: 56cqw; }
+.results-panel { width: max(560px, 56cqw); }
 .results-head { display: flex; align-items: center; gap: 2.4cqw; }
 .results-place {
-  font-size: 8cqw;
+  font-size: max(11px, 8cqw);
   font-weight: 800;
   font-style: italic;
   color: var(--orange);
   line-height: 0.8;
   text-shadow: 0 0 3cqw rgba(255, 90, 0, 0.5);
 }
-.results-place.wide { font-size: 5cqw; }
+.results-place.wide { font-size: max(11px, 5cqw); }
 .results-times { display: flex; flex-direction: column; gap: 0.4cqw; }
 .rt { display: flex; flex-direction: column; }
 .rt-label {
-  font-size: 1.0cqw;
+  font-size: max(11px, 1.0cqw);
   letter-spacing: 0.3cqw;
   color: rgba(255, 255, 255, 0.5);
   font-weight: 600;
 }
 .rt-val {
-  font-size: 2.6cqw;
+  font-size: max(11px, 2.6cqw);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -775,12 +790,12 @@ kbd {
 #results-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 1.5cqw;
+  font-size: max(11px, 1.5cqw);
   font-variant-numeric: tabular-nums;
 }
 #results-table th {
   text-align: left;
-  font-size: 1.0cqw;
+  font-size: max(11px, 1.0cqw);
   letter-spacing: 0.25cqw;
   color: rgba(255, 255, 255, 0.45);
   font-weight: 600;
@@ -876,23 +891,24 @@ kbd {
 /* ---------------- rotate hint ---------------- */
 #rotate-hint {
   display: none;
-  position: absolute;
+  position: fixed;
   left: 50%;
-  bottom: 1.2cqw;
+  top: calc(var(--stage-h, 0px) + 12px);
   transform: translateX(-50%);
   z-index: 35;
   align-items: center;
-  gap: 0.6cqw;
-  padding: 0.5cqw 1.2cqw;
+  gap: 6px;
+  padding: 6px 12px;
   background: rgba(6, 10, 17, 0.85);
   border: 1px solid var(--aqua);
-  border-radius: 2cqw;
-  font-size: 1.2cqw;
+  border-radius: 12px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.1cqw;
   color: var(--aqua);
   white-space: nowrap;
 }
+body.portrait #rotate-hint { display: flex; }
 .rotate-icon {
   width: 1.6cqw;
   height: 1.6cqw;
@@ -903,30 +919,32 @@ kbd {
 
 /* ---------------- touch controls ---------------- */
 #touch {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 20;
   pointer-events: none;
+  display: none;
   opacity: 0;
   transition: opacity 0.3s ease;
 }
-#touch.visible { opacity: 1; }
+body.mode-race:not(.overlay-open) #touch { display: block; }
+body.mode-race:not(.overlay-open) #touch.visible { opacity: 1; }
 #touch > * { pointer-events: auto; }
 
 .tc-steer {
   position: absolute;
-  left: 1.6cqw;
-  bottom: 1.6cqw;
-  width: 32cqw;
-  height: 20cqw;
+  left: calc(3vmin + env(safe-area-inset-left, 0px));
+  bottom: calc(3vmin + env(safe-area-inset-bottom, 0px));
+  width: 44.5vmin;
+  height: 24vmin;
   display: flex;
-  gap: 1.0cqw;
+  gap: 2.5vmin;
 }
 .tc-pad {
-  flex: 1 1 0;
-  min-width: 84px;
-  min-height: 84px;
-  border-radius: 1.2cqw;
+  flex: none;
+  width: 21vmin;
+  height: 24vmin;
+  border-radius: 2.4vmin;
   background: rgba(8, 12, 20, 0.42);
   border: 1px solid rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(6px);
@@ -935,27 +953,17 @@ kbd {
   transition: background 0.12s, border-color 0.12s, transform 0.08s;
   touch-action: none;
 }
-.tc-pad::before { content: ''; width: 0; height: 0; border-style: solid; }
-.tc-pad.left::before {
-  border-width: 2.2cqw 3.0cqw 2.2cqw 0;
-  border-color: transparent rgba(255, 255, 255, 0.85) transparent transparent;
-}
-.tc-pad.right::before {
-  border-width: 2.2cqw 0 2.2cqw 3.0cqw;
-  border-color: transparent transparent transparent rgba(255, 255, 255, 0.85);
-}
+.tc-pad svg { width: 45%; height: 45%; display: block; }
 .tc-pad.on {
   background: rgba(255, 90, 0, 0.55);
   border-color: var(--orange);
   transform: scale(0.97);
 }
-.tc-pad.on::before { border-right-color: #fff; }
-.tc-pad.right.on::before { border-left-color: #fff; }
 
 .tc-btn {
   position: absolute;
-  width: max(84px, 10.5cqw);
-  height: max(84px, 10.5cqw);
+  width: 19vmin;
+  height: 19vmin;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(8, 12, 20, 0.45);
@@ -963,8 +971,8 @@ kbd {
   font-family: var(--font);
   font-weight: 800;
   font-style: italic;
-  font-size: 1.6cqw;
-  letter-spacing: 0.08cqw;
+  font-size: 3.4vmin;
+  letter-spacing: 0.08vmin;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -975,16 +983,16 @@ kbd {
 }
 .tc-btn small {
   display: block;
-  font-size: 0.9cqw;
+  font-size: 1.9vmin;
   font-style: normal;
   font-weight: 600;
-  letter-spacing: 0.15cqw;
+  letter-spacing: 0.15vmin;
   opacity: 0.7;
 }
-.tc-btn.gas { right: 1.6cqw; bottom: 1.6cqw; border-color: rgba(25, 227, 217, 0.5); }
-.tc-btn.brake { right: 13.5cqw; bottom: 1.6cqw; }
-.tc-btn.drift { right: 13.5cqw; bottom: 13.5cqw; }
-.tc-btn.nitro { right: 1.6cqw; bottom: 13.5cqw; border-color: rgba(25, 227, 217, 0.5); color: var(--aqua); }
+.tc-btn.gas { right: calc(3vmin + env(safe-area-inset-right, 0px)); bottom: calc(3vmin + env(safe-area-inset-bottom, 0px)); border-color: rgba(25, 227, 217, 0.5); }
+.tc-btn.brake { right: calc(24.5vmin + env(safe-area-inset-right, 0px)); bottom: calc(3vmin + env(safe-area-inset-bottom, 0px)); }
+.tc-btn.drift { right: calc(24.5vmin + env(safe-area-inset-right, 0px)); bottom: calc(24.5vmin + env(safe-area-inset-bottom, 0px)); }
+.tc-btn.nitro { right: calc(3vmin + env(safe-area-inset-right, 0px)); bottom: calc(24.5vmin + env(safe-area-inset-bottom, 0px)); border-color: rgba(25, 227, 217, 0.5); color: var(--aqua); }
 .tc-btn.on {
   background: rgba(255, 90, 0, 0.6);
   border-color: var(--orange);
@@ -1003,32 +1011,14 @@ kbd {
 }
 
 /* ---------------- touch layout: keep thumbs off the instruments ---------------- */
-@media (pointer: coarse) {
-  #minimap {
-    left: 1.5cqw;
-    top: 23.5cqw;
-    bottom: auto;
-    width: 12cqw;
-    height: 12cqw;
-  }
-  #speedo {
-    left: 50%;
-    right: auto;
-    transform: translateX(-50%);
-    bottom: 1.0cqw;
-    width: 13cqw;
-    height: 13cqw;
-  }
-  #demo-tag { bottom: 15.5cqw; }
-}
-#stage:has(#touch.visible) #minimap {
+body:has(#touch.visible) #minimap {
   left: 1.5cqw;
   top: 23.5cqw;
   bottom: auto;
   width: 12cqw;
   height: 12cqw;
 }
-#stage:has(#touch.visible) #speedo {
+body:has(#touch.visible) #speedo {
   left: 50%;
   right: auto;
   transform: translateX(-50%);
@@ -1036,15 +1026,84 @@ kbd {
   width: 13cqw;
   height: 13cqw;
 }
-#stage:has(#touch.visible) #demo-tag { bottom: 15.5cqw; }
+body:has(#touch.visible) #demo-tag { bottom: 15.5cqw; }
+
+/* landscape touch: speedo top-right, below the time plate and above the buttons */
+body:has(#touch.visible):not(.portrait) #speedo {
+  left: auto;
+  right: 1.5cqw;
+  top: 21cqw;
+  bottom: auto;
+  transform: none;
+  width: 13cqw;
+  height: 13cqw;
+}
+
+/* portrait: instruments stay in their desktop bottom corners of the stage */
+body.portrait:has(#touch.visible) #minimap {
+  left: 1.5cqw;
+  top: auto;
+  bottom: 1.5cqw;
+  width: 15.5cqw;
+  height: 15.5cqw;
+}
+body.portrait:has(#touch.visible) #speedo {
+  left: auto;
+  right: 1.5cqw;
+  top: auto;
+  bottom: 1.0cqw;
+  transform: none;
+  width: 16cqw;
+  height: 16cqw;
+}
+body.portrait:has(#touch.visible) #demo-tag { bottom: 2.2cqw; }
+
+/* ---------------- portrait touch: controls live in the free area below the stage ---------------- */
+body.portrait #touch { top: var(--stage-h, 0px); }
+body.portrait .tc-steer {
+  left: calc(3vmin + env(safe-area-inset-left, 0px));
+  bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
+  width: calc(60vw + 2.5vmin);
+  height: 30vw;
+}
+body.portrait .tc-pad {
+  width: 30vw;
+  height: 30vw;
+}
+body.portrait .tc-btn {
+  width: 20vw;
+  height: 20vw;
+  font-size: max(11px, 3.4vmin);
+}
+body.portrait .tc-btn.gas {
+  right: calc(3vmin + env(safe-area-inset-right, 0px));
+  bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
+}
+body.portrait .tc-btn.brake {
+  right: calc(3vmin + 20vw + 2.5vmin + env(safe-area-inset-right, 0px));
+  bottom: calc(14vh + env(safe-area-inset-bottom, 0px));
+}
+body.portrait .tc-btn.nitro {
+  right: calc(3vmin + env(safe-area-inset-right, 0px));
+  bottom: calc(14vh + 20vw + 2.5vmin + env(safe-area-inset-bottom, 0px));
+}
+body.portrait .tc-btn.drift {
+  right: calc(3vmin + 20vw + 2.5vmin + env(safe-area-inset-right, 0px));
+  bottom: calc(14vh + 20vw + 2.5vmin + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---------------- coarse pointers: every interactive target is at least 44 px ---------------- */
+@media (pointer: coarse) {
+  .tool { min-width: 44px; min-height: 44px; }
+  .btn { min-height: 44px; }
+  select { min-height: 44px; }
+  .toggle { min-height: 44px; }
+  .tc-pad { min-width: 44px; min-height: 44px; }
+  .tc-btn { min-width: 44px; min-height: 44px; }
+}
 
 /* ---------------- portrait phones ---------------- */
 @media (orientation: portrait) and (pointer: coarse) and (max-width: 900px) {
-  #rotate-hint {
-    display: flex;
-    top: 0.6cqw;
-    bottom: auto;
-  }
   #hud-centre-top { top: 3.0cqw; }
 }
 
@@ -1053,7 +1112,7 @@ kbd {
   .menu-inner { gap: 1.4cqw; }
   .logo-miami, .logo-velocity { font-size: 9cqw; }
   .panel { padding: 1.6cqw 2cqw 1.8cqw; gap: 1.0cqw; }
-  .results-panel { width: 64cqw; }
+  .results-panel { width: max(560px, 64cqw); }
 }
 
 /* ---------------- reduced motion ---------------- */

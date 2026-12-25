@@ -1,11 +1,12 @@
 import * as THREE from 'three';
+import { smoothstep } from './util.js';
 
 const MAX_CARS = 12;
-const SMOKE_MAX = 700;
+const SMOKE_MAX = 900;
 const SPARK_MAX = 160;
 const CONFETTI_MAX = 200;
 const SPEEDLINE_MAX = 40;
-const SKID_QUADS = 2400;
+const SKID_QUADS = 8192;
 const SKID_VERTS = SKID_QUADS * 4;
 const FLAME_TIPS = 4;
 const FLAME_MAX = MAX_CARS * FLAME_TIPS;
@@ -108,17 +109,20 @@ varying vec2 vData;
 void main() {
 	float age = uTime - vData.y;
 	if (vData.y < 0.0 || age < 0.0 || age > 40.0) discard;
-	float fade = 1.0 - age / 40.0;
+	float fade = 1.0 - smoothstep(20.0, 40.0, age);
 	float edge = smoothstep(0.0, 0.18, vUv.x) * (1.0 - smoothstep(0.82, 1.0, vUv.x));
-	float a = vData.x * fade * edge * 0.85;
+	float a = min(vData.x, 1.0) * fade * edge * 0.6;
 	if (a < 0.003) discard;
-	vec3 col = vec3(0.03, 0.03, 0.035);
+	vec3 col = vec3(0.02);
 	gl_FragColor = vec4(col, a);
 	#include <fog_fragment>
 }
 `;
 
 const STREAK_VERT = /* glsl */`
+uniform float uRound;
+uniform float uDiscR;
+uniform float uHaloR;
 attribute vec3 aTip;
 attribute vec3 aDir;
 attribute float aLen;
@@ -129,6 +133,7 @@ varying vec2 vUv;
 varying float vIntensity;
 varying float vSeed;
 varying float vScreenX;
+varying float vRound;
 void main() {
 	vUv = vec2(position.x + 0.5, position.y + 0.5);
 	vIntensity = aIntensity;
@@ -143,6 +148,21 @@ void main() {
 	float sl = length(side);
 	if (sl < 1e-4) { side = vec3(1.0, 0.0, 0.0); } else { side /= sl; }
 	vec3 world = aTip + side * (position.x * aWidth) + dir * ((position.y + 0.5) * aLen);
+	// Camera-facing round component: when the streak points along the view
+	// direction it collapses to a line, so blend in a screen-aligned quad.
+	float align = abs(dot(dir, toCam));
+	float roundMix = uRound * smoothstep(0.72, 0.97, align);
+	vRound = roundMix;
+	if (roundMix > 0.001) {
+		vec3 fwd = -toCam;
+		vec3 upW = vec3(0.0, 1.0, 0.0);
+		vec3 rightW = cross(upW, fwd);
+		float rl = length(rightW);
+		if (rl < 1e-4) { rightW = vec3(1.0, 0.0, 0.0); } else { rightW /= rl; }
+		vec3 upW2 = cross(fwd, rightW);
+		vec3 roundOffset = (rightW * position.x + upW2 * position.y) * (2.0 * uHaloR);
+		world = mix(world, aTip + roundOffset, roundMix);
+	}
 	vec4 clip = projectionMatrix * viewMatrix * vec4(world, 1.0);
 	gl_Position = clip;
 	vScreenX = clip.x / max(clip.w, 0.0001);
@@ -151,24 +171,46 @@ void main() {
 
 const FLAME_FRAG = /* glsl */`
 uniform float uTime;
+uniform float uDiscR;
+uniform float uHaloR;
 varying vec2 vUv;
 varying float vIntensity;
 varying float vSeed;
+varying float vRound;
 void main() {
 	float y = vUv.y;
 	float x = vUv.x - 0.5;
 	float outerW = 0.5 * (1.0 - y * 0.85);
 	float outer = (1.0 - smoothstep(outerW * 0.3, outerW, abs(x))) * (1.0 - y);
 	float flick = 0.85 + 0.15 * sin(uTime * 40.0 + vSeed * 20.0 + y * 10.0);
-	vec3 outerCol = mix(vec3(1.0, 0.35, 0.05), vec3(0.5, 0.1, 0.9), y);
+	// saturated blue body fading into a violet tail
+	vec3 outerCol = mix(vec3(0.15, 0.45, 1.0), vec3(0.5, 0.1, 0.9), smoothstep(0.2, 1.0, y));
+	// white-blue core confined to the first 20 % of the flame
+	float coreMask = 1.0 - smoothstep(0.12, 0.2, y);
 	float coreW = 0.18 * (1.0 - y * 0.7);
-	float core = (1.0 - smoothstep(coreW * 0.2, coreW, abs(x))) * (1.0 - y * 0.9);
+	float core = (1.0 - smoothstep(coreW * 0.2, coreW, abs(x))) * (1.0 - y * 0.9) * coreMask;
 	float diamond = 0.5 + 0.5 * sin(y * 40.0 - uTime * 30.0);
 	diamond = pow(diamond, 3.0);
 	vec3 coreCol = mix(vec3(0.6, 0.8, 1.0), vec3(1.0), diamond);
 	vec3 col = outerCol * outer * 1.5 + coreCol * core * (2.0 + diamond * 3.0);
 	float a = (outer * 0.8 + core) * vIntensity * flick;
-	gl_FragColor = vec4(col * 6.0, a);
+	if (vRound > 0.001) {
+		// End-on view: a bright blue-white disc with a violet-blue halo.
+		vec2 c = vUv - 0.5;
+		float rr = length(c) * 2.0;
+		float discR = uDiscR / max(uHaloR, 0.0001);
+		float flick2 = 0.85 + 0.15 * sin(uTime * 35.0 + vSeed * 17.0);
+		float disc = 1.0 - smoothstep(discR * 0.82, discR * 1.05, rr);
+		float halo = 1.0 - smoothstep(discR * 0.9, 1.0, rr);
+		vec3 discCol = mix(vec3(0.75, 0.9, 1.0), vec3(1.0), 1.0 - smoothstep(0.0, discR, rr));
+		vec3 haloCol = mix(vec3(0.2, 0.45, 1.0), vec3(0.5, 0.1, 0.9), smoothstep(discR, 1.0, rr));
+		vec3 rcol = discCol * disc * 3.0 + haloCol * halo * 1.2;
+		float ra = (disc * 0.95 + halo * 0.5) * vIntensity * flick2;
+		col = mix(col, rcol, vRound);
+		a = mix(a, ra, vRound);
+	}
+	// ~35 % of the previous HDR output so the four flames stay slender
+	gl_FragColor = vec4(col * 2.1, a);
 }
 `;
 
@@ -275,6 +317,9 @@ export function createFx(ctx) {
 	const smSize1 = new Float32Array(SMOKE_MAX);
 	const smAlpha0 = new Float32Array(SMOKE_MAX);
 	const smRotVel = new Float32Array(SMOKE_MAX);
+	const smDrag = new Float32Array(SMOKE_MAX);
+	const smAttack = new Float32Array(SMOKE_MAX);
+	const smSqrt = new Uint8Array(SMOKE_MAX);
 
 	// ---- sparks simulation ----
 	const spActive = new Uint8Array(SPARK_MAX);
@@ -446,7 +491,7 @@ export function createFx(ctx) {
 	}
 
 	const flameMat = new THREE.ShaderMaterial({
-		uniforms: { uTime: { value: 0 } },
+		uniforms: { uTime: { value: 0 }, uRound: { value: 1 }, uDiscR: { value: 0.08 }, uHaloR: { value: 0.15 } },
 		vertexShader: STREAK_VERT,
 		fragmentShader: FLAME_FRAG,
 		transparent: true,
@@ -457,7 +502,7 @@ export function createFx(ctx) {
 	const flames = makeStreakSystem(FLAME_MAX, flameMat, 12);
 
 	const sparkMat = new THREE.ShaderMaterial({
-		uniforms: { uTime: { value: 0 } },
+		uniforms: { uTime: { value: 0 }, uRound: { value: 0 }, uDiscR: { value: 0.08 }, uHaloR: { value: 0.15 } },
 		vertexShader: STREAK_VERT,
 		fragmentShader: SPARK_FRAG,
 		transparent: true,
@@ -468,7 +513,7 @@ export function createFx(ctx) {
 	const sparks = makeStreakSystem(SPARK_MAX, sparkMat, 13);
 
 	const speedMat = new THREE.ShaderMaterial({
-		uniforms: { uTime: { value: 0 } },
+		uniforms: { uTime: { value: 0 }, uRound: { value: 0 }, uDiscR: { value: 0.08 }, uHaloR: { value: 0.15 } },
 		vertexShader: STREAK_VERT,
 		fragmentShader: SPEED_FRAG,
 		transparent: true,
@@ -554,8 +599,8 @@ export function createFx(ctx) {
 	scene.add(shadowMesh);
 
 	// ---- heat glow light (player only) ----
-	const heatLight = new THREE.PointLight(0x88bbff, 0, 8, 2);
-	heatLight.position.set(0, 0.7, 0);
+	const heatLight = new THREE.PointLight(0x88bbff, 0, 5, 2);
+	heatLight.position.set(0, 0.35, 0);
 	scene.add(heatLight);
 
 	// ---- helpers ----
@@ -605,7 +650,7 @@ export function createFx(ctx) {
 		return _proj;
 	}
 
-	function spawnSmoke(x, y, z, vx, vy, vz, tr, tg, tb, size0, size1, life0, life1, alphaPeak) {
+	function spawnSmoke(x, y, z, vx, vy, vz, tr, tg, tb, size0, size1, life0, life1, alphaPeak, dragH = 1.2, attack = 0, sqrtGrowth = 0) {
 		const i = smokeCursor;
 		smokeCursor = (smokeCursor + 1) % SMOKE_MAX;
 		smActive[i] = 1;
@@ -615,6 +660,9 @@ export function createFx(ctx) {
 		smMaxLife[i] = life0 + rng() * (life1 - life0);
 		smSize0[i] = size0; smSize1[i] = size1;
 		smAlpha0[i] = alphaPeak;
+		smDrag[i] = dragH;
+		smAttack[i] = attack;
+		smSqrt[i] = sqrtGrowth;
 		smRotVel[i] = (rng() - 0.5) * 1.5;
 		smokeSeedAttr.array[i] = rng();
 		smokeTintAttr.array[i * 3] = tr;
@@ -626,7 +674,7 @@ export function createFx(ctx) {
 	function emitSkidQuad(wi, cx, cz, sinH, cosH, intensity) {
 		const px = wheelPrevX[wi], pz = wheelPrevZ[wi];
 		const rx = -cosH, rz = sinH;
-		const hw = 0.11;
+		const hw = 0.12;
 		const q = skidCursor;
 		skidCursor = (q + 1) % SKID_QUADS;
 		const o = q * 12;
@@ -663,7 +711,10 @@ export function createFx(ctx) {
 		}
 	}
 
-	function updateSmoke(dt) {
+	function updateSmoke(dt, camera) {
+		const camX = camera.matrixWorld.elements[12];
+		const camY = camera.matrixWorld.elements[13];
+		const camZ = camera.matrixWorld.elements[14];
 		for (let i = 0; i < SMOKE_MAX; i++) {
 			if (!smActive[i]) { smokeAlphaAttr.array[i] = 0; continue; }
 			smLife[i] += dt;
@@ -673,14 +724,21 @@ export function createFx(ctx) {
 			smVx[i] += Math.sin(time * 2.3 + s * 17.0) * 0.8 * dt;
 			smVz[i] += Math.cos(time * 1.9 + s * 23.0) * 0.8 * dt;
 			smVy[i] += 0.6 * dt;
-			const drag = 1 - 1.2 * dt;
-			smVx[i] *= drag; smVy[i] *= drag; smVz[i] *= drag;
+			const dragH = Math.max(0, 1 - smDrag[i] * dt);
+			const dragV = Math.max(0, 1 - 1.2 * dt);
+			smVx[i] *= dragH; smVz[i] *= dragH; smVy[i] *= dragV;
 			smPx[i] += smVx[i] * dt; smPy[i] += smVy[i] * dt; smPz[i] += smVz[i] * dt;
-			const size = smSize0[i] + (smSize1[i] - smSize0[i]) * t;
+			const g = smSqrt[i] ? Math.sqrt(t) : t;
+			const size = smSize0[i] + (smSize1[i] - smSize0[i]) * g;
 			smokeScaleAttr.array[i * 2] = size;
 			smokeScaleAttr.array[i * 2 + 1] = size;
-			const env = (1 - t) * Math.min(1, t * 8);
-			smokeAlphaAttr.array[i] = smAlpha0[i] * env;
+			const attack = smAttack[i];
+			const ramp = attack > 0 ? Math.min(1, smLife[i] / attack) : Math.min(1, t * 8);
+			const env = (1 - t) * ramp;
+			const dx = smPx[i] - camX, dy = smPy[i] - camY, dz = smPz[i] - camZ;
+			const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+			const camFade = smoothstep(0.8, 2.2, dist);
+			smokeAlphaAttr.array[i] = smAlpha0[i] * env * camFade;
 			smokeRotAttr.array[i] += smRotVel[i] * dt;
 			smokeOffsetAttr.array[i * 3] = smPx[i];
 			smokeOffsetAttr.array[i * 3 + 1] = smPy[i];
@@ -838,7 +896,10 @@ export function createFx(ctx) {
 		time = 0;
 		smokeCursor = 0; sparkCursor = 0; confettiCursor = 0; skidCursor = 0;
 		skidDirty = false;
-		for (let i = 0; i < SMOKE_MAX; i++) { smActive[i] = 0; smokeAlphaAttr.array[i] = 0; }
+		for (let i = 0; i < SMOKE_MAX; i++) {
+			smActive[i] = 0; smokeAlphaAttr.array[i] = 0;
+			smDrag[i] = 1.2; smAttack[i] = 0; smSqrt[i] = 0;
+		}
 		for (let i = 0; i < SPARK_MAX; i++) { spActive[i] = 0; sparks.intensity.array[i] = 0; }
 		for (let i = 0; i < CONFETTI_MAX; i++) { cfActive[i] = 0; cfData.array[i * 3 + 2] = 0; }
 		for (let i = 0; i < SKID_QUADS; i++) {
@@ -883,7 +944,7 @@ export function createFx(ctx) {
 		sparkMat.uniforms.uTime.value = time;
 		speedMat.uniforms.uTime.value = time;
 
-		updateSmoke(dt);
+		updateSmoke(dt, camera);
 		updateSparks(dt);
 		updateConfetti(dt);
 
@@ -912,9 +973,14 @@ export function createFx(ctx) {
 				const wy = 0.05;
 				const wi = ci * 2 + w;
 				const skid = car.skid;
-				if (skid > 0.25 && car.speed > 2) {
+				const slip = car.slip || 0;
+				const absSlip = slip < 0 ? -slip : slip;
+				// A drift is a high slip angle or a hard skid at speed: both the
+				// smoke plume and the skid marks key off this.
+				const drifting = (absSlip > 0.10 || skid > 0.3) && car.speed > 8;
+				if ((skid > 0.25 || drifting) && car.speed > 2) {
 					if (wheelActive[wi]) {
-						emitSkidQuad(wi, wx, wz, sinH, cosH, skid);
+						emitSkidQuad(wi, wx, wz, sinH, cosH, drifting ? 1 : Math.min(1, skid));
 					} else {
 						wheelActive[wi] = 1;
 					}
@@ -923,8 +989,18 @@ export function createFx(ctx) {
 					wheelActive[wi] = 0;
 				}
 				let rate = 0;
-				if (skid > 0.25) rate += (skid - 0.25) * 40;
-				if (car.throttle > 0.6 && car.speed < 8 && car.gear <= 2) rate += 20;
+				let driftPlume = false;
+				if (drifting) {
+					// Thick white-grey plume: 55 particles/s per rear wheel, scaled
+					// by slip angle so gentle slides still leave a trail.
+					driftPlume = true;
+					rate += 55 * Math.min(1, Math.max(0.4, absSlip / 0.35));
+				} else {
+					// launch wheelspin (low speed, full throttle) spawns 40 % less skid smoke
+					const launchSpin = car.speed < 8 && car.throttle > 0.6;
+					if (skid > 0.25) rate += (skid - 0.25) * 40 * (launchSpin ? 0.6 : 1.0);
+					if (car.throttle > 0.6 && car.speed < 8 && car.gear <= 2) rate += 20;
+				}
 				if (ad > 8.9 && car.speed > 3) rate += (ad - 8.9) * 8;
 				if (rate > 0) {
 					wheelEmitAcc[wi] += rate * dt;
@@ -933,12 +1009,24 @@ export function createFx(ctx) {
 						const dust = ad > 8.9 && rng() < 0.6;
 						if (dust) {
 							spawnSmoke(wx, wy + 0.1, wz,
-								car.vx * 0.2 + (rng() - 0.5) * 2, 1.0 + rng() * 1.5, car.vz * 0.2 + (rng() - 0.5) * 2,
-								0.75, 0.62, 0.42, 0.8, 3.0, 0.6, 1.2, 0.3);
+								car.vx * 0.2 - sinH * 2.0 + (rng() - 0.5) * 2, 0.4 + (rng() - 0.5) * 0.2, car.vz * 0.2 - cosH * 2.0 + (rng() - 0.5) * 2,
+								0.75, 0.62, 0.42, 0.8, 2.25, 0.6, 1.2, 0.15, 1.2, 0, 0);
+						} else if (driftPlume) {
+							// Drift smoke: inherits 88 % of the car velocity so the
+							// plume stays between the car and the chase camera, with
+							// a sideways outward kick and a fast attack/growth curve.
+							const side = rng() < 0.5 ? -1 : 1;
+							const out = 1.5 + rng() * 1.5;
+							const rx = -cosH, rz = sinH;
+							spawnSmoke(wx, wy + 0.1, wz,
+								car.vx * 0.88 + rx * side * out + (rng() - 0.5) * 0.6,
+								0.8 + (rng() - 0.5) * 0.2,
+								car.vz * 0.88 + rz * side * out + (rng() - 0.5) * 0.6,
+								0.95, 0.95, 0.97, 0.55, 3.4, 0.7, 1.2, 0.38, 1.6, 0.04, 1);
 						} else {
 							spawnSmoke(wx, wy + 0.1, wz,
-								car.vx * 0.2 + (rng() - 0.5) * 2, 1.2 + rng() * 1.5, car.vz * 0.2 + (rng() - 0.5) * 2,
-								0.85, 0.85, 0.9, 0.5, 4.0, 0.9, 1.8, 0.42);
+								car.vx * 0.2 - sinH * 2.0 + (rng() - 0.5) * 2, 0.4 + (rng() - 0.5) * 0.2, car.vz * 0.2 - cosH * 2.0 + (rng() - 0.5) * 2,
+								0.85, 0.85, 0.9, 0.5, 3.0, 0.9, 1.8, 0.21, 1.2, 0, 0);
 						}
 					}
 				} else {
@@ -963,8 +1051,8 @@ export function createFx(ctx) {
 				flames.dir.array[idx * 3 + 2] = -cosH;
 				const seed = flameSeeds[idx];
 				const flick = 0.8 + 0.2 * Math.sin(time * 30 + seed * 10);
-				flames.len.array[idx] = (0.5 + 0.6 * flameI) * flick;
-				flames.width.array[idx] = 0.22 + 0.16 * flameI;
+				flames.len.array[idx] = (0.35 + 0.45 * flameI) * flick;
+				flames.width.array[idx] = 0.085 + 0.035 * flameI;
 				flames.intensity.array[idx] = flameI;
 				flames.seed.array[idx] = seed;
 			}
@@ -1005,10 +1093,12 @@ export function createFx(ctx) {
 		if (n > 0) {
 			const car = cars[0];
 			const sinH = Math.sin(car.h), cosH = Math.cos(car.h);
-			heatLight.position.set(car.x + TIP_LZ * sinH, 0.05 + TIP_LY, car.z + TIP_LZ * cosH);
+			// 1.6 m behind the bumper, close to the road: only the tarmac catches the blue
+			const back = TIP_LZ - 1.6;
+			heatLight.position.set(car.x + back * sinH, 0.35, car.z + back * cosH);
 			let li = 0;
-			if (car.boosting) li = 25;
-			else if (backfireTimer[0] > 0) li = 12 * (backfireTimer[0] / 0.18);
+			if (car.boosting) li = 2.0;
+			else if (backfireTimer[0] > 0) li = 4.8 * (backfireTimer[0] / 0.18);
 			heatLight.intensity = li;
 		}
 

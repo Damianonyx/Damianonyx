@@ -38,7 +38,6 @@ const MAX_INTERNAL_W = 1920;
 const MAX_INTERNAL_H = 1080;
 const SNAPSHOT_CHUNK_SIZE = 600;      // 10 s at 60 Hz
 const REPLAY_MIN_SNAPSHOTS = 120;     // 2 s
-const COUNTDOWN_TIME = 3.6;
 
 // ---------------------------------------------------------------------------
 // globals
@@ -97,7 +96,6 @@ let currentInput = null;
 let zeroInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false, respawn: false };
 
 let hitFlash = 0;
-let wrongWaySent = false;
 let raceFinishHandled = false;
 let demoResultsShown = false;
 
@@ -121,24 +119,14 @@ let snapshotCurrentCount = 0;
 let replayData = null;
 let replayTime = 0;
 let replayPlaying = false;
+let replayAutoCam = false;
+let replayCamTimer = 0;
+let goTime = null;
+let snapshotTimes = [];
 
 let quality = { level: 2, shadow: 2048, density: 1 };
 let settings = { difficulty: 1, quality: 'auto', music: true, sound: true };
 let bestLap = 0;
-
-const hudRace = {
-  racers: [], player: null, laps: 3, time: 0, timeLimit: 210,
-  countdown: -1, state: 'countdown', bestLap: 0, checkpointIndex: 0, timeLeft: 0
-};
-const hudRacers = [];
-for (let i = 0; i < 5; i++) {
-  hudRacers.push({
-    x: 0, z: 0, h: 0, color: '#ffffff', name: '', isPlayer: false,
-    position: 1, progress: 0, lap: 0, s: 0, d: 0, speed: 0, rpm: 0, gear: 1,
-    nitro: 0, checkpoint: 0, finished: false, finishTime: 0, bestLap: 0, gap: 0, gapToLeader: 0
-  });
-}
-hudRace.racers = hudRacers;
 
 // ---------------------------------------------------------------------------
 // small helpers
@@ -195,6 +183,34 @@ function hidePause() {
 function showResultsOverlay() {
   const el = document.getElementById('results');
   if (el) el.classList.remove('hidden');
+}
+
+// ---------------------------------------------------------------------------
+// stage / body state classes
+// ---------------------------------------------------------------------------
+const MODE_NAMES = ['menu', 'race', 'demo', 'replay'];
+
+function isCoarsePointer() {
+  try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+}
+
+// Keeps #stage and document.body in sync with the current mode and with the
+// presence of a blocking overlay (menu, pause, results). #touch lives outside
+// #stage, hence the body classes.
+function setStageClasses() {
+  if (!stage) stage = document.getElementById('stage');
+  const overlayOpen = mode === 'menu' || overlay === 'paused' || overlay === 'results';
+  const modeClass = 'mode-' + mode;
+  const targets = [stage, document.body];
+  for (let i = 0; i < targets.length; i++) {
+    const el = targets[i];
+    if (!el || !el.classList) continue;
+    el.classList.toggle('overlay-open', overlayOpen);
+    for (let j = 0; j < MODE_NAMES.length; j++) {
+      const c = 'mode-' + MODE_NAMES[j];
+      el.classList.toggle(c, c === modeClass);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -446,15 +462,26 @@ function layout() {
   }
   stageW = Math.max(2, w);
   stageH = Math.max(2, h);
+  // Portrait phones: the 16:9 stage sits at the very top (below the notch) so
+  // the touch controls can use the free space underneath it.
+  const portrait = winH > winW * 1.15 && isCoarsePointer();
+  document.body.classList.toggle('portrait', portrait);
+  document.body.style.setProperty('--stage-h', stageH + 'px');
   stage.style.position = 'absolute';
   stage.style.width = stageW + 'px';
   stage.style.height = stageH + 'px';
-  stage.style.left = ((winW - stageW) / 2) + 'px';
-  stage.style.top = ((winH - stageH) / 2) + 'px';
+  if (portrait) {
+    stage.style.left = '0px';
+    stage.style.top = 'env(safe-area-inset-top, 0px)';
+  } else {
+    stage.style.left = ((winW - stageW) / 2) + 'px';
+    stage.style.top = ((winH - stageH) / 2) + 'px';
+  }
   stage.style.transform = 'none';
   stage.style.setProperty('--u', (stageW / 1920) + 'px');
   dpr = window.devicePixelRatio || 1;
   applySize();
+  setStageClasses();
 }
 
 function applySize() {
@@ -556,8 +583,8 @@ function initCarModels() {
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
     const model = createCar({
-      color: c.spec.color,
-      number: c.spec.number,
+      color: c.color,
+      number: c.number,
       isPlayer: i === 0,
       tex: tex,
       envIntensity: i === 0 ? 1.0 : 0.6
@@ -640,6 +667,8 @@ function resetRecording() {
   snapshotCurrentCount = 0;
   snapshotCounter = 0;
   replayCount = 0;
+  snapshotTimes = [];
+  goTime = null;
   snapshotStride = race ? race.STRIDE : 0;
   recordSnapshot();
 }
@@ -655,16 +684,35 @@ function recordSnapshot() {
   race.snapshot(snapshotCurrent, offset);
   snapshotCurrentCount++;
   replayCount++;
+  snapshotTimes.push(race.time);
 }
 
 function finalizeRecording() {
   recording = false;
+  let startIndex = 0;
+  let count = replayCount;
+  // Trim a race replay to the interesting part: from 2 s before the 'go'
+  // signal to 3 s after the player crosses the line. Demos (and races without
+  // a finish) keep the whole buffer.
+  if (race && race.mode === 'race' && goTime != null && race.player &&
+      race.player.finishTime != null && snapshotTimes.length > 1) {
+    const wantStart = goTime - 2;
+    const wantEnd = race.player.finishTime + 3;
+    const last = snapshotTimes.length - 1;
+    let si = 0;
+    while (si < last && snapshotTimes[si] < wantStart) si++;
+    let ei = last;
+    while (ei > si && snapshotTimes[ei] > wantEnd) ei--;
+    startIndex = si;
+    count = Math.max(2, ei - si + 1);
+  }
   replayData = {
     chunks: snapshotChunks,
     stride: snapshotStride,
-    count: replayCount,
+    count: count,
     chunkSize: SNAPSHOT_CHUNK_SIZE,
-    race: race
+    race: race,
+    startIndex: startIndex
   };
 }
 
@@ -681,7 +729,6 @@ function resetForRace() {
   accumulator = 0;
   simTime = 0;
   hitFlash = 0;
-  wrongWaySent = false;
   raceFinishHandled = false;
   demoResultsShown = false;
   replayTime = 0;
@@ -705,8 +752,8 @@ function startRace(difficulty) {
   cameraModeIndex = 0;
   if (chaseCam) chaseCam.reset(race.player);
   if (typeof setStartLights === 'function') setStartLights(3, false);
-  updateHudRace();
   updateCarMeshes(1, 0);
+  setStageClasses();
 }
 
 function startDemo() {
@@ -725,8 +772,8 @@ function startDemo() {
   cameraModeIndex = 0;
   if (chaseCam) chaseCam.reset(race.player);
   if (typeof setStartLights === 'function') setStartLights(3, false);
-  updateHudRace();
   updateCarMeshes(1, 0);
+  setStageClasses();
 }
 
 function startReplay() {
@@ -740,6 +787,8 @@ function startReplay() {
   race = replayData.race;
   replayTime = 0;
   replayPlaying = true;
+  replayAutoCam = true;
+  replayCamTimer = 0;
   hideMenu();
   hideResults();
   hidePause();
@@ -749,20 +798,21 @@ function startReplay() {
   cameraModeIndex = 0;
   if (chaseCam) chaseCam.reset(race.player);
   if (typeof setStartLights === 'function') setStartLights(0, false);
-  updateHudRace();
   updateCarMeshes(1, 0);
+  setStageClasses();
 }
 
 function restart() {
   if (mode === 'race') startRace(settings.difficulty);
   else if (mode === 'demo') startDemo();
-  else if (mode === 'replay') startReplay();
+  else if (mode === 'replay') startRace(settings.difficulty);
   else startRace(settings.difficulty);
 }
 
-function showMenu() {
-  mode = 'menu';
-  overlay = null;
+// (Re)creates the attract-mode background race. Shared by showMenu() and by the
+// menu loop, which restarts the demo when it gets old — without touching the
+// menu DOM.
+function resetMenuDemo() {
   race = new Race({ mode: 'demo' });
   recording = false;
   initCarPrevState();
@@ -771,12 +821,18 @@ function showMenu() {
   if (hud) { hud.reset(race); hud.show(false); }
   cameraMode = 'orbit';
   cameraModeIndex = 3;
+  if (typeof setStartLights === 'function') setStartLights(0, false);
+  updateCarMeshes(1, 0);
+}
+
+function showMenu() {
+  mode = 'menu';
+  overlay = null;
+  resetMenuDemo();
   hideResults();
   hidePause();
   showMenuOverlay();
-  if (typeof setStartLights === 'function') setStartLights(0, false);
-  updateHudRace();
-  updateCarMeshes(1, 0);
+  setStageClasses();
 }
 
 function pauseGame() {
@@ -785,6 +841,7 @@ function pauseGame() {
   const el = document.getElementById('pause');
   if (el) el.classList.remove('hidden');
   if (audio) audio.suspend();
+  setStageClasses();
 }
 
 function resumeGame() {
@@ -792,7 +849,9 @@ function resumeGame() {
   overlay = null;
   hidePause();
   if (audio) audio.resume();
-  lastTime = performance.now();
+  // First frame after the pause must not integrate a stale timestamp.
+  lastTime = 0;
+  setStageClasses();
 }
 
 function togglePause() {
@@ -805,6 +864,8 @@ function cycleCamera() {
   if (mode === 'demo') return;
   cameraModeIndex = (cameraModeIndex + 1) % cameraModes.length;
   cameraMode = cameraModes[cameraModeIndex];
+  // A manual camera choice overrides the automatic replay director.
+  if (mode === 'replay') replayAutoCam = false;
 }
 
 function toggleMute() {
@@ -856,7 +917,7 @@ function showRaceResults() {
   setButtonText('btn-replay', 'Replay');
   setButtonText('btn-results-menu', 'Menu');
   if (hud) {
-    hud._race = hudRace;
+    hud._race = race;
     hud.event({
       type: 'finish',
       place: race.player.place,
@@ -868,6 +929,7 @@ function showRaceResults() {
     bestLap = race.player.bestLap;
     saveBestLap();
   }
+  setStageClasses();
 }
 
 function showDemoResults() {
@@ -879,14 +941,16 @@ function showDemoResults() {
   setButtonText('btn-replay', 'Watch again');
   setButtonText('btn-results-menu', 'Menu');
   if (hud) {
-    hud._race = hudRace;
-    hud.event({
-      type: 'finish',
+    // hud.event('finish') only shows a message in demo mode; fill the panel
+    // directly from race.standings() instead.
+    hud._race = race;
+    hud._isDemo = true;
+    hud._showResults({
       place: race.player.place,
-      time: race.player.finishTime || race.raceTime,
-      best: race.player.bestLap
+      time: race.player.finishTime || race.raceTime
     });
   }
+  setStageClasses();
 }
 
 function showReplayResults() {
@@ -897,58 +961,60 @@ function showReplayResults() {
   setButtonText('btn-replay', 'Replay');
   setButtonText('btn-results-menu', 'Menu');
   if (hud) {
-    hud._race = hudRace;
-    hud.event({
-      type: 'finish',
+    // Fill the panel directly: a replay is not a demo, so clear the flags the
+    // per-frame hud.update() would otherwise have left set.
+    hud._race = race;
+    hud._isDemo = false;
+    hud._isReplay = false;
+    hud._showResults({
       place: race.player.place,
-      time: race.player.finishTime || race.raceTime,
-      best: race.player.bestLap
+      time: race.player.finishTime || race.raceTime
     });
   }
+  setStageClasses();
 }
 
 // ---------------------------------------------------------------------------
 // events
 // ---------------------------------------------------------------------------
-function mapEventToHud(e) {
-  switch (e.type) {
-    case 'count': return { type: 'countdown', n: e.n };
-    case 'go': return { type: 'go' };
-    case 'checkpoint': return { type: 'checkpoint', time: e.bonus };
-    case 'lap': return { type: 'lap', lap: e.lap, laps: race ? race.laps : 3 };
-    case 'finallap': return { type: 'finalLap' };
-    case 'overtake': return { type: 'overtake' };
-    case 'drift': return { type: 'drift', score: e.score };
-    case 'boost': return { type: 'nitro' };
-    case 'wrongway': return { type: 'wrongWay', on: true };
-    default: return null;
-  }
-}
-
 function handleEvent(e) {
   if (!e || !e.type) return;
-  const he = mapEventToHud(e);
-  if (he && hud) hud.event(he);
+  // The HUD reads the Race instance directly and understands the raw race
+  // events. In demo mode a 'finish' event only shows the "WINNER!" message;
+  // the results panel is opened explicitly by showDemoResults().
+  if (hud) hud.event(e);
   if (audio) audio.event(e);
   switch (e.type) {
     case 'hit': {
+      const p = race ? race.player : null;
+      if (!p) break;
+      // Only react to hits that involve the player or happen close to it:
+      // sparks for nearby cars, camera shake and the red flash for the player.
+      const isPlayer = e.car === undefined || e.car === p;
+      let near = isPlayer;
+      if (!near && typeof e.x === 'number' && typeof e.z === 'number') {
+        const dx = e.x - p.x;
+        const dz = e.z - p.z;
+        near = dx * dx + dz * dz <= 625; // 25 m
+      }
+      if (!near) break;
       const force = clamp(e.force || 0, 0, 1);
-      if (chaseCam) chaseCam.addShake(force * 0.6);
       if (fx) fx.burst('sparks', e.x || 0, 0.5, e.z || 0, force || 1);
-      hitFlash = Math.max(hitFlash, force);
+      if (isPlayer) {
+        if (chaseCam) chaseCam.addShake(force * 0.6);
+        hitFlash = Math.max(hitFlash, force);
+      }
       break;
     }
     case 'finish':
       if (fx && race) fx.burst('confetti', race.player.x, 1, race.player.z, 1);
       break;
     case 'go':
+      if (race) goTime = race.time;
       if (typeof setStartLights === 'function') setStartLights(0, true);
       break;
     case 'count':
       if (typeof setStartLights === 'function') setStartLights(3, false);
-      break;
-    case 'wrongway':
-      wrongWaySent = true;
       break;
     default:
       break;
@@ -976,38 +1042,6 @@ function stepSimOnce(inp) {
 // ---------------------------------------------------------------------------
 // per-frame update
 // ---------------------------------------------------------------------------
-function updateHudRace() {
-  if (!race) return;
-  const cars = race.cars;
-  const n = cars.length;
-  let maxProg = -Infinity;
-  for (let i = 0; i < n; i++) {
-    if (cars[i].progress > maxProg) maxProg = cars[i].progress;
-  }
-  for (let i = 0; i < n; i++) {
-    const c = cars[i];
-    const r = hudRacers[i];
-    if (!r) continue;
-    r.x = c.x; r.z = c.z; r.h = c.h;
-    r.color = c.spec.color; r.name = c.spec.name; r.isPlayer = i === 0;
-    r.position = c.place; r.progress = c.progress; r.lap = c.lap; r.s = c.s; r.d = c.d;
-    r.speed = c.speed; r.rpm = c.rpm; r.gear = c.gear; r.nitro = c.nitro;
-    r.checkpoint = c.nextCp; r.finished = c.finished; r.finishTime = c.finishTime;
-    r.bestLap = c.bestLap;
-    r.gap = i === 0 ? 0 : (maxProg - c.progress) / Math.max(c.u, 12);
-    r.gapToLeader = r.gap;
-  }
-  hudRace.player = hudRacers[0];
-  hudRace.laps = race.laps;
-  hudRace.time = race.raceTime;
-  hudRace.timeLimit = race.raceTime + race.clock;
-  hudRace.countdown = race.state === 'countdown' ? Math.max(0, COUNTDOWN_TIME - race.time) : -1;
-  hudRace.state = race.state;
-  hudRace.bestLap = race.player.bestLap;
-  hudRace.checkpointIndex = race.player.nextCp;
-  hudRace.timeLeft = race.clock;
-}
-
 function updateWorld(dt) {
   if (!race) return;
   const p = race.player;
@@ -1026,17 +1060,36 @@ function updateWorld(dt) {
 function updateReplay(dt) {
   if (!replayData || !race) return;
   replayTime += dt;
-  const duration = (replayData.count - 1) / 60;
+  const start = replayData.startIndex || 0;
+  const count = replayData.count;
+  const duration = (count - 1) / 60;
   if (replayTime >= duration) {
     replayTime = duration;
     replayPlaying = false;
     showReplayResults();
     return;
   }
-  const idx = Math.floor(replayTime * 60);
-  const t = replayTime * 60 - idx;
-  const a = getSnapshot(idx);
-  const b = getSnapshot(Math.min(idx + 1, replayData.count - 1));
+  // Automatic director: 12 s of chase, then 7 s of TV, alternating, until the
+  // player takes over with the camera button.
+  if (replayAutoCam) {
+    replayCamTimer += dt;
+    const limit = cameraMode === 'tv' ? 7 : 12;
+    if (replayCamTimer >= limit) {
+      replayCamTimer = 0;
+      if (cameraMode === 'tv') {
+        cameraMode = 'chase';
+        cameraModeIndex = 0;
+      } else {
+        cameraMode = 'tv';
+        cameraModeIndex = 2;
+      }
+    }
+  }
+  const f = replayTime * 60;
+  const i0 = Math.floor(f);
+  const t = f - i0;
+  const a = getSnapshot(start + i0);
+  const b = getSnapshot(Math.min(start + i0 + 1, start + count - 1));
   Race.applySnapshot(race, a.arr, a.offset, b.arr, b.offset, t);
 }
 
@@ -1089,7 +1142,7 @@ function activeAudio() {
 
 function fadeValue() {
   if (mode === 'demo' && race) {
-    if (demoResultsShown) return 1;
+    if (demoResultsShown) return 0.55;
     if (race.time < 0.5) return 1 - race.time / 0.5;
     if (race.time > DEMO_LENGTH - 0.5) return clamp((race.time - (DEMO_LENGTH - 0.5)) / 0.5, 0, 1);
   }
@@ -1109,12 +1162,11 @@ function getPostParams() {
 
 function updateVisuals(dt, alpha) {
   if (!race) return;
-  updateHudRace();
   updateCarMeshes(alpha, dt);
   updateWorld(dt);
   if (fx) fx.update(dt, race, camera);
-  if (chaseCam) chaseCam.update(dt, race.player, { mode: cameraMode });
-  if (hud) hud.update(hudRace, dt, { demo: mode === 'demo', replay: mode === 'replay' });
+  if (chaseCam) chaseCam.update(dt, race.player, { mode: cameraMode, menu: mode === 'menu' });
+  if (hud) hud.update(race, dt, { demo: mode === 'demo', replay: mode === 'replay' });
   if (audio) audio.update(dt, race, camera, activeAudio());
   if (UNI && UNI.uTime) UNI.uTime.value = renderTime;
   hitFlash = damp(hitFlash, 0, 6, dt);
@@ -1133,10 +1185,6 @@ function update(dt) {
       raceFinishHandled = true;
       showRaceResults();
     }
-  }
-  if (race.player && !race.player.wrongWay && wrongWaySent) {
-    if (hud) hud.event({ type: 'wrongWay', on: false });
-    wrongWaySent = false;
   }
   const alpha = mode === 'replay' ? 1 : accumulator / SIM_DT;
   updateVisuals(dt, alpha);
@@ -1167,7 +1215,10 @@ function draw() {
 function loop(now) {
   rafId = requestAnimationFrame(loop);
   if (!running) return;
-  const dt = Math.min(MAX_FRAME_DT, (now - lastTime) / 1000 || 0);
+  // rAF timestamps can be older than a performance.now() stored during a long
+  // blocking load, so dt must never go negative: exp(-k*dt) would explode.
+  let dt = 0;
+  if (lastTime !== 0) dt = Math.max(0, Math.min(MAX_FRAME_DT, (now - lastTime) / 1000 || 0));
   lastTime = now;
 
   if (overlay === 'paused' || overlay === 'results') {
@@ -1292,6 +1343,13 @@ function wireUI() {
   // canvas / the demo tag. input.js only emits a generic 'any' action, which
   // must not be able to kill the demo (F, M, C, P, R, toolbar clicks...).
   const leaveDemo = (e) => {
+    // Skipping a replay: jump straight to the results panel.
+    if (mode === 'replay' && overlay === null) {
+      if (e && e.preventDefault) e.preventDefault();
+      replayPlaying = false;
+      showReplayResults();
+      return;
+    }
     if (mode !== 'demo' || overlay !== null) return;
     if (!race || race.time < 1) return;
     if (e && e.preventDefault) e.preventDefault();
@@ -1348,7 +1406,7 @@ function stop() {
 function resumeLoop() {
   if (!running) {
     running = true;
-    lastTime = performance.now();
+    lastTime = 0;
     rafId = requestAnimationFrame(loop);
   }
 }
@@ -1428,7 +1486,7 @@ async function init() {
     };
 
     running = true;
-    lastTime = performance.now();
+    lastTime = 0;
     rafId = requestAnimationFrame(loop);
 
     const hash = location.hash;

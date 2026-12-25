@@ -1,17 +1,26 @@
 import * as THREE from 'three';
-import { clamp, damp, smoothstep, wrapAngle } from './util.js';
+import { clamp, damp, lerp, smoothstep, wrapAngle } from './util.js';
 import { TRACK } from './track.js';
 
 const DEG = Math.PI / 180;
 
-const BASE_FOV = 58;
-const BASE_DIST = 5.4;
-const BASE_HEIGHT = 1.75;
-const LOOK_AHEAD = 7.0;
-const LOOK_HEIGHT = 0.95;
-const MAX_DRIFT_YAW = 20 * DEG;
-const MAX_ROLL = 2.2 * DEG;
+const BASE_FOV = 56;             // vertical fov at standstill (deg)
+const BASE_DIST = 6.1;           // chase distance behind the car (m)
+const BASE_HEIGHT = 2.05;        // chase camera height above ground (m)
+const LOOK_AHEAD = 8.0;          // look target ahead of the car (m)
+const LOOK_HEIGHT = 0.95;        // look target height (m)
+const MAX_DRIFT_YAW = 9 * DEG;   // wanted lag: heading + clamp(0.40 * drift, ±9°)
+const YAW_CLAMP = 16 * DEG;      // hard limit between camera yaw and car heading
+const MAX_ROLL = 1.6 * DEG;
+const MAX_LAT = 0.35;            // lateral camera offset (m)
+const MIN_DIST = 4.9;            // never closer than this (chase)
 const WALL_CLAMP = 13.0;
+const WALL_LIFT = 0.35;          // rise instead of closing in when wall-clamped
+const YAW_OMEGA = 11.0;          // yaw spring on the relative error (feed-forward)
+const FOV_OMEGA = 4.0;
+const DIST_OMEGA = 5.0;
+const DIST_HIGH_KMH = 300;
+const DIST_HIGH = 5.7;           // distance at 300 km/h
 
 // module-level temporaries — never allocate inside the update loop
 const _look = new THREE.Vector3();
@@ -36,8 +45,9 @@ function springTo(s, target, omega, dt) {
 export class ChaseCamera {
   constructor(camera) {
     this.camera = camera;
-    this.yaw = 0;
-    this.yawVel = 0;
+    this.yaw = 0;          // absolute camera yaw (rad)
+    this.yawVel = 0;       // rate of the *relative* yaw error (rad/s)
+    this.yawErr = 0;       // camera yaw - car heading (rad)
     this.sDist = { x: BASE_DIST, v: 0 };
     this.sHeight = { x: BASE_HEIGHT, v: 0 };
     this.sFov = { x: BASE_FOV, v: 0 };
@@ -61,6 +71,7 @@ export class ChaseCamera {
     const speed = car.speed != null ? Math.abs(car.speed) : Math.hypot(vx, vz);
     this.yaw = h;
     this.yawVel = 0;
+    this.yawErr = 0;
     this.sDist.x = BASE_DIST; this.sDist.v = 0;
     this.sHeight.x = BASE_HEIGHT; this.sHeight.v = 0;
     this.sFov.x = BASE_FOV; this.sFov.v = 0;
@@ -83,15 +94,18 @@ export class ChaseCamera {
     this.shakeAmp = Math.min(this.shakeAmp + a, 2.0);
   }
 
-  _springYaw(target, omega, dt) {
+  // Critically damped spring on the *relative* yaw error (camera yaw - heading).
+  // Integrating the difference instead of the absolute angle gives the
+  // heading-rate feed-forward for free: the car's own rotation carries the
+  // camera along, so it stays directly behind even in fast corners.
+  _stepYawError(errTarget, omega, dt) {
     if (dt <= 0) return;
-    const err = wrapAngle(target - this.yaw);
     const e = Math.exp(-omega * dt);
-    const x0 = err;
+    const x0 = this.yawErr - errTarget;
     const v0 = this.yawVel;
     const nx = (x0 + (v0 + omega * x0) * dt) * e;
     const nv = (v0 - omega * (v0 + omega * x0) * dt) * e;
-    this.yaw = target + nx;
+    this.yawErr = errTarget + nx;
     this.yawVel = nv;
   }
 
@@ -109,6 +123,7 @@ export class ChaseCamera {
 
   update(dt, car, opts = {}) {
     const mode = opts.mode || 'chase';
+    const menu = !!opts.menu;
     const shakeScale = opts.shake == null ? 1 : opts.shake;
     const cx = car.x ?? 0, cz = car.z ?? 0;
     const h = car.h ?? 0;
@@ -124,6 +139,10 @@ export class ChaseCamera {
       if (mode === 'tv') {
         const carS = TRACK.project(cx, cz, this._carHint).s;
         this.tvS = TRACK.wrap(carS + 100);
+      } else if (mode === 'chase' || mode === 'close') {
+        // cut back behind the car without a jump: keep the current relative angle
+        this.yawErr = clamp(wrapAngle(this.yaw - h), -YAW_CLAMP, YAW_CLAMP);
+        this.yawVel = 0;
       }
     }
 
@@ -141,39 +160,52 @@ export class ChaseCamera {
     } else if (mode === 'bonnet') {
       this._updateBonnet(dt, cx, cz, h);
     } else if (mode === 'orbit') {
-      this._updateOrbit(dt, cx, cz);
+      this._updateOrbit(dt, cx, cz, h, menu);
     } else if (mode === 'tv') {
       this._updateTV(dt, cx, cz);
     }
   }
 
   _updateChase(dt, mode, cx, cz, h, vx, vz, speed, nitro, steer, speedFactor, shakeScale) {
-    const baseDist = mode === 'close' ? 4.3 : BASE_DIST;
-    const baseHeight = mode === 'close' ? 1.25 : BASE_HEIGHT;
-    const lookAhead = mode === 'close' ? 6.0 : LOOK_AHEAD;
+    const close = mode === 'close';
+    const baseDist = close ? BASE_DIST * 0.8 : BASE_DIST;
+    const baseHeight = close ? 1.35 : BASE_HEIGHT;
+    const lookAhead = close ? LOOK_AHEAD * 0.8 : LOOK_AHEAD;
+    const minDist = Math.min(MIN_DIST, baseDist);
 
-    // --- target yaw: blend of heading and velocity direction ---
+    // --- yaw: directly behind the car. Target is the heading plus a small,
+    // clamped lag (0.40 * drift, max 9°) so a slice of flank stays visible. ---
     const velAngle = Math.atan2(vx, vz);
     const drift = wrapAngle(velAngle - h);
     const fwdSpeed = vx * Math.sin(h) + vz * Math.cos(h);
     const forwardFactor = smoothstep(-1, 2, fwdSpeed);
-    const blend = 0.55 * speedFactor * forwardFactor;
-    const off = clamp(drift * blend, -MAX_DRIFT_YAW, MAX_DRIFT_YAW);
-    const targetYaw = h + off;
-    this._springYaw(targetYaw, 7.0, dt);
+    const errTarget = clamp(0.40 * drift, -MAX_DRIFT_YAW, MAX_DRIFT_YAW);
+    this._stepYawError(errTarget, YAW_OMEGA, dt);
+    this.yaw = h + this.yawErr;
+    // hard soft-clamp: the camera may never be more than 16° off the heading
+    const relYaw = wrapAngle(this.yaw - h);
+    if (Math.abs(relYaw) > YAW_CLAMP) {
+      const lim = Math.sign(relYaw) * YAW_CLAMP;
+      this.yaw = h + lim;
+      this.yawErr = lim;
+      this.yawVel = 0;
+    }
 
-    // --- fov / distance: keep the car's angular size roughly constant ---
+    // --- fov: 56 at rest -> 66 at 300 km/h, +6 with nitro ---
     const speedKmh = speed * 3.6;
-    const fovTarget = BASE_FOV + (nitro ? 22 : 14) * smoothstep(0, 300, speedKmh);
-    let distTarget = baseDist * Math.tan(BASE_FOV * 0.5 * DEG) / Math.tan(fovTarget * 0.5 * DEG);
-    distTarget += clamp(this.accelSm * 0.05, -0.7, 0.9);
+    const fovTarget = BASE_FOV + 10 * smoothstep(0, DIST_HIGH_KMH, speedKmh) + (nitro ? 6 : 0);
 
-    const latTarget = clamp(drift * 0.8 * speedFactor * forwardFactor, -0.8, 0.8);
+    // --- distance: mild speed pull-back plus acceleration / nitro pull-away ---
+    const speedPull = lerp(1, DIST_HIGH / BASE_DIST, smoothstep(0, DIST_HIGH_KMH, speedKmh));
+    const accelTerm = clamp(this.accelSm * 0.07 + (nitro ? 0.2 : 0), -0.7, 0.9);
+    const distTarget = clamp(baseDist * speedPull + accelTerm, minDist, baseDist + 1.2);
+
+    const latTarget = clamp(drift * 0.6 * speedFactor * forwardFactor, -MAX_LAT, MAX_LAT);
     const rollTarget = clamp(-steer * MAX_ROLL * speedFactor, -MAX_ROLL, MAX_ROLL);
 
-    springTo(this.sDist, distTarget, 6, dt);
+    springTo(this.sDist, distTarget, DIST_OMEGA, dt);
     springTo(this.sHeight, baseHeight, 6, dt);
-    springTo(this.sFov, fovTarget, 5, dt);
+    springTo(this.sFov, fovTarget, FOV_OMEGA, dt);
     springTo(this.sLat, latTarget, 5, dt);
     this.roll = damp(this.roll, rollTarget, 5, dt);
 
@@ -182,7 +214,7 @@ export class ChaseCamera {
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     const fx = sy, fz = cy;
     const rx = -cy, rz = sy;
-    const dist = this.sDist.x;
+    const dist = Math.max(minDist, this.sDist.x);
     const lat = this.sLat.x;
     const height = this.sHeight.x;
     const groundY = TRACK.groundY(cx, cz);
@@ -211,12 +243,14 @@ export class ChaseCamera {
 
     camY = Math.max(camY, 0.6);
 
-    // lateral clamp: never leave |d| > 13 of the track
+    // lateral clamp: never leave |d| > 13 of the track. If that would drag the
+    // camera closer than minDist to the car, rise by WALL_LIFT instead.
     const proj = TRACK.project(camX, camZ, this._camHint);
     this._camHint = proj.i;
     if (Math.abs(proj.d) > WALL_CLAMP) {
       const cl = TRACK.point(proj.s, Math.sign(proj.d) * WALL_CLAMP);
       camX = cl.x; camZ = cl.z;
+      if (Math.hypot(camX - cx, camZ - cz) < minDist) camY += WALL_LIFT;
     }
 
     // look target: horizontal aim passes through the car (keeps it centred),
@@ -244,17 +278,57 @@ export class ChaseCamera {
     this._apply(camX, camY, camZ, _look, this.roll, this.sFov.x);
   }
 
-  _updateOrbit(dt, cx, cz) {
-    const angle = this.time * 0.12 + this.orbitPhase;
-    const radius = 6.5;
-    const height = 1.75 + 0.45 * Math.sin(this.time * 0.25);
-    const groundY = TRACK.groundY(cx, cz);
-    const camX = cx + Math.sin(angle) * radius;
-    const camZ = cz + Math.cos(angle) * radius;
-    const camY = Math.max(groundY + height, 0.6);
+  _updateOrbit(dt, cx, cz, h, menu) {
+    let angle;
+    let radius;
+    let height;
+    if (menu) {
+      // Attract mode: swing between a front three-quarter and a side view
+      // (camera in front of the car, looking back at it) so the nose and the
+      // flank are always visible while the car drives.
+      angle = h + 0.75 + 0.55 * Math.sin(this.time * 0.13);
+      radius = 6.8;
+      height = 1.25 + 0.3 * Math.sin(this.time * 0.21);
+    } else {
+      angle = this.time * 0.12 + this.orbitPhase;
+      radius = 6.5;
+      height = 1.75 + 0.45 * Math.sin(this.time * 0.25);
+    }
+    let camX = cx + Math.sin(angle) * radius;
+    let camZ = cz + Math.cos(angle) * radius;
+    if (menu) {
+      // Never end up inside a barrier / building: clamp the camera to the road.
+      const proj = TRACK.project(camX, camZ, this._camHint);
+      this._camHint = proj.i;
+      if (Math.abs(proj.d) > 8.5) {
+        const cl = TRACK.point(proj.s, (proj.d > 0 ? 1 : -1) * 8.5);
+        camX = cl.x;
+        camZ = cl.z;
+      }
+    }
+    const camY = Math.max(TRACK.groundY(camX, camZ) + height, 0.6);
     _look.set(cx, 0.8, cz);
     this.roll = damp(this.roll, 0, 5, dt);
     this.sFov.x = damp(this.sFov.x, 50, 5, dt);
+    if (menu) {
+      // Frame the car at ~70% of the picture width: aim the look point to the
+      // LEFT of the viewing direction by 0.40 * tan(fov/2) * aspect * distance.
+      const tanHalf = Math.tan(this.sFov.x * DEG * 0.5);
+      const aspect = this.camera.aspect || 1;
+      let dx = cx - camX;
+      let dz = cz - camZ;
+      let len = Math.hypot(dx, dz);
+      if (len < 1e-4) {
+        dx = Math.sin(h);
+        dz = Math.cos(h);
+        len = 1;
+      }
+      const dist = Math.hypot(dx, 0.8 - camY, dz);
+      const shift = 0.40 * tanHalf * aspect * dist;
+      // left of the viewing direction (dx, dz) is (dz, -dx)
+      _look.x += (dz / len) * shift;
+      _look.z += (-dx / len) * shift;
+    }
     this._apply(camX, camY, camZ, _look, this.roll, this.sFov.x);
   }
 

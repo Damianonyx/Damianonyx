@@ -498,6 +498,8 @@ export class Hud {
     this._pipState = [];
     this._lights = [];
     this._mapRacers = [];
+    this._gridPlace = 0;
+    this._nitroMsgT = 0;
 
     this._speedo = new Speedo(this.el['speedo-canvas']);
     this._map = new Minimap(this.el['minimap-canvas'], track);
@@ -518,6 +520,11 @@ export class Hud {
 
   reset(race) {
     this._race = race || this._race;
+    const gridCar = this._race && this._race.player;
+    this._gridPlace = gridCar && gridCar.place > 0 ? gridCar.place : 1;
+    setText(this.el['pos-num'], String(this._gridPlace));
+    setText(this.el['pos-ord'], ordinalSuffix(this._gridPlace));
+    this._nitroMsgT = 0;
     this._queue.length = 0;
     this._renderMessages();
     this._wrong = false;
@@ -541,7 +548,19 @@ export class Hud {
   }
 
   message(text, cls, sec) {
-    this._queue.unshift({ text: String(text), cls: cls || '', t: 1.4 });
+    text = String(text);
+    cls = cls || '';
+    const dur = sec || 1.4;
+    for (let i = 0; i < this._queue.length; i++) {
+      const m = this._queue[i];
+      if (m.text === text && m.t > dur - 1.2) {
+        m.t = dur;
+        if (m.cls !== cls) m.cls = cls;
+        this._renderMessages();
+        return;
+      }
+    }
+    this._queue.unshift({ text: text, cls: cls, t: dur });
     if (this._queue.length > 2) this._queue.length = 2;
     this._renderMessages();
   }
@@ -583,7 +602,8 @@ export class Hud {
         break;
       case 'drift':
         if (e.car && player && e.car === player) {
-          this.message('DRIFT ' + Math.round(e.score || 0), 'drift');
+          const score = Math.round(e.score || 0);
+          if (score >= 50) this.message('DRIFT +' + score, 'drift');
         }
         break;
       case 'nearmiss': this.message('NEAR MISS', 'near'); break;
@@ -592,11 +612,17 @@ export class Hud {
         this._wrongT = 1.2;
         break;
       case 'boost':
-        if (e.car && player && e.car === player) this.message('NITRO!', 'nitro');
+        if (e.car && player && e.car === player && this._nitroMsgT <= 0) {
+          this.message('NITRO!', 'nitro');
+          this._nitroMsgT = 4;
+        }
         break;
-      case 'finish':
-        this._showResults({ place: e.place, time: e.time });
+      case 'finish': {
+        const demo = this._isDemo || this._isReplay || (race && race.mode === 'demo');
+        if (demo) this.message(e.place === 1 ? 'WINNER!' : 'FINISH', 'final');
+        else this._showResults({ place: e.place, time: e.time });
         break;
+      }
       case 'timeup':
         this._showResults({ timeup: true, place: player ? player.place : 1, time: race ? race.raceTime : 0 });
         break;
@@ -617,13 +643,14 @@ export class Hud {
     const player = race.player || cars[0] || null;
     const laps = race.laps || 3;
     const total = cars.length || 5;
-    const lap = player ? (player.lap || 0) : 0;
-    const place = player ? (player.place || 1) : 1;
+    if (!this._gridPlace && player && player.place > 0) this._gridPlace = player.place;
+    const lap = player ? (player.lapShown || clamp(player.lap, 1, laps)) : 1;
+    const place = player ? (player.place || this._gridPlace || 1) : 1;
 
     setText(this.el['pos-num'], String(place));
     setText(this.el['pos-ord'], ordinalSuffix(place));
     setText(this.el['pos-total'], '/ ' + total);
-    setText(this.el['pos-lap'], 'LAP ' + Math.min(lap + 1, laps) + '/' + laps);
+    setText(this.el['pos-lap'], 'LAP ' + lap + '/' + laps);
 
     /* standings — race.standings() allocates, so sample at 5 Hz */
     this._standingsT -= dt;
@@ -636,13 +663,11 @@ export class Hud {
     /* top-centre time-left clock */
     const timeLeft = typeof race.timeLeft === 'number' ? race.timeLeft : 0;
     setText(this.el['cd-time'], timeLeft.toFixed(1));
-    const quiet = this._isDemo || this._isReplay;
-    const danger = !quiet && timeLeft <= 6;
+    const danger = timeLeft <= 6;
     if (danger !== this._danger) {
       this._danger = danger;
       if (this.el['cd-plate']) this.el['cd-plate'].classList.toggle('danger', danger);
     }
-    if (this.el['cd-plate']) this.el['cd-plate'].classList.toggle('quiet', quiet);
 
     /* checkpoint pips */
     const cp = player ? (player.nextCp == null ? 0 : player.nextCp) : 0;
@@ -678,6 +703,7 @@ export class Hud {
     this._applyStart();
 
     /* messages */
+    if (this._nitroMsgT > 0) this._nitroMsgT = Math.max(0, this._nitroMsgT - dt);
     if (this._wrong) {
       this._wrongT -= dt;
       if (this._wrongT <= 0) this._wrong = false;
@@ -695,8 +721,8 @@ export class Hud {
     if (showTag) {
       setText(this.el['demo-badge'], demo ? 'DEMO' : 'REPLAY');
       setText(this.el['demo-hint'], demo
-        ? 'Press any key or tap to take the wheel'
-        : 'Press any key to skip');
+        ? 'Press ENTER or tap to take the wheel'
+        : 'Press ENTER to skip');
     }
 
     /* speedometer */

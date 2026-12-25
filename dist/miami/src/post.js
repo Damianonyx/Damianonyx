@@ -135,19 +135,19 @@ const FinalShader = {
 			float dist = length( toVP * asp );
 
 			// the car (bottom centre ellipse) and the vanishing point stay sharp
-			vec2 carP = ( uv - vec2( 0.5, 0.36 ) ) / vec2( 0.2, 0.26 );
-			float carMask = smoothstep( 0.80, 1.20, length( carP ) );
+			vec2 carP = ( uv - vec2( 0.5, 0.35 ) ) / vec2( 0.25, 0.33 );
+			float carMask = smoothstep( 1.0, 1.4, length( carP ) );
 			float centreMask = smoothstep( 0.04, 0.30, dist );
 			float mask = carMask * centreMask;
 
 			float speed = clamp( uSpeed, 0.0, 1.0 );
 			float boost = clamp( uBoost, 0.0, 1.0 );
-			float strength = clamp( speed * speed + boost * 0.75, 0.0, 1.5 );
-			float amount = strength * mask * 0.055 * uBlurScale;
+			float strength = clamp( speed * speed * 0.75 + boost * 0.30, 0.0, 1.0 );
+			float amount = strength * mask * 0.030 * uBlurScale;
 
 			// ---------------------------------------------------- chromatic aberration
 			float edge = smoothstep( 0.20, 0.70, length( ( uv - 0.5 ) * asp ) );
-			float ca = boost * edge * 0.0075 * uBlurScale;
+			float ca = boost * edge * 0.0025 * uBlurScale;
 
 			vec3 col;
 			if ( amount < 0.00005 && ca < 0.00005 ) {
@@ -227,10 +227,10 @@ export function createPost( renderer, scene, camera, quality ) {
 	const renderPass = new RenderPass( scene, camera );
 	renderPass.clear = true;
 
-	const bloom = new UnrealBloomPass( new THREE.Vector2( w0, h0 ), 0.28, 0.55, 1.15 );
-	bloom.strength = 0.28;
-	bloom.radius = 0.55;
-	bloom.threshold = 1.15;
+	const bloom = new UnrealBloomPass( new THREE.Vector2( w0, h0 ), 0.22, 0.45, 1.6 );
+	bloom.strength = 0.22;
+	bloom.radius = 0.45;
+	bloom.threshold = 1.6;
 
 	const finalPass = new ShaderPass( FinalShader );
 	finalPass.material.depthTest = false;

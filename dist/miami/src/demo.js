@@ -825,7 +825,7 @@ export class DemoDirector {
       car.throttle = this._sample(this.throttle, P);
       car.brake = this._sample(this.brake, P);
       car.boosting = this._sample(this.boosting, P) > 0.5;
-      car.drifting = Math.abs(be) > 0.10;
+      car.drifting = car.drifting ? Math.abs(be) > 0.05 : Math.abs(be) > 0.13;
       car.skid = this._sample(this.skid, P);
       car.nitro = this._sample(this.nitro, P);
       car.rpm = this._sample(this.rpm, P);
@@ -833,12 +833,9 @@ export class DemoDirector {
       car.pitch = this._sample(this.pitch, P);
       car.roll = this._sample(this.roll, P);
       car.s = s; car.d = d; car.idx = idx; car.progress = P;
-      car.lap = 0; car.lapShown = 1; car.nextCp = 0;
-      car.finished = false; car.finishTime = 0;
       car.wrongWay = false; car.hitT = 0; car.slipstream = 0;
       car.shiftT = 0; car.heave = 0;
       car._gripBlend = car.drifting ? 1 : 0;
-      car._racePrevS = s;
       if (car.drifting) {
         car.driftTime = (car.driftTime || 0) + dt;
         car.driftScore = (car.driftScore || 0) + V * Math.abs(be) * dt * 10;
@@ -881,7 +878,7 @@ export class DemoDirector {
       c.throttle = this._sample(der.throttle, P);
       c.brake = this._sample(der.brake, P);
       c.boosting = this._sample(der.boosting, P) > 0.5;
-      c.drifting = Math.abs(obe) > 0.10;
+      c.drifting = c.drifting ? Math.abs(obe) > 0.05 : Math.abs(obe) > 0.13;
       c.skid = this._sample(der.skid, P);
       c.nitro = this._sample(der.nitro, P);
       c.rpm = this._sample(der.rpm, P);
@@ -889,12 +886,9 @@ export class DemoDirector {
       c.pitch = this._sample(der.pitch, P);
       c.roll = this._sample(der.roll, P);
       c.s = os; c.d = od; c.idx = oidx; c.progress = prog;
-      c.lap = 0; c.lapShown = 1; c.nextCp = 0;
-      c.finished = false; c.finishTime = 0;
       c.wrongWay = false; c.hitT = 0; c.slipstream = 0;
       c.shiftT = 0; c.heave = 0;
       c._gripBlend = c.drifting ? 1 : 0;
-      c._racePrevS = os;
       if (c.drifting) {
         c.driftTime = (c.driftTime || 0) + dt;
         c.driftScore = (c.driftScore || 0) + oV * Math.abs(obe) * dt * 10;
