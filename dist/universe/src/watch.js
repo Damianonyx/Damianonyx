@@ -268,6 +268,7 @@ export function buildWatch(M) {
     }),
   );
   crystal.renderOrder = 20;
+  crystal.userData.opacity = crystal.material.opacity;
   body.add(crystal);
 
   /* ---------- crown, bow and chain ---------- */
@@ -420,7 +421,10 @@ export function buildWatch(M) {
     // crystal
     const lift = opening ? smoother(CUE.crystalLift, CUE.crystalLift + 1.0, t) : 1 - smoother(CUE.crystalClose - 0.7, CUE.crystalClose, t);
     crystal.position.z = lift * 3.2;
+    // the glare thins out as the glass lifts off, so it never leaves in one frame
     crystal.material.envMapIntensity = 0.42 * (1 - lift);
+    crystal.material.specularIntensity = 1 - smooth(0.1, 0.9, lift);
+    crystal.material.opacity = crystal.userData.opacity * (1 - smooth(0.1, 0.9, lift));
     crystal.visible = lift < 0.999;
 
     // crown and chain leave upwards, and drop back with a clank

@@ -151,7 +151,7 @@ export async function createFilm(canvas, { samples = 4, scale = 1 } = {}) {
     look.time = t;
     look.focus = lens.focus;
     look.aperture = lens.aperture;
-    look.deep = pulse(27.2, 28.4, 41.8, 43.4, t);
+    look.deep = pulse(27.2, 28.4, 43.4, 44.6, t);
     look.fade = fade;
     look.warp = pulse(18.1, 20.5, 25.8, 28.3, t);
     look.radial = 0.055 * pulse(17.3, 18.4, 19.4, 21.5, t) + 0.010 * pulse(19, 21, 26, 28, t) + 0.05 * pulse(26.4, 27.5, 27.9, 29.0, t);
