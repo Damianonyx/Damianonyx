@@ -61,9 +61,6 @@ export function buildTop() {
 
   const headMat = toon({ color: '#eef0f1' });
   const hatchMat = toon({ color: '#eef0f1', side: THREE.DoubleSide, hatch: true });
-  hatchMat.polygonOffset = true;
-  hatchMat.polygonOffsetFactor = -1;
-  hatchMat.polygonOffsetUnits = -1;
 
   const valveMat = toon({ color: '#f2f4f5' });
   const bucketMat = toon({ color: '#d3d7db' });
@@ -94,7 +91,7 @@ export function buildTop() {
   group.add(head);
 
   const cutFace = part(new THREE.PlaneGeometry(11.2, 0.14), hatchMat);
-  cutFace.position.set(0, 5.76, -0.02);
+  cutFace.position.set(0, 5.76, -0.008);
   group.add(cutFace);
 
   // Shared valve geometry: four poppet valves per cylinder, sixteen overall.

@@ -50,7 +50,7 @@ export function createChart(svg, app) {
     H = Math.max(120, Math.round(svg.clientHeight || r.height || 160));
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     svg.setAttribute('preserveAspectRatio', 'none');
-    gutter = W < 560 ? 44 : 64;
+    gutter = W < 560 ? 54 : 64;
     plotW = Math.max(40, W - gutter - 10);
     padTop = 22;
     rowH = (H - padTop - 20) / 4;
@@ -92,7 +92,7 @@ export function createChart(svg, app) {
       const outline = el('rect', { x: X(0) - 1, y: rowY - 1, width: plotW + 2, height: rowH + 2, rx: 3, fill: 'none', stroke: C_INK, 'stroke-width': 2, visibility: 'hidden', 'pointer-events': 'none' }, g);
       const lg = el('g', { role: 'button', tabindex: '0', 'aria-label': 'Follow cylinder ' + CYL[i].n, class: 'rowlabel', cursor: 'pointer' }, g);
       el('rect', { x: 0, y: rowY, width: gutter, height: rowH, fill: 'transparent' }, lg);
-      const tri = el('path', { d: 'M2,' + (cy - 4.5) + ' L9,' + cy + ' L2,' + (cy + 4.5) + ' Z', fill: C_RED, visibility: 'hidden', 'pointer-events': 'none' }, lg);
+      const tri = el('path', { d: 'M0,' + (cy - 4.5) + ' L7,' + cy + ' L0,' + (cy + 4.5) + ' Z', fill: C_RED, visibility: 'hidden', 'pointer-events': 'none' }, lg);
       const lt = el('text', { x: gutter - 5, y: cy, 'text-anchor': 'end', 'dominant-baseline': 'middle', 'font-family': MONO, 'font-size': W < 560 ? 10 : 11, fill: C_INK, 'pointer-events': 'none' }, lg);
       lt.textContent = 'Cyl ' + CYL[i].n;
       rows.push({ g: g, spark: spark, outline: outline, tri: tri, lt: lt, cy: cy });

@@ -37,7 +37,7 @@ void main() {
   vec3 L = normalize(vec3(-0.45, 0.80, 0.62));
   float d = dot(N, L);
   float w = fwidth(d) + 0.004;
-  vec3 mid = mix(uShade, uColor, 0.55);
+  vec3 mid = mix(uShade, uColor, 0.6);
   vec3 col = uShade;
   col = mix(col, mid, smoothstep(-0.05 - w, -0.05 + w, d));
   col = mix(col, uColor, smoothstep(0.45 - w, 0.45 + w, d));
@@ -102,10 +102,9 @@ void main() {
   vec3 L = normalize(vec3(-0.45, 0.80, 0.62));
   float d = dot(N, L);
   float w = fwidth(d) + 0.02;
-  vec3 shade = uColor * 0.74;
-  shade.r = min(1.0, shade.r * 0.99);
-  shade.b = min(1.0, shade.b * 1.05 + 0.012);
-  vec3 mid = mix(shade, uColor, 0.55);
+  vec3 shade = uColor * 0.84;
+  shade.b = min(1.0, shade.b * 1.015);
+  vec3 mid = mix(shade, uColor, 0.6);
   vec3 col = shade;
   col = mix(col, mid, smoothstep(-0.05 - w, -0.05 + w, d));
   col = mix(col, uColor, smoothstep(0.45 - w, 0.45 + w, d));
@@ -177,9 +176,8 @@ export const idMaterial = new THREE.ShaderMaterial({
 });
 
 function defaultShade(c) {
-  const s = c.clone().multiplyScalar(0.74);
-  s.r = Math.min(1, s.r * 0.99);
-  s.b = Math.min(1, s.b * 1.05 + 0.012);
+  const s = c.clone().multiplyScalar(0.84);
+  s.b = Math.min(1, s.b * 1.015);
   return s;
 }
 

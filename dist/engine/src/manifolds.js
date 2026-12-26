@@ -284,7 +284,7 @@ export function buildManifolds() {
   const anchors = {
     intake: new THREE.Vector3(-1.2, 9.95, -3.2),
     throttle: new THREE.Vector3(5.6, 9.95, -3.6),
-    exhaust: new THREE.Vector3(4.0, 1.6, 2.75),
+    exhaust: new THREE.Vector3(3.8, 1.9, 2.86),
   };
 
   function update(s) {

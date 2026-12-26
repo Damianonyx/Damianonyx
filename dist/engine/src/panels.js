@@ -141,24 +141,37 @@ export function createPanels(app) {
   window.addEventListener('keydown', onKey);
 
   let acc = 0;
+  let lastFollow = -1;
+  let lastPlaying = null;
 
-  function update(s, dt) {
-    dt = dt || 0;
-    const state = app.state || {};
-    const A = pick(s, state, 'A') ?? 0;
-    const follow = Math.max(0, Math.min(3, (pick(s, state, 'follow') ?? 0) | 0));
-    const cyc = pick(s, state, 'cycle');
-    const throttle = pick(s, state, 'throttle') ?? 0;
-    const playing = pick(s, state, 'playing') !== undefined ? !!pick(s, state, 'playing') : true;
-    const slow = pick(s, state, 'slow');
-    const show = pick(s, state, 'show') || {};
-    const rpm = pick(s, state, 'rpm') ?? 0;
+  const snap = {
+    A: 0,
+    follow: 0,
+    th: 0,
+    k: -1,
+    st: STROKES[0],
+    cyl: CYL[0],
+    cyc: undefined,
+  };
 
+  function refreshSnapshot(s, state, A, follow) {
     const th = theta(A, follow);
     const k = strokeOf(th);
-    const st = STROKES[k];
-    const cyl = CYL[follow];
+    snap.A = A;
+    snap.follow = follow;
+    snap.th = th;
+    snap.k = k;
+    snap.st = STROKES[k];
+    snap.cyl = CYL[follow];
+    snap.cyc = pick(s, state, 'cycle');
+    renderStrokePanel();
+    updateReadings(snap.th, snap.cyc, snap.A);
+  }
 
+  function renderStrokePanel() {
+    const k = snap.k;
+    const st = snap.st;
+    const cyl = snap.cyl;
     setText(sCyl, String(cyl.n));
     setText(sNum, String(k + 1));
     setText(sName, st.name);
@@ -171,15 +184,47 @@ export function createPanels(app) {
       if (on) setAttr(strokeBtns[i], 'aria-current', 'step');
       else removeAttr(strokeBtns[i], 'aria-current');
     }
+  }
 
-    if (!playing || state.scrubbing) {
+  function update(s, dt) {
+    dt = dt || 0;
+    const state = app.state || {};
+    const A = pick(s, state, 'A') ?? 0;
+    const follow = Math.max(0, Math.min(3, (pick(s, state, 'follow') ?? 0) | 0));
+    const throttle = pick(s, state, 'throttle') ?? 0;
+    const playing = pick(s, state, 'playing') !== undefined ? !!pick(s, state, 'playing') : true;
+    const slow = pick(s, state, 'slow');
+    const show = pick(s, state, 'show') || {};
+    const rpm = pick(s, state, 'rpm') ?? 0;
+
+    const followChanged = follow !== lastFollow;
+    const playingChanged = playing !== lastPlaying;
+    lastFollow = follow;
+    lastPlaying = playing;
+
+    if (!playing || state.scrubbing || followChanged || playingChanged) {
       acc = 0;
-      updateReadings(th, cyc, A);
+      refreshSnapshot(s, state, A, follow);
     } else {
-      acc += dt;
-      if (acc >= 0.05) {
-        acc = 0;
-        updateReadings(th, cyc, A);
+      const w = Math.abs((rpm * 6) / (slow || 1));
+      if (w >= 500) {
+        acc += dt;
+        if (acc >= 0.3) {
+          acc = 0;
+          refreshSnapshot(s, state, A, follow);
+        }
+      } else {
+        const kNow = strokeOf(theta(A, follow));
+        if (kNow !== snap.k) {
+          acc = 0;
+          refreshSnapshot(s, state, A, follow);
+        } else {
+          acc += dt;
+          if (acc >= 0.05) {
+            acc = 0;
+            refreshSnapshot(s, state, A, follow);
+          }
+        }
       }
     }
 

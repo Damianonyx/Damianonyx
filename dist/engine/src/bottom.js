@@ -316,6 +316,49 @@ export function buildBottom() {
   ink(web);
   group.add(web);
 
+  // Rear-face ribs and core plugs.
+  const vRibGeo = new THREE.BoxGeometry(0.14, 2.55, 0.12);
+  for (const x of [-5.4, -2.7, 0, 2.7, 5.4]) {
+    const rib = new THREE.Mesh(vRibGeo, blockMat);
+    rib.position.set(x, 3.725, -1.41);
+    ink(rib);
+    group.add(rib);
+  }
+
+  const hRibGeo = new THREE.BoxGeometry(11.2, 0.12, 0.1);
+  for (const y of [2.6, 4.9]) {
+    const rib = new THREE.Mesh(hRibGeo, blockMat);
+    rib.position.set(0, y, -1.40);
+    ink(rib);
+    group.add(rib);
+  }
+
+  const plugShape = new THREE.Shape();
+  plugShape.absarc(0, 0, 0.42, 0, Math.PI * 2, false);
+  const plugHole = new THREE.Path();
+  plugHole.absarc(0, 0, 0.34, 0, Math.PI * 2, true);
+  plugShape.holes.push(plugHole);
+  const plugRingGeo = new THREE.ExtrudeGeometry(plugShape, {
+    depth: 0.06,
+    bevelEnabled: false,
+    curveSegments: 64,
+    steps: 1
+  });
+  plugRingGeo.translate(0, 0, -0.03);
+  const plugInnerGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.06, 64);
+  plugInnerGeo.rotateX(Math.PI / 2);
+  for (let i = 0; i < CYL.length; i++) {
+    const plugRing = new THREE.Mesh(plugRingGeo, blockMat);
+    plugRing.position.set(CYL[i].x, 3.75, -1.38);
+    ink(plugRing);
+    group.add(plugRing);
+
+    const plugInner = new THREE.Mesh(plugInnerGeo, blockMat);
+    plugInner.position.set(CYL[i].x, 3.75, -1.37);
+    ink(plugInner);
+    group.add(plugInner);
+  }
+
   const deckShape = new THREE.Shape();
   deckShape.moveTo(-5.6, -1.9);
   deckShape.lineTo(5.6, -1.9);
@@ -364,7 +407,7 @@ export function buildBottom() {
       const a = s.A + CYL[i].offset;
       const y = pinY(a);
       const t = rodTilt(a);
-      const ly = -L / 2;
+      const ly = -0.85;
       const lz = 0.26;
       out.set(
         CYL[i].x,
