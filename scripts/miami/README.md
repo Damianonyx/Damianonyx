@@ -8,12 +8,14 @@ from written briefs, one module at a time, then corrected by the same model from
 test results and descriptions of screenshots.
 
 Edited by hand: one export line in `track.js`, one shader guard in
-`materials.js`, and the copies of Three.js r186 in `vendor/`.
+`materials.js`, the script in `index.html` that lets the page work without a
+trailing slash, and the copies of Three.js r186 in `vendor/`.
 
 ## Play it
 
 The page is `/miami`. Locally it uses ES modules, so it needs a web server
-rather than a double-click: `npm run dev`, then open `/miami/`.
+rather than a double-click: `npm run dev`, then open `/miami/`. It is linked from
+the AI Model Tests section of the portfolio.
 
 | Key | Action |
 | --- | --- |
