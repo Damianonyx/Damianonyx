@@ -145,22 +145,27 @@ if (wxMat == 0) {
 } else if (wxMat == 12) {
   // PAINT — clear-coat where clean, sparse clustered chips down to bare rust.
   wxRough = mix(0.5, 0.15, smoothstep(0.4, 0.7, wxHeight));
-  /* Chips live in bind space at ~5 cycles/m (20 cm blobs), not per-pixel
-     speckle. The threshold sits at the 97th percentile of the fbm so only
-     ~3 % of the panel is chipped, and the mask is gated to the lower 45 cm
-     and to convex edges (baked AO near 1.0 = unoccluded = edge). */
-  float wxChipN = wxFbm2(vBind.xz * 5.0 + vBind.y * 3.0);
-  float wxChipLow = 1.0 - smoothstep(0.05, 0.45, vBind.y);
-  float wxChipEdge = smoothstep(0.55, 0.95, vSurfS.x);
-  float wxChipMask = smoothstep(0.0, 0.35, wxChipLow + 0.55 * wxChipEdge);
-  float wxChip = smoothstep(0.60, 0.61, wxChipN) * wxChipMask;
+  /* Chips: 1-3 cm, never on the upper bonnet / roof / doors. The mask is the
+     AND of "below 45 cm" and "strongly curved edge" (baked AO < 0.55 = the
+     crevice / edge term), so a flat panel face can never chip. Threshold at
+     the 99.4th percentile of the fbm keeps coverage under 0.6 %. */
+  float wxChipN = wxFbm2(vBind.xz * 33.0 + vBind.y * 21.0);
+  float wxChipLow = 1.0 - smoothstep(0.30, 0.45, vBind.y);
+  float wxChipEdge = 1.0 - smoothstep(0.40, 0.55, vSurfS.x);
+  float wxChipMask = wxChipLow * wxChipEdge;
+  float wxChip = smoothstep(0.72, 0.73, wxChipN) * wxChipMask;
   /* Fade the chips away as the pixel footprint approaches a chip: past that
      they alias into a dalmatian pattern instead of reading as wear. */
-  float wxChipFoot = length(vec2(length(wxPdX), length(wxPdY))) * 5.0;
+  float wxChipFoot = length(vec2(length(wxPdX), length(wxPdY))) * 33.0;
   wxChip *= 1.0 - smoothstep(0.35, 1.0, wxChipFoot);
   wxAlb = mix(wxAlb, wxToLinear(vec3(0.20, 0.09, 0.045)), wxChip);
   wxMetal = mix(wxMetal, 0.15, wxChip);
   wxRough = mix(wxRough, 0.85, wxChip);
+  /* Dirt runs: vertical streaks in bind space, 10 % darkening, no hue shift.
+     They read as road grime without the zebra contrast of the old chips. */
+  float wxRunN = wxFbm2(vec2(vBind.x * 9.0 + vBind.z * 9.0, vBind.y * 1.2));
+  float wxRuns = smoothstep(0.45, 0.85, wxRunN) * (1.0 - smoothstep(0.0, 0.9, vBind.y));
+  wxAlb *= 1.0 - 0.10 * wxRuns;
   /* Road dust: pale grey-brown film on upward faces and near the ground. */
   float wxDustUp = smoothstep(0.25, 0.85, vWNrmS.y);
   float wxDustLow = 1.0 - smoothstep(0.0, 0.55, vBind.y);
@@ -559,6 +564,11 @@ export class SurfaceMaterials {
           float wxIMul = interiorMul(vWPosS);
           reflectedLight.indirectDiffuse *= wxIMul;
           reflectedLight.indirectSpecular *= wxIMul;
+          /* Shade-side ambient trim: the env probe and hemi already carry the
+             25 % cut, but the indirect diffuse on a fully shaded facade still
+             sums both, so pull the diffuse term down a further notch to hold
+             the 5:1 sun:shade ratio the keyframes ask for. */
+          reflectedLight.indirectDiffuse *= 0.80;
           #if defined(SURF_CHARACTER)
             // readable silhouette in the shade: a faint sky-coloured rim,
             // scaled by the same interior factor as the rest of the ambient

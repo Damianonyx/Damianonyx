@@ -35,7 +35,7 @@ vec3 wxToLinear(vec3 c){
 
 // Interior boxes: uBoxA = (cx,cy,cz,hx)  uBoxB = (hy,hz,openX,openZ)
 // openX/openZ = 1 when that axis has an opening (door / glass). Indirect light
-// is multiplied by 0.16 deep inside, rising to 0.6 within 1.2 m of an opening.
+// is multiplied by 0.35 deep inside, rising to 0.62 within 1.2 m of an opening.
 export const INTERIOR_GLSL = `
 uniform vec4 uBoxA[16];
 uniform vec4 uBoxB[16];
@@ -68,7 +68,7 @@ float interiorMul(vec3 wp){
     if (uBoxB[i].z > 0.5) od = min(od, d.x);
     if (uBoxB[i].w > 0.5) od = min(od, d.z);
     float k = smoothstep(0.0, 1.2, od);
-    float m = mix(0.6, 0.16, k);
+    float m = mix(0.62, 0.35, k);
     float edge = smoothstep(0.0, 0.3, inside);
     mul = min(mul, mix(1.0, m, edge));
   }
@@ -172,7 +172,8 @@ export class WorldMaterials {
     const S = this.S, T = this.tex;
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff, roughness: 0.85, metalness: 0.0,
-      vertexColors: true, side: THREE.FrontSide, envMapIntensity: 1.0,
+      vertexColors: true, side: THREE.FrontSide, shadowSide: THREE.DoubleSide,
+      envMapIntensity: 1.0,
     });
     mat.name = 'wx-world';
     mat.onBeforeCompile = (shader) => {
@@ -403,7 +404,7 @@ export class WorldMaterials {
     const ki = KIND_INDEX[kind] !== undefined ? KIND_INDEX[kind] : 0;
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff, roughness: 0.08, metalness: 0.0,
-      side: THREE.FrontSide, envMapIntensity: 1.4,
+      side: THREE.FrontSide, shadowSide: THREE.DoubleSide, envMapIntensity: 1.4,
     });
     mat.name = 'wx-window-' + kind;
     mat.onBeforeCompile = (shader) => {
@@ -757,7 +758,7 @@ export class WorldMaterials {
     const S = this.S;
     const tex = this._bakeFoliage();
     const mat = new THREE.MeshStandardMaterial({
-      map: tex, alphaTest: 0.4, side: THREE.DoubleSide,
+      map: tex, alphaTest: 0.4, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide,
       roughness: 0.85, metalness: 0.0, transparent: false,
     });
     mat.name = 'wx-foliage';

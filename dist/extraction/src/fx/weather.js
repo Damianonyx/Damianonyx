@@ -294,6 +294,117 @@ class MistCards {
 }
 
 /* ================================================================== */
+/*  Wind-blown paper — at most 8 bent A4 sheets, grey-beige.          */
+/* ================================================================== */
+const PAPER_W = 0.21;
+const PAPER_H = 0.30;
+const PAPER_MAX = 8;
+
+class Paper {
+  constructor(G, count) {
+    this.G = G;
+    this.count = Math.min(PAPER_MAX, count || PAPER_MAX);
+    const geo = new THREE.PlaneGeometry(PAPER_W, PAPER_H, 2, 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      const u = x / PAPER_W + 0.5;
+      const v = y / PAPER_H + 0.5;
+      // A gentle bend plus a curled corner so it never reads as a flat square.
+      const bend = 0.030 * Math.sin(u * Math.PI) + 0.018 * Math.sin(v * Math.PI * 2 + 0.7);
+      pos.setZ(i, bend);
+    }
+    geo.computeVertexNormals();
+    this.geo = geo;
+    this.mat = new THREE.MeshStandardMaterial({
+      color: 0xc4bba8, roughness: 0.96, metalness: 0.0,
+      emissive: 0x14110c, emissiveIntensity: 1.0,
+      side: THREE.DoubleSide
+    });
+    this.items = [];
+    const scene = G.scene;
+    for (let i = 0; i < this.count; i++) {
+      const m = new THREE.Mesh(geo, this.mat);
+      m.visible = false;
+      m.frustumCulled = false;
+      if (scene) scene.add(m);
+      this.items.push({
+        mesh: m, active: false,
+        x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+        rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0,
+        phase: i * 1.913
+      });
+    }
+    this.acc = 0;
+  }
+
+  _spawn(it, cam, r) {
+    it.active = true;
+    it.mesh.visible = true;
+    const a = r.range(0, TAU);
+    const d = 6 + r.range(0, 22);
+    it.x = cam.x + Math.cos(a) * d;
+    it.z = cam.z + Math.sin(a) * d;
+    it.y = cam.y - 1.5 + r.range(0, 6);
+    it.vx = r.range(-0.4, 0.4);
+    it.vy = r.range(-0.2, 0.2);
+    it.vz = r.range(-0.4, 0.4);
+    it.rx = r.range(0, TAU); it.ry = r.range(0, TAU); it.rz = r.range(0, TAU);
+    it.wx = r.range(-2.2, 2.2); it.wy = r.range(-2.2, 2.2); it.wz = r.range(-2.2, 2.2);
+  }
+
+  update(dt, G) {
+    const cam = G.camera.position;
+    const t = G.time;
+    const r = G.rngFx || G.rng;
+    const storm = (G.gfx && G.gfx.storm !== undefined) ? G.gfx.storm : 0;
+    const wind = 0.8 + storm * 1.8;
+    // Bound: PhysWorld.ground reads this._groundY, so a detached reference
+    // would throw. Fall back to 0 so paper never needs physics to exist.
+    const ground = (G.physics && typeof G.physics.ground === 'function')
+      ? G.physics.ground.bind(G.physics)
+      : null;
+    // Top up the population, never more than this.count visible.
+    this.acc += dt * (1.2 + storm * 2.0);
+    if (this.acc >= 1) {
+      this.acc = 0;
+      let active = 0;
+      for (let i = 0; i < this.count; i++) if (this.items[i].active) active++;
+      if (active < this.count) {
+        for (let i = 0; i < this.count; i++) {
+          if (!this.items[i].active) { this._spawn(this.items[i], cam, r); break; }
+        }
+      }
+    }
+    for (let i = 0; i < this.count; i++) {
+      const it = this.items[i];
+      if (!it.active) continue;
+      // Flutter: gravity balanced by drag, plus a sideways gust.
+      const gust = Math.sin(t * 1.7 + it.phase) * 0.9 + Math.sin(t * 0.6 + it.phase * 2.1) * 0.5;
+      it.vy += (-1.1 + Math.abs(gust) * 0.9) * dt;
+      it.vx += (gust * 0.55 + wind * 0.35) * dt;
+      it.vz += (Math.cos(t * 1.3 + it.phase) * 0.5) * dt;
+      const drag = Math.exp(-1.6 * dt);
+      it.vx *= drag; it.vy *= drag; it.vz *= drag;
+      it.x += it.vx * dt; it.y += it.vy * dt; it.z += it.vz * dt;
+      it.rx += it.wx * dt; it.ry += it.wy * dt; it.rz += it.wz * dt;
+      it.mesh.position.set(it.x, it.y, it.z);
+      it.mesh.rotation.set(it.rx, it.ry, it.rz);
+      const dx = it.x - cam.x, dz = it.z - cam.z;
+      let gy = 0;
+      if (ground) {
+        gy = ground(it.x, it.z);
+        if (gy !== gy || gy === Infinity || gy === -Infinity) gy = 0;
+      }
+      if (dx * dx + dz * dz > 45 * 45 || it.y < gy + 0.05 || it.y > cam.y + 14) {
+        it.active = false;
+        it.mesh.visible = false;
+      }
+    }
+  }
+}
+
+/* ================================================================== */
 /*  Weather                                                           */
 /* ================================================================== */
 export class Weather {
@@ -302,6 +413,7 @@ export class Weather {
     const high = G.quality !== 'low';
     this.rain = new Rain(G, high ? 1400 : 600);
     this.mist = new MistCards(G, G.fx && G.fx.atlas ? G.fx.atlas : null, 24);
+    this.paper = new Paper(G, 8);
     this.ashAcc = 0;
     this.emberAcc = 0;
     this.splashAcc = 0;
@@ -312,6 +424,7 @@ export class Weather {
     const G = this.G;
     this.rain.update(dt, G);
     this.mist.update(dt, G);
+    this.paper.update(dt, G);
     const storm = G.gfx && G.gfx.storm !== undefined ? G.gfx.storm : 0;
     const wet = G.gfx && G.gfx.wet !== undefined ? G.gfx.wet : 1;
     const rainAmt = (G.gfx && G.gfx.rain !== undefined) ? G.gfx.rain : clamp(wet * (0.55 + 0.45 * storm), 0, 1);
@@ -332,37 +445,60 @@ export class Weather {
         G.fx.splash(x, y, z, 0.06 + r.next() * 0.08);
       }
     }
-    /* ash flakes drifting */
-    if (G.fx) {
-      this.ashAcc += dt * 14;
-      let n = this.ashAcc | 0;
-      this.ashAcc -= n;
-      n = Math.min(n, 4);
-      for (let i = 0; i < n; i++) {
-        const ax = cam.x + (r.next() - 0.5) * 20;
-        const ay = cam.y + (r.next() - 0.5) * 10;
-        const az = cam.z + (r.next() - 0.5) * 20;
-        G.fx.smoke(ax, ay, az, 0.03 + r.next() * 0.04, 4 + r.next() * 4, -0.15 - r.next() * 0.2);
+    /* embers / drifting ash: the ember template is captured once, not shared
+       with fx._p (which the emitter may recycle mid-frame). */
+    const glow = G.fx && G.fx.glow;
+    if (glow && typeof glow.spawn === 'function') {
+      if (!this._tpl) {
+        this._tpl = {
+          size: 0, size1: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+          kind: 0, life: 1, drag: 0, gx: 0, gy: 0, gz: 0,
+          color: [1, 1, 1], color1: [1, 1, 1], frame: 0,
+          alpha: 1, aIn: 0, aOut: 1, soft: 0, stretch: 0,
+          rot: 0, rotV: 0, fire: 0, turb: 0
+        };
       }
-      /* embers drifting up from fires / street */
+      const tpl = this._tpl;
+      /* embers rising from the burning street */
       this.emberAcc += dt * 3 * storm;
-      n = this.emberAcc | 0;
-      this.emberAcc -= n;
-      n = Math.min(n, 3);
-      for (let i = 0; i < n; i++) {
-        if (!p) break;
-        p.size = 0.015 + r.next() * 0.025; p.size1 = p.size * 0.5;
-        p.x = cam.x + (r.next() - 0.5) * 24;
-        p.y = cam.y - 2 + r.next() * 4;
-        p.z = cam.z + (r.next() - 0.5) * 24;
-        p.vx = (r.next() - 0.5) * 0.6;
-        p.vy = 0.4 + r.next() * 0.8;
-        p.vz = (r.next() - 0.5) * 0.6;
-        p.kind = KIND.EMBER; p.life = 3 + r.next() * 4; p.drag = 0.3; p.gy = 0.1; p.gx = 0; p.gz = 0;
-        p.color = [1.0, 0.5, 0.15]; p.color1 = [0.6, 0.05, 0.01];
-        p.frame = FR.ember; p.alpha = 0.9; p.aIn = 0.1; p.aOut = 0.9;
-        p.soft = 0.3; p.stretch = 0.4; p.rot = 0; p.rotV = 0; p.fire = 1.0; p.turb = 0.6;
-        G.fx.glow.spawn(p);
+      let ne = this.emberAcc | 0;
+      this.emberAcc -= ne;
+      ne = Math.min(ne, 3);
+      for (let i = 0; i < ne; i++) {
+        tpl.size = 0.015 + r.next() * 0.025; tpl.size1 = tpl.size * 0.5;
+        tpl.x = cam.x + (r.next() - 0.5) * 24;
+        tpl.y = cam.y - 2 + r.next() * 4;
+        tpl.z = cam.z + (r.next() - 0.5) * 24;
+        tpl.vx = (r.next() - 0.5) * 0.6;
+        tpl.vy = 0.4 + r.next() * 0.8;
+        tpl.vz = (r.next() - 0.5) * 0.6;
+        tpl.kind = KIND.EMBER; tpl.life = 3 + r.next() * 4; tpl.drag = 0.3; tpl.gy = 0.1; tpl.gx = 0; tpl.gz = 0;
+        tpl.color[0] = 1.0; tpl.color[1] = 0.5; tpl.color[2] = 0.15;
+        tpl.color1[0] = 0.6; tpl.color1[1] = 0.05; tpl.color1[2] = 0.01;
+        tpl.frame = FR.ember; tpl.alpha = 0.9; tpl.aIn = 0.1; tpl.aOut = 0.9;
+        tpl.soft = 0.3; tpl.stretch = 0.4; tpl.rot = 0; tpl.rotV = 0; tpl.fire = 1.0; tpl.turb = 0.6;
+        glow.spawn(tpl);
+      }
+      /* grey ash drifting down through the drizzle */
+      const ashAmt = clamp(0.35 + storm * 0.9, 0, 1);
+      this.ashAcc += dt * 7 * ashAmt;
+      let na = this.ashAcc | 0;
+      this.ashAcc -= na;
+      na = Math.min(na, 6);
+      for (let i = 0; i < na; i++) {
+        tpl.size = 0.008 + r.next() * 0.014; tpl.size1 = tpl.size * 0.7;
+        tpl.x = cam.x + (r.next() - 0.5) * 20;
+        tpl.y = cam.y + 2 + r.next() * 6;
+        tpl.z = cam.z + (r.next() - 0.5) * 20;
+        tpl.vx = (r.next() - 0.5) * 0.5 + 0.3;
+        tpl.vy = -0.25 - r.next() * 0.4;
+        tpl.vz = (r.next() - 0.5) * 0.5;
+        tpl.kind = KIND.SMOKE; tpl.life = 5 + r.next() * 5; tpl.drag = 0.15; tpl.gy = -0.05; tpl.gx = 0; tpl.gz = 0;
+        tpl.color[0] = 0.42; tpl.color[1] = 0.42; tpl.color[2] = 0.45;
+        tpl.color1[0] = 0.20; tpl.color1[1] = 0.20; tpl.color1[2] = 0.22;
+        tpl.frame = FR.smoke0; tpl.alpha = 0.35; tpl.aIn = 0.4; tpl.aOut = 1.0;
+        tpl.soft = 0.1; tpl.stretch = 0; tpl.rot = r.next() * TAU; tpl.rotV = (r.next() - 0.5) * 2; tpl.fire = 0; tpl.turb = 0.8;
+        glow.spawn(tpl);
       }
     }
   }

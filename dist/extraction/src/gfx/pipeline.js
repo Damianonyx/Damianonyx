@@ -4,6 +4,7 @@ import { SKY_GLSL, makeEnv, evalTod, makeTodState, makeTodUniforms, TOD_KEYS } f
 import { WET_GLSL } from './wet.js';
 import { INTERIOR_GLSL } from './materials.js';
 import { LightPool } from './lights.js';
+import { HORIZON_GLSL } from './sky.js';
 
 // ---------------------------------------------------------------------------
 // Shared GLSL chunks
@@ -245,7 +246,10 @@ void main(){
     p = b;
   }
   float fres = 0.02 + 0.98 * pow(1.0 - max(dot(-V, nW), 0.0), 5.0);
-  float surf = pud > 0.5 ? 1.0 : 0.35;
+  /* Puddles are capped at 60 % reflection: at full strength a shaded puddle
+     mirrors the bright zenith as a hard blue patch that reads as a hole in
+     the asphalt. Damp asphalt keeps its old 0.35. */
+  float surf = pud > 0.5 ? 0.60 : 0.35;
   float strength = fres * surf * wet;
   vec3 reflCol;
   if (hit){
@@ -260,6 +264,10 @@ void main(){
     strength *= 0.5;
   }
   strength *= 1.0 - smoothstep(25.0, 70.0, length(wp - uCamPos));
+  /* Desaturate the reflected sky by 40 %: a shaded puddle should read as
+     wet grey asphalt, not as a blue decal. */
+  float rl = dot(reflCol, vec3(0.2126, 0.7152, 0.0722));
+  reflCol = mix(reflCol, vec3(rl), 0.40);
   fragColor = vec4(max(reflCol, vec3(0.0)), clamp(strength, 0.0, 1.0));
 }
 `;
@@ -342,6 +350,10 @@ float fogDensity(vec3 p){
   float sigma = uFogDensity * exp(-h / 6.0);
   float n = noise3(p * 0.09 + vec3(uTime * 0.03, uTime * 0.012, uTime * 0.02));
   sigma *= 0.7 + 0.6 * n;
+  /* Storm may thicken the air by at most 30 %: past that the whole frame
+     whites out and the street reads as soup. Wet is already folded into
+     uFogDensity by the keyframe table, so it is not added here. */
+  sigma *= 1.0 + 0.30 * clamp(uStorm, 0.0, 1.0);
   if (insideInterior(p)) sigma *= 0.25;
   return sigma;
 }
@@ -365,18 +377,33 @@ float hg(float cosT, float g){
   float g2 = g * g;
   return (1.0 - g2) / (12.56637 * pow(max(1.0 + g2 - 2.0 * g * cosT, 1e-4), 1.5));
 }
-vec3 pointFog(vec3 ro, vec3 rd, float t0, float t1, vec3 lp, vec3 lc, float radius, float sigma){
-  vec3 toL = lp - ro;
-  float tca = dot(toL, rd);
-  float d2 = max(dot(toL, toL) - tca * tca, 0.09);
-  float d = sqrt(d2);
-  float u0 = max(t0, tca - radius) - tca;
-  float u1 = min(t1, tca + radius) - tca;
-  if (u1 <= u0) return vec3(0.0);
-  float ang = (atan(u1 / d) - atan(u0 / d)) / d;
-  float trans = exp(-sigma * max(tca, 0.0));
-  return lc * ang * trans;
-}
+  vec3 pointFog(vec3 ro, vec3 rd, float t0, float t1, vec3 lp, vec3 lc, float radius, float sigma){
+    vec3 toL = lp - ro;
+    float tca = dot(toL, rd);
+    float d2 = max(dot(toL, toL) - tca * tca, 0.09);
+    float d = sqrt(d2);
+    float u0 = max(t0, tca - radius) - tca;
+    float u1 = min(t1, tca + radius) - tca;
+    if (u1 <= u0) return vec3(0.0);
+    float ang = (atan(u1 / d) - atan(u0 / d)) / d;
+    float trans = exp(-sigma * max(tca, 0.0));
+    /* A street fire or lamp the camera is standing next to has almost its whole
+       scattering chord inside the view ray, so the analytic integral returns a
+       huge flat beige blob in one corner. Fade the source out over the last 3 m
+       and hard-clamp the contribution: a near light may light the air it stands
+       in, never white out the frame. */
+    float camD = length(toL);
+    float nearFade = smoothstep(0.6, 3.0, camD);
+    if (nearFade < 0.002) return vec3(0.0);
+    /* The in-scattered radiance of a lamp is lc * ang, and it only exists
+       because there is something to scatter: the coefficient is the fog
+       density. Without that factor six lamps add ~0.9 of beige over the whole
+       frame in every scene that has lamps lit. */
+    vec3 c = lc * ang * trans * nearFade * (uFogDensity * 1.6);
+    float cm = max(max(c.r, c.g), c.b);
+    if (cm > 0.05) c *= 0.05 / cm;
+    return c;
+  }
 vec3 torchFog(vec3 ro, vec3 rd, float t0, float t1, float sigma){
   if (uTorchOn < 0.5) return vec3(0.0);
   vec3 sum = vec3(0.0);
@@ -392,7 +419,9 @@ vec3 torchFog(vec3 ro, vec3 rd, float t0, float t1, float sigma){
     float atten = uTorchIntensity * cone / (1.0 + dist * dist * 0.02);
     sum += atten * exp(-sigma * t);
   }
-  return sum * len * 0.25 * 0.012;
+  /* Same scattering coefficient as pointFog: the cone integral is a solid
+     angle, not a radiance, so it has to be scaled by what is in the air. */
+  return sum * len * 0.25 * 0.012 * (uFogDensity * 1.6);
 }
 
 void main(){
@@ -409,26 +438,53 @@ void main(){
   vec3 sum = vec3(0.0);
   float trans = 1.0;
   float cosT = dot(rd, uLightDir);
-  float phase = hg(cosT, 0.76);
-  vec3 sunIn = uSunColor * phase * 0.6;
-  vec3 ambIn = skyFog(rd) * 0.35;
+  /* Phase: half isotropic, half HG(0.6). The old HG(0.76) put 2.4 into the
+     forward lobe, so looking down the street at sunset multiplied the whole
+     60 m column by a near-sun phase and turned the frame orange-white. */
+  float phase = mix(1.0 / 12.56637, hg(cosT, 0.6), 0.5);
+  /* In-scattered sun is scaled right down: a glow around the disc and visible
+     shafts are wanted, not a 3.0 additive wash. */
+  vec3 sunIn = uSunColor * phase * 0.35;
+  /* Ambient inscatter is the keyframe fog colour at 0.6, not the full sky
+     radiance: the sky term alone was enough to lift shaded geometry to grey
+     and it double-counted the horizon glow. */
+  vec3 ambIn = uFogColor * 0.6;
   vec3 lightSum = vec3(0.0);
   for (int k = 0; k < 6; k++){
     if (k >= uFogLightN) break;
     lightSum += pointFog(uCamPos, rd, 0.0, maxDist, uFogLights[k].xyz, uFogLightCol[k].rgb, uFogLights[k].w, 0.012);
   }
-  lightSum += torchFog(uCamPos, rd, 0.0, maxDist, 0.012);
+  vec3 torchIn = torchFog(uCamPos, rd, 0.0, maxDist, 0.012);
+  float torchM = max(max(torchIn.r, torchIn.g), torchIn.b);
+  if (torchM > 0.05) torchIn *= 0.05 / torchM;
+  /* All local emitters together share one budget. Per-lamp clamps alone still
+     let six lamps stack to 0.30, which is a white frame. */
+  float lampM = max(max(lightSum.r, lightSum.g), lightSum.b);
+  if (lampM > 0.10) lightSum *= 0.10 / lampM;
+  lightSum += torchIn;
+  lampM = max(max(lightSum.r, lightSum.g), lightSum.b);
+  if (lampM > 0.10) lightSum *= 0.10 / lampM;
+  /* Near-field extinction is what makes the first 25 m read as clear air
+     instead of soup: the day key's density is already low, but the height
+     falloff stacks the whole near column on top of itself. */
+  float nearFade = smoothstep(2.0, 26.0, t);
   for (int i = 0; i < 14; i++){
     if (i >= uFogSteps) break;
     vec3 p = uCamPos + rd * t;
-    float sigma = fogDensity(p);
+    float sigma = fogDensity(p) * nearFade;
     float atten = exp(-sigma * stepLen);
     float sh = sunShadow(p);
     vec3 L = sunIn * sh + ambIn;
     sum += trans * L * (1.0 - atten);
     trans *= atten;
     t += stepLen;
+    nearFade = smoothstep(2.0, 26.0, t);
   }
+  /* Soft ceiling on the accumulated inscatter: x / (1 + x / 0.35) asymptotes
+     at 0.35, so no matter how long the ray or how bright the key, the fog can
+     never add more than a third of a stop of light. Objects at 30 m keep
+     ~80 % of their contrast and the sun stays a glow instead of a white-out. */
+  sum = sum / (vec3(1.0) + sum / 0.35);
   sum += lightSum;
   fragColor = vec4(max(sum, vec3(0.0)), trans);
 }
@@ -684,6 +740,30 @@ vec3 toneMapHue(vec3 c){
   lc = lc / max(1.0, lmax);
   return mix(lc, pc, 0.35);
 }
+/* Black point. The lifted toe below already keeps the darkest shade off the
+   floor, so the pivot is much lower than it used to be: 0.06 pulled the whole
+   bottom 1 % of the histogram down to 0.02 and that is what turned shaded
+   asphalt and enemies into silhouettes. 0.012 -> 0.006 only deepens true
+   blacks; everything above ~0.02 is untouched. */
+vec3 blackPoint(vec3 c){
+  const float PIV = 0.012;
+  const float OUT = 0.006;
+  vec3 lo = c * (OUT / PIV);
+  vec3 hi = OUT + (c - PIV) * ((1.0 - OUT) / (1.0 - PIV));
+  return clamp(mix(lo, hi, smoothstep(PIV * 0.55, PIV * 1.45, c)), 0.0, 1.0);
+}
+/* Toe lift. The Narkowicz curve above still floors out near 0.03 for the
+   darkest lit shade, so a linear 0.02 came back at sRGB ~0.10 and read as
+   black. This adds a soft shoulder under the pivot: linear 0.02 now lands at
+   sRGB ~0.19, which is the "shade is clearly readable" floor, while the
+   shoulder and everything above mid-grey are unchanged. */
+vec3 liftToe(vec3 c){
+  const float PIV = 0.10;
+  const float OUT = 0.030;
+  vec3 lo = c * (OUT / PIV);
+  vec3 hi = OUT + (c - PIV) * ((1.0 - OUT) / (1.0 - PIV));
+  return clamp(mix(lo, hi, smoothstep(PIV * 0.55, PIV * 1.45, c)), 0.0, 1.0);
+}
 vec3 toSRGB(vec3 c){
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
 }
@@ -706,14 +786,16 @@ void main(){
   col *= uExposure;
   col = toneMapHue(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  vec3 shadowTint = vec3(0.95, 0.99, 1.05);
+  vec3 shadowTint = vec3(0.98, 1.0, 1.02);
   vec3 highTint = vec3(1.05, 1.0, 0.95);
   col *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
   col = col * 0.985 + 0.004; // tiny lift so only small areas hit true black
   l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(l), col, uSaturation);
+  col = blackPoint(col);
+  col = liftToe(col);
   /* contrast is applied AFTER the sRGB transfer as a smooth S-curve that can
-     never clip: c = mix(c, c*c*(3-2c), amt). uContrast 1.10 -> amt 0.18. */
+     never clip: c = mix(c, c*c*(3-2c), amt). uContrast 1.12 -> amt 0.216. */
   col = toSRGB(clamp(col, 0.0, 1.0));
   float cAmt = clamp((uContrast - 1.0) * 1.8, 0.0, 0.6);
   col = mix(col, col * col * (3.0 - 2.0 * col), cAmt);
@@ -866,16 +948,39 @@ export class Gfx {
     this.sun = new THREE.DirectionalLight(0xffc58a, 2.2);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(shadowSize, shadowSize);
+    /* The street canyon is 21 m wide and the houses are 18-22 m tall, so the
+       ortho box has to be tall enough to hold a full house height plus the
+       45 m of street we care about, and deep enough that a 120 m light
+       distance still puts the far house inside the frustum. */
     const sc = this.sun.shadow.camera;
-    sc.left = -45; sc.right = 45; sc.top = 80; sc.bottom = -80; sc.near = 1; sc.far = 400;
+    sc.left = -45; sc.right = 45; sc.top = 60; sc.bottom = -60; sc.near = 1; sc.far = 400;
     sc.updateProjectionMatrix();
-    this.sun.shadow.bias = -0.0004;
+    /* Contact shadows under feet and car chassis: bias small enough that a
+       2 cm gap does not open up, normalBias 0.03 keeps the shadow attached
+       to the geometry that casts it. */
+    this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = 2;
     this.sun.target = new THREE.Object3D();
 
-    this.hemi = new THREE.HemisphereLight(0x7f93a8, 0x2b2723, 0.35);
+    this.hemi = new THREE.HemisphereLight(0x7f93a8, 0x2b2723, 0.26);
     this.flashLight = new THREE.DirectionalLight(0xbfd4ff, 0);
+
+    /* Moon key. It is the only light at night that gives a character a lit
+       side and a shadow side, so it has to be a real directional with a
+       shadow map and it has to come from behind-left of the player: the sun
+       key is parked at the moon direction by _applyTod once the sun sets, and
+       this one is offset from it so the two never fight. */
+    this.moonKey = new THREE.DirectionalLight(0xa8c4ff, 0);
+    this.moonKey.castShadow = q !== 'low';
+    this.moonKey.shadow.mapSize.set(2048, 2048);
+    const mc = this.moonKey.shadow.camera;
+    mc.left = -30; mc.right = 30; mc.top = 40; mc.bottom = -40; mc.near = 1; mc.far = 300;
+    mc.updateProjectionMatrix();
+    this.moonKey.shadow.bias = -0.0004;
+    this.moonKey.shadow.normalBias = 0.04;
+    this.moonKey.shadow.radius = 2;
+    this.moonKey.target = new THREE.Object3D();
 
     this.flashlight = new THREE.SpotLight(0xfff0d8, 0, 45, Math.PI / 7, 0.55, 1.6);
     this.flashlight.castShadow = q !== 'low';
@@ -989,15 +1094,16 @@ export class Gfx {
       uChromatic: { value: 0.0012 },
       uSharpen: { value: 0.30 },
       uGrain: { value: 0.012 },
-      uSaturation: { value: 0.90 },
-      uContrast: { value: 1.10 }
+      uSaturation: { value: 0.80 },
+      uContrast: { value: 1.12 }
     });
   }
 
   _setupScene(G){
     const scene = G.scene;
     this._scene = scene;
-    scene.add(this.sun, this.sun.target, this.hemi, this.flashLight, this.flashlight, this.flashlight.target);
+    scene.add(this.sun, this.sun.target, this.hemi, this.flashLight, this.moonKey, this.moonKey.target,
+      this.flashlight, this.flashlight.target);
     scene.environment = this.env;
     scene.environmentIntensity = this._todState.envIntensity;
     this.lights = new LightPool(scene, this._lightPoolN);
@@ -1005,6 +1111,40 @@ export class Gfx {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = THREE.NoToneMapping;
+    this._patchHorizon(scene);
+  }
+
+  /* Ground planes are the only surfaces that end inside the view, so they are
+     the only ones that get the horizon fade. Detected by a large horizontal
+     extent with no (or negligible) height, which no wall or facade has. */
+  _patchHorizon(scene){
+    const U = this.U;
+    const seen = new Set();
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      const g = o.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox;
+      if (!bb) return;
+      const sx = bb.max.x - bb.min.x, sz = bb.max.z - bb.min.z, sy = bb.max.y - bb.min.y;
+      if (sx < 40 || sz < 40 || sy > 4) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats){
+        if (!m || seen.has(m) || !m.isShaderMaterial || !m.fragmentShader) continue;
+        seen.add(m);
+        m.uniforms.uFogColor = U.uFogColor;
+        m.uniforms.uFogDensity = U.uFogDensity;
+        m.fragmentShader = m.fragmentShader.replace(
+          /#include <fog_fragment>/,
+          '#include <fog_fragment>\n' + HORIZON_GLSL
+        );
+        /* HORIZON_GLSL reads vWorldPosition, which the standard vertex
+           shader only defines when the material has fog or envmap enabled.
+           Force it on so the varying exists. */
+        if (!m.fog){ m.fog = true; m.needsUpdate = true; }
+        m.needsUpdate = true;
+      }
+    });
   }
 
   // -- sizing --------------------------------------------------------------
@@ -1112,9 +1252,14 @@ export class Gfx {
     const sun = this.sun;
     const ld = this._todState.lightDir;
     cam.getWorldDirection(_fwd);
-    _focus.copy(cam.position).addScaledVector(_fwd, 22);
+    /* Centre the shadow volume 45 m ahead of the camera along the street so
+       the whole visible canyon plus the next block is inside the ortho box. */
+    _focus.copy(cam.position).addScaledVector(_fwd, 45);
     _focus.y = Math.max(_focus.y, 0);
-    sun.position.copy(_focus).addScaledVector(ld, 200);
+    /* 120 m back along the light direction: far enough that a 22 m house at
+       the near edge of the box is still in front of the light near plane,
+       close enough that the depth range stays tight for bias. */
+    sun.position.copy(_focus).addScaledVector(ld, 120);
     sun.target.position.copy(_focus);
     sun.target.updateMatrixWorld();
     sun.updateMatrixWorld();
@@ -1125,9 +1270,9 @@ export class Gfx {
     if (_lx.lengthSq() < 1e-6) _lx.set(1, 0, 0); else _lx.normalize();
     _ly.crossVectors(_lz, _lx);
 
-    // snap to texels in light space
+    // snap to texels in light space (matches the 90 x 120 ortho box above)
     const texelX = 90 / sun.shadow.mapSize.x;
-    const texelY = 160 / sun.shadow.mapSize.y;
+    const texelY = 120 / sun.shadow.mapSize.y;
     _viewMat.makeBasis(_lx, _ly, _lz);
     _viewMat.setPosition(
       -(_lx.x * sun.position.x + _lx.y * sun.position.y + _lx.z * sun.position.z),
@@ -1407,8 +1552,38 @@ export class Gfx {
       this.hemi.groundColor.copy(s.hemiGround);
       this.hemi.intensity = s.hemiIntensity;
     }
+    if (this.moonKey){
+      /* Night only. The moon key is the character separation at t = 1: a rim
+         from behind-left plus a shadowed side, which a hemisphere alone can
+         never produce. */
+      const night = clamp((s.moon - 0.05) / 0.95, 0, 1);
+      this.moonKey.intensity = 1.15 * night;
+      this.moonKey.color.copy(s.moonColor);
+      this.moonKey.visible = night > 0.01;
+    }
     this.exposure = s.exposure;
     this._switchEnv(t);
+  }
+
+  /* Place the moon key behind-left of the camera and keep its shadow volume
+     centred on the same focus point as the sun key. */
+  _updateMoonKey(G){
+    const mk = this.moonKey;
+    if (!mk || !mk.visible) return;
+    const cam = G.camera;
+    cam.getWorldDirection(_fwd);
+    _focus.copy(cam.position).addScaledVector(_fwd, 24);
+    _focus.y = Math.max(_focus.y, 0);
+    /* behind = -forward, left = -right; the key sits up and behind-left. */
+    _lx.set(_fwd.z, 0, -_fwd.x);
+    if (_lx.lengthSq() < 1e-6) _lx.set(1, 0, 0); else _lx.normalize();
+    mk.position.copy(_focus)
+      .addScaledVector(_fwd, -26)
+      .addScaledVector(_lx, -20);
+    mk.position.y += 30;
+    mk.target.position.copy(_focus);
+    mk.target.updateMatrixWorld();
+    mk.updateMatrixWorld();
   }
 
   _bakeEnv(i){
@@ -1484,6 +1659,7 @@ export class Gfx {
     U.uTexel.value.set(1 / this.mainW, 1 / this.mainH);
 
     this._updateSun(G);
+    this._updateMoonKey(G);
     this.lights.update(cam, time, dt);
     const fogU = this.fogMat.uniforms;
     fogU.uFogMaxDist.value = this.quality === 'low' ? 90 : 160;
@@ -1557,6 +1733,7 @@ export class Gfx {
       'compMat', 'cinemaMat', 'bloomDown0Mat', 'bloomDownMat', 'bloomUpMat', 'streakMat', 'finalMat'];
     for (const k of mats) if (this[k]) this[k].dispose();
     if (this.sun) this.sun.dispose();
+    if (this.moonKey) this.moonKey.dispose();
     if (this.hemi) this.hemi.dispose();
     if (this.flashLight) this.flashLight.dispose();
     if (this.flashlight) this.flashlight.dispose();

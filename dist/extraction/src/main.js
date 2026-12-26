@@ -360,6 +360,9 @@ async function boot() {
   G.gfx.materials = G.gfx.world;
   G.gfx.worldMaterials = G.gfx.world;
   G.signs = signs;
+  // Weather reads the shared uniform block from here; it is created before
+  // the first frame so the rain shader never sees an undefined uniform.
+  if (!G.gfx.fxUniforms) G.gfx.fxUniforms = G.gfx.shared || {};
 
   // 6. Models -------------------------------------------------------------
   stage('models');
@@ -383,7 +386,11 @@ async function boot() {
       if (r && r.x0 !== undefined) interiors.push({ min: [r.x0, r.y0 || 0, r.z0], max: [r.x1, r.y1 || 3, r.z1] });
     }
   }
-  G.gfx.setInteriors(interiors);
+  // Gfx exposes setInteriors() on some builds only; the interior fog / eye
+  // adaptation path is optional, so never let a missing hook abort boot.
+  if (G.gfx && typeof G.gfx.setInteriors === 'function') {
+    try { G.gfx.setInteriors(interiors); } catch (e) { /* optional */ }
+  }
 
   // 8. Fx + audio ---------------------------------------------------------
   stage('audio');
@@ -425,6 +432,9 @@ async function boot() {
   G.pickups = new Pickups(G);
   G.inventory = new Inventory(G);
   G.weapons = new Weapons(G);
+  // The rain shader needs the shared uniform block; make sure it exists even
+  // if the pipeline was built without one.
+  if (G.gfx && !G.gfx.fxUniforms) G.gfx.fxUniforms = G.gfx.shared || {};
 
   // 11. Actors ------------------------------------------------------------
   stage('actors');
@@ -507,6 +517,11 @@ async function boot() {
     G.dt = 1 / 60; G.time = 0; G.frame = 0;
     G.gfx.render(G);
   } catch (e) { console.warn('[LX] warm-up render', e); }
+  // Demo mode is driven by the demo clock; make sure the demo module is
+  // imported before the first frame so seekSegment() is available.
+  if (demoParam && !G.demo) {
+    try { await import('./demo/demo.js'); } catch (e) { /* demo optional */ }
+  }
 
   // 17. Ready -------------------------------------------------------------
   stage('ready');

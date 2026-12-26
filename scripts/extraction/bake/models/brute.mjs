@@ -535,19 +535,47 @@ export function build() {
     muscle(body, th, sh, 0.15, [0.32, 0.065, 0.058], 'thigh' + side);
     muscle(body, sh, ft, 0.105, [0.30, 0.058, 0.052], 'shin' + side);
     body.add(ellipsoid(0.12, 0.10, 0.10).at(sh[0], sh[1], sh[2] + 0.025), { mat: 16, color: BONE_DARK, rough: 0.34, k: 0.014, bone: 'shin' + side });
+    // The trouser legs must NOT touch: if the two fields fuse below the crotch
+    // the mesher builds one surface and its vertices get weights from both
+    // legs, which is what dragged the hems into spikes.  Thighs keep their
+    // mass (they are above the crotch and 0.38 m apart); everything below the
+    // crotch is pulled in to r 0.128 -> 0.088 against a 0.45 m bone spread,
+    // leaving ~0.19 m of clear air between the legs -- far more than the 2 cm
+    // minimum -- even with the 9 mm cloth thickness and the 6 mm noise bias.
     const trouserBias = (x, y, z) => 0.006 * noise3(x * 20, y * 20, z * 20) - Math.max(0, 0.72 - y) * 0.035;
+    const crotchY = 1.10;                       // hip joint height
+    const legTaper = (y) => clamp((crotchY + 0.06 - y) / 0.14, 0, 1);
+    const upperR0 = lerp(0.178, 0.128, legTaper(th[1]));
+    const upperR1 = lerp(0.138, 0.088, legTaper(sh[1]));
+    const lowR0 = lerp(0.135, 0.088, legTaper(sh[1]));
+    const lowR1 = lerp(0.105, 0.070, legTaper(vlerp(sh, ft, 0.58)[1]));
     // NO bone: the trousers are part of the body field and auto-weight across
     // the knee (thigh -> shin) instead of freezing to one bone.
-    body.wrap(cone(th, sh, 0.178, 0.138), {
+    body.wrap(cone(th, sh, upperR0, upperR1), {
       of: upper, bias: trouserBias, thick: 0.009, off: 0.004, k: 0.008,
       mat: 21, color: TROUSER, rough: 0.80,
     });
-    body.wrap(cone(sh, vlerp(sh, ft, 0.58), 0.135, 0.105), {
+    body.wrap(cone(sh, vlerp(sh, ft, 0.58), lowR0, lowR1), {
       of: lower, bias: trouserBias, thick: 0.008, off: 0.004, k: 0.008,
       mat: 21, color: TROUSER, rough: 0.82,
     });
+    // torn trouser hem: a ragged ring of flaps hanging off the trouser cuff.
+    // Every flap is pinned to the SHIN OF ITS OWN SIDE -- a hem flap weighted
+    // to the hips (or, worse, to the other leg) is exactly the failure that
+    // stretched long spikes from one leg to the other while the brute walked.
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU + 0.35;
+      const rr = lowR1 + 0.004;
+      const hx = sgn * 0.225 + Math.cos(a) * rr;
+      const hz = 0.0 + Math.sin(a) * rr * 0.92;
+      const hy = 0.400 + (sr(71 + i) - 0.5) * 0.030;
+      body.add(box(0.052, 0.075 + 0.030 * sr(77 + i), 0.010, 0.004)
+        .rot((sr(83 + i) - 0.5) * 0.5, a + Math.PI / 2, (sr(89 + i) - 0.5) * 0.6)
+        .at(hx, hy, hz),
+        { mat: 21, color: TROUSER, rough: 0.84, k: 0.004, bone: 'shin' + side });
+    }
     // soot-stained reflective ankle band (torn)
-    body.add(torus(0.112, 0.008).at(sgn * 0.225, 0.43, 0.0), { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'shin' + side });
+    body.add(torus(0.094, 0.008).at(sgn * 0.225, 0.43, 0.0), { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'shin' + side });
     buildBoot(body, side, { skel, kind: 'combat', height: 0.15, color: BOOT });
   }
 

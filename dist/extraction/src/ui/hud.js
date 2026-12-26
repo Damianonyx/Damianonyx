@@ -6,7 +6,10 @@ const BONE = '#e8e4dc';
 const BONE_DIM = 'rgba(232,228,220,0.55)';
 const AMBER = '#e8a33d';
 const RED = '#c4362b';
-const DARK = 'rgba(8,10,13,0.55)';
+
+/* soft type shadow — the only "backing" the HUD uses */
+const SHADOW = '0 1px 3px rgba(0,0,0,0.85), 0 0 12px rgba(0,0,0,0.45)';
+const SHADOW_SOFT = '0 1px 2px rgba(0,0,0,0.7)';
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -17,6 +20,104 @@ function normAngle(a) {
   if (a < 0) a += TAU;
   return a;
 }
+
+function smallCaps(str) {
+  const s = String(str || '');
+  return s.length > 1 ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s.toUpperCase();
+}
+
+/* ------------------------------------------------------------------ *
+ * Thin-line weapon outlines. Unit space: x -100..100, y -34..30.
+ * Stroked paths only — stock, receiver, magazine, handguard, barrel,
+ * optic, plus grip / pump / slide details per class.
+ * ------------------------------------------------------------------ */
+const WEAPON_PATHS = {
+  rifle: [
+    // stock + buttpad + cheek riser
+    'M-100,-10 L-86,-10 L-80,-4 L-62,-4 L-62,8 L-88,8 L-100,14 Z',
+    'M-100,-10 L-100,14',
+    'M-84,-10 L-84,8',
+    'M-78,-14 L-64,-14 L-64,-10 L-78,-10 Z',
+    // receiver
+    'M-62,-12 L-6,-12 L-6,8 L-62,8 Z',
+    'M-56,-6 L-14,-6',
+    'M-58,2 L-40,2',
+    // magazine (curved)
+    'M-40,8 L-22,8 L-19,26 Q-30,30 -41,26 Z',
+    'M-36,10 L-34,25',
+    // pistol grip
+    'M-14,8 L-4,8 L-8,24 L-17,22 Z',
+    // trigger guard
+    'M-10,8 L-10,13 L-2,13 L-2,8',
+    // handguard + rail + vents
+    'M-6,-9 L52,-9 L52,5 L-6,5 Z',
+    'M-6,-12 L52,-12',
+    'M4,-12 L4,-9 M14,-12 L14,-9 M24,-12 L24,-9 M34,-12 L34,-9 M44,-12 L44,-9',
+    'M2,-3 L44,-3 M2,1 L44,1',
+    // barrel + muzzle
+    'M52,-5 L88,-5 L88,1 L52,1 Z',
+    'M88,-7 L96,-7 L96,3 L88,3 Z',
+    'M91,-7 L91,3 M94,-7 L94,3',
+    // front sight
+    'M46,-12 L46,-17 L50,-17 L50,-12',
+    // optic: riser, tube, mounts, lens
+    'M-34,-12 L-34,-16 L-6,-16 L-6,-12',
+    'M-42,-26 L-2,-26 Q4,-26 4,-21 L4,-19 Q4,-16 -2,-16 L-42,-16 Q-48,-16 -48,-21 L-48,-23 Q-48,-26 -42,-26 Z',
+    'M-38,-16 L-38,-12 M-12,-16 L-12,-12',
+    'M-44,-24 L-44,-18',
+    // charging handle + ejection port
+    'M-62,-14 L-56,-14 L-56,-12 L-62,-12 Z',
+    'M-30,-10 L-18,-10 L-18,-4 L-30,-4 Z'
+  ],
+  shotgun: [
+    // stock
+    'M-100,-8 L-84,-8 L-76,-2 L-60,-2 L-60,8 L-86,8 L-100,16 Z',
+    'M-100,-8 L-100,16',
+    'M-80,-8 L-80,8',
+    // receiver
+    'M-60,-10 L-14,-10 L-14,8 L-60,8 Z',
+    'M-54,-4 L-20,-4',
+    'M-56,3 L-44,3',
+    // trigger guard + grip
+    'M-16,8 L-16,13 L-8,13 L-8,8',
+    'M-12,8 L-6,8 L-9,20 L-16,18 Z',
+    // tube magazine (under barrel)
+    'M-6,4 L58,4 L58,9 L-6,9 Z',
+    'M50,4 L50,9',
+    // pump / forend
+    'M6,-9 L34,-9 L36,4 L4,4 Z',
+    'M10,-9 L10,4 M16,-9 L16,4 M22,-9 L22,4 M28,-9 L28,4',
+    // barrel + muzzle
+    'M-6,-8 L86,-8 L86,-3 L-6,-3 Z',
+    'M86,-10 L94,-10 L94,-1 L86,-1 Z',
+    // bead sight
+    'M78,-8 L78,-12 L81,-12 L81,-8',
+    // shell carrier
+    'M-58,8 L-58,14 M-52,8 L-52,14 M-46,8 L-46,14'
+  ],
+  pistol: [
+    // slide
+    'M-46,-14 L34,-14 L46,-8 L46,-2 L-46,-2 Z',
+    'M-40,-10 L28,-10',
+    // serrations
+    'M-42,-14 L-42,-2 M-37,-14 L-37,-2 M-32,-14 L-32,-2',
+    'M30,-13 L30,-3 M35,-12 L35,-3 M40,-11 L40,-3',
+    // frame
+    'M-46,-2 L46,-2 L46,2 L-14,2 L-18,6 L-46,6 Z',
+    // trigger guard + trigger
+    'M-14,2 L-14,14 L2,14 L2,2',
+    'M-6,2 L-6,9',
+    // grip
+    'M-42,6 L-18,6 L-24,30 L-48,26 Z',
+    'M-40,12 L-22,12 M-41,18 L-23,18 M-42,24 L-24,24',
+    // muzzle
+    'M46,-9 L50,-9 L50,-3 L46,-3 Z',
+    // rear sight + optic
+    'M-44,-14 L-44,-18 L-38,-18 L-38,-14',
+    'M-30,-18 L-30,-21 L-8,-21 L-8,-18',
+    'M-34,-30 L-6,-30 Q-2,-30 -2,-26 L-2,-24 Q-2,-21 -6,-21 L-34,-21 Q-38,-21 -38,-26 L-38,-27 Q-38,-30 -34,-30 Z'
+  ]
+};
 
 export class Hud {
   constructor(G, canvas) {
@@ -40,6 +141,10 @@ export class Hud {
     this._flash = 0;
     this._stage = null;
     this._offs = [];
+
+    /* objective fade tracking */
+    this._objText = null;
+    this._objT = 0;
 
     this._bind();
     const w = canvas && canvas.clientWidth ? canvas.clientWidth : (window.innerWidth || 1280);
@@ -119,10 +224,8 @@ export class Hud {
       this.canvas.style.width = this.w + 'px';
       this.canvas.style.height = this.h + 'px';
     }
-    const raw = Math.min(this.w / 1920, this.h / 1080);
-    let s = clamp(raw, 0.62, 1.45);
-    if (this.w < 900 || this.h < 560) s = Math.max(s, 0.78);
-    this.s = s;
+    /* scale purely from canvas height: 1080p = 1.0 */
+    this.s = clamp(this.h / 1080, 0.5, 1.6);
     this._tw.clear();
     this._grads.clear();
   }
@@ -145,6 +248,13 @@ export class Hud {
     if (this._banner) { this._banner.t += dt; if (this._banner.t >= this._banner.dur) this._banner = null; }
     if (this._sub) { this._sub.t += dt; if (this._sub.t >= this._sub.dur) this._sub = null; }
     if (this._flash > 0) this._flash = Math.max(0, this._flash - dt * 2.5);
+
+    /* objective change -> restart fade timer */
+    const m = G.mission, obj = m && m.objective;
+    const txt = obj ? (obj.text || '') : '';
+    if (txt !== this._objText) { this._objText = txt; this._objT = 0; }
+    else this._objT += dt;
+
     this._updateInteract(dt);
   }
 
@@ -163,24 +273,68 @@ export class Hud {
     this._holdKey = I.target || null;
   }
 
+  /* ---------------- visibility / opacity ---------------- */
+
+  _cineHide() {
+    const G = this.G;
+    if (!G || !G.demo) return false;
+    const shot = G.demo.shot || G.demo.cine || G.demo.current;
+    return !!(shot && shot.hideHud);
+  }
+
+  _letterbox() {
+    const G = this.G;
+    if (!G || !G.gfx) return 0;
+    const lb = G.gfx.letterbox;
+    return typeof lb === 'number' ? lb : 0;
+  }
+
+  _computeBase() {
+    const G = this.G;
+    const demo = !!(G && G.demo);
+    let a = 1;
+    if (this._cineHide()) a = 0;
+    else {
+      const lb = this._letterbox();
+      if (lb > 0) a = 0;
+      else if (demo) a = 0.8;
+    }
+    this._base = clamp(a, 0, 1) * this.opacity;
+    return this._base;
+  }
+
+  _demoOnly() {
+    const G = this.G;
+    return !!(G && G.demo) && !this._cineHide() && this._letterbox() <= 0;
+  }
+
   draw() {
     const ctx = this.ctx;
     if (!ctx || !this.visible || this.opacity <= 0.001) return;
+    const base = this._computeBase();
+    if (base <= 0.002) return;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
     ctx.textBaseline = 'alphabetic';
-    this._base = this.opacity;
-    this._drawCompass(ctx);
-    this._drawObjective(ctx);
-    this._drawWorldMarker(ctx);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const demo = this._demoOnly();
+    if (!demo) {
+      this._drawCompass(ctx);
+      this._drawObjective(ctx);
+      this._drawWorldMarker(ctx);
+    }
     this._drawCrosshair(ctx);
     this._drawHealth(ctx);
     this._drawWeapon(ctx);
+    if (!demo) {
+      this._drawCarry(ctx);
+      this._drawToasts(ctx);
+      this._drawBanner(ctx);
+      this._drawSubtitle(ctx);
+    }
     this._drawBoss(ctx);
-    this._drawCarry(ctx);
-    this._drawToasts(ctx);
-    this._drawBanner(ctx);
-    this._drawSubtitle(ctx);
     this._drawArcs(ctx);
   }
 
@@ -203,6 +357,9 @@ export class Hud {
     this._font(ctx, size, weight);
     ctx.fillStyle = color;
     ctx.textBaseline = o.baseline || 'alphabetic';
+    ctx.shadowColor = o.shadow != null ? o.shadow : SHADOW;
+    ctx.shadowBlur = o.shadowBlur != null ? o.shadowBlur * this.s : 6 * this.s;
+    ctx.shadowOffsetY = 1 * this.s;
     if (track > 0) {
       let total = 0; const n = str.length;
       for (let i = 0; i < n; i++) total += this._measure(ctx, str[i], size, weight);
@@ -219,6 +376,9 @@ export class Hud {
       ctx.fillText(str, x, y);
     }
     ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
   }
 
   _wrapText(ctx, str, x, y, maxW, size, o) {
@@ -253,63 +413,67 @@ export class Hud {
     ctx.globalAlpha = 1;
   }
 
-  _backing(ctx, x, y, w, h, alpha, flip) {
-    if (w <= 0 || h <= 0) return;
-    const key = 'b' + (x | 0) + ',' + (y | 0) + ',' + (w | 0) + ',' + (h | 0) + ',' + alpha + ',' + (flip ? 1 : 0);
-    let g = this._grads.get(key);
-    if (!g) {
-      g = ctx.createLinearGradient(0, y, 0, y + h);
-      if (flip) { g.addColorStop(0, 'rgba(8,10,13,0)'); g.addColorStop(1, 'rgba(8,10,13,' + alpha + ')'); }
-      else { g.addColorStop(0, 'rgba(8,10,13,' + alpha + ')'); g.addColorStop(1, 'rgba(8,10,13,0)'); }
-      this._grads.set(key, g);
-    }
-    ctx.globalAlpha = this._base;
-    ctx.fillStyle = g;
-    ctx.fillRect(x, y, w, h);
+  /* hairline rule with soft shadow instead of a gradient box */
+  _rule(ctx, x, y, w, color, alpha, width) {
+    const lw = width || 1 * this.s;
+    ctx.globalAlpha = this._a(alpha);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)';
+    ctx.shadowBlur = 3 * this.s;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.stroke();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
 
   _figure(ctx, x, y, s, filled, alpha) {
     ctx.globalAlpha = this._a(alpha);
-    ctx.fillStyle = filled ? AMBER : 'rgba(232,228,220,0.16)';
+    ctx.fillStyle = filled ? AMBER : 'rgba(232,228,220,0.10)';
     ctx.strokeStyle = filled ? AMBER : BONE_DIM;
-    ctx.lineWidth = 1.2 * s;
-    ctx.beginPath(); ctx.arc(x, y - 8 * s, 3.2 * s, 0, TAU); filled ? ctx.fill() : ctx.stroke();
+    ctx.lineWidth = 1 * s;
+    ctx.beginPath(); ctx.arc(x, y - 7 * s, 2.8 * s, 0, TAU); filled ? ctx.fill() : ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(x - 4 * s, y - 3 * s); ctx.lineTo(x + 4 * s, y - 3 * s);
-    ctx.lineTo(x + 5 * s, y + 8 * s); ctx.lineTo(x - 5 * s, y + 8 * s); ctx.closePath();
+    ctx.moveTo(x - 3.6 * s, y - 2.6 * s); ctx.lineTo(x + 3.6 * s, y - 2.6 * s);
+    ctx.lineTo(x + 4.4 * s, y + 7 * s); ctx.lineTo(x - 4.4 * s, y + 7 * s); ctx.closePath();
     filled ? ctx.fill() : ctx.stroke();
     ctx.globalAlpha = 1;
   }
 
   _diamond(ctx, x, y, r, color, alpha) {
     ctx.globalAlpha = this._a(alpha);
-    ctx.strokeStyle = color; ctx.lineWidth = 1.6 * this.s;
+    ctx.strokeStyle = color; ctx.lineWidth = 1.2 * this.s;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 4 * this.s;
     ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.stroke();
     ctx.globalAlpha = this._a(alpha * 0.6);
-    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r * 0.22, 0, TAU); ctx.fill();
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r * 0.2, 0, TAU); ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
 
   _arrow(ctx, x, y, angle, color, alpha) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
     ctx.globalAlpha = this._a(alpha); ctx.fillStyle = color;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 4 * this.s;
     const s = this.s;
-    ctx.beginPath(); ctx.moveTo(9 * s, 0); ctx.lineTo(-6 * s, 6 * s); ctx.lineTo(-6 * s, -6 * s); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(8 * s, 0); ctx.lineTo(-5 * s, 5 * s); ctx.lineTo(-5 * s, -5 * s); ctx.closePath(); ctx.fill();
     ctx.restore(); ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
   }
+
+  /* ---------------- compass ---------------- */
 
   _drawCompass(ctx) {
     const G = this.G, s = this.s, w = this.w;
-    const cw = Math.min(460 * s, w * 0.62), ch = 28 * s;
-    const cx = w / 2, x = cx - cw / 2, y = 14 * s;
-    this._backing(ctx, x - 12 * s, y - 8 * s, cw + 24 * s, ch + 30 * s, 0.5, false);
+    const cw = Math.min(320 * s, w * 0.5), ch = 16 * s;
+    const cx = w / 2, x = cx - cw / 2, y = 18 * s;
     const p = G.player;
     const yaw = p ? (p.aimYaw !== undefined ? p.aimYaw : p.yaw) : 0;
     const heading = normAngle(Math.PI - yaw);
     const half = Math.PI * 0.42;
     const ppd = cw / (half * 2);
-    this._line(ctx, x, y + ch, x + cw, y + ch, BONE_DIM, 1 * s, 0.35);
+
+    this._rule(ctx, x, y + ch, cw, BONE_DIM, 0.4, 1 * s);
+
     for (let deg = -180; deg < 180; deg += 15) {
       const a = deg * Math.PI / 180;
       const d = angDiff(heading, a);
@@ -317,32 +481,37 @@ export class Hud {
       const tx = cx + d * ppd;
       const isCard = deg % 90 === 0;
       const isMajor = deg % 45 === 0;
-      const len = isCard ? 10 * s : isMajor ? 7 * s : 4 * s;
-      this._line(ctx, tx, y + ch, tx, y + ch - len, isCard ? BONE : BONE_DIM, isCard ? 1.6 * s : 1 * s, isCard ? 0.9 : 0.45);
+      const len = isCard ? 8 * s : isMajor ? 5 * s : 3 * s;
+      this._line(ctx, tx, y + ch, tx, y + ch - len, isCard ? BONE : BONE_DIM, isCard ? 1.2 * s : 1 * s, isCard ? 0.85 : 0.4);
       if (isCard) {
         const names = ['N', 'E', 'S', 'W'];
         const idx = ((deg / 90) % 4 + 4) % 4;
-        this._text(ctx, names[idx], tx, y + ch - len - 5 * s, { size: 12 * s, weight: 700, color: deg === 0 ? AMBER : BONE, align: 'center', alpha: 0.9 });
+        this._text(ctx, names[idx], tx, y + ch - len - 4 * s, { size: 10 * s, weight: 600, color: deg === 0 ? AMBER : BONE, align: 'center', alpha: 0.85 });
       }
     }
+
+    /* objective bearing pip */
     const m = G.mission, obj = m && m.objective;
     if (obj && obj.x != null && p && p.pos) {
       const bearing = Math.atan2(obj.x - p.pos.x, -(obj.z - p.pos.z));
       const d = angDiff(heading, bearing);
       if (Math.abs(d) < half) {
         const tx = cx + d * ppd;
-        ctx.globalAlpha = this._a(0.95); ctx.fillStyle = AMBER;
-        ctx.beginPath(); ctx.moveTo(tx, y + ch + 2 * s); ctx.lineTo(tx - 4 * s, y + ch + 8 * s); ctx.lineTo(tx + 4 * s, y + ch + 8 * s); ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = this._a(0.9); ctx.fillStyle = AMBER;
+        ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 3 * this.s;
+        ctx.beginPath(); ctx.moveTo(tx, y + ch + 1 * s); ctx.lineTo(tx - 3 * s, y + ch + 6 * s); ctx.lineTo(tx + 3 * s, y + ch + 6 * s); ctx.closePath(); ctx.fill();
+        ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
         ctx.globalAlpha = 1;
       }
     }
-    ctx.globalAlpha = this._a(0.9); ctx.fillStyle = AMBER;
-    ctx.beginPath(); ctx.moveTo(cx, y - 2 * s); ctx.lineTo(cx - 4 * s, y - 8 * s); ctx.lineTo(cx + 4 * s, y - 8 * s); ctx.closePath(); ctx.fill();
+
+    /* centre caret */
+    ctx.globalAlpha = this._a(0.85); ctx.fillStyle = AMBER;
+    ctx.beginPath(); ctx.moveTo(cx, y + 1 * s); ctx.lineTo(cx - 3 * s, y - 4 * s); ctx.lineTo(cx + 3 * s, y - 4 * s); ctx.closePath(); ctx.fill();
     ctx.globalAlpha = 1;
-    const deg = Math.round(heading * 180 / Math.PI) % 360;
-    const card = ['N', 'E', 'S', 'W'][Math.round(deg / 90) % 4];
-    this._text(ctx, card + ' ' + String(deg).padStart(3, '0'), cx, y + ch + 20 * s, { size: 10 * s, weight: 600, color: BONE_DIM, align: 'center', track: 1.5 * s, alpha: 0.7 });
   }
+
+  /* ---------------- objective (top left, one line) ---------------- */
 
   _drawObjective(ctx) {
     const G = this.G, m = G.mission;
@@ -350,19 +519,35 @@ export class Hud {
     const obj = m.objective;
     if (!obj || !obj.text) return;
     const s = this.s;
-    const x = 36 * s, y = 34 * s;
-    const w = Math.min(430 * s, this.w * 0.52);
-    this._backing(ctx, x - 14 * s, y - 18 * s, w + 28 * s, 104 * s, 0.55, false);
-    this._text(ctx, 'OBJECTIVE', x, y, { size: 10 * s, weight: 600, color: AMBER, track: 2.6 * s, alpha: 0.9 });
-    this._text(ctx, 'LAST EXTRACTION', x, y + 19 * s, { size: 14 * s, weight: 600, color: BONE, alpha: 0.7, track: 1.4 * s });
-    this._wrapText(ctx, obj.text, x, y + 40 * s, w - 90 * s, 16 * s, { size: 16 * s, weight: 500, color: BONE, alpha: 0.95, lineHeight: 19 * s });
+    const mx = this.w * 0.04, my = this.h * 0.04;
+
+    /* fade to 35% six seconds after the objective changed */
+    let a = 1;
+    if (this._objT > 6) a = 0.35;
+    else if (this._objT > 4.5) a = 1 - 0.65 * ((this._objT - 4.5) / 1.5);
+
+    const y = my + 10 * s;
+    /* small amber mark */
+    ctx.globalAlpha = this._a(a * 0.95);
+    ctx.fillStyle = AMBER;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 4 * this.s;
+    ctx.beginPath();
+    ctx.moveTo(mx, y - 5 * s); ctx.lineTo(mx + 5 * s, y); ctx.lineTo(mx, y + 5 * s); ctx.lineTo(mx - 5 * s, y); ctx.closePath();
+    ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+
     const civs = G.civilians && G.civilians.list;
     let saved = 0;
     if (civs) for (let i = 0; i < civs.length; i++) { if (civs[i] && civs[i].state === 'saved') saved++; }
-    const ix = x + w - 70 * s, iy = y + 58 * s;
-    for (let i = 0; i < 3; i++) this._figure(ctx, ix + i * 22 * s, iy, s, i < saved, i < saved ? 0.95 : 0.5);
-    this._text(ctx, saved + '/3', ix + 66 * s, iy + 4 * s, { size: 11 * s, weight: 600, color: BONE_DIM, alpha: 0.7 });
+    const suffix = saved > 0 ? '   ' + saved + '/3' : '';
+
+    this._text(ctx, obj.text + suffix, mx + 14 * s, y + 4 * s, {
+      size: 14 * s, weight: 500, color: BONE, alpha: a, track: 0.4 * s
+    });
   }
+
+  /* ---------------- world marker ---------------- */
 
   _drawWorldMarker(ctx) {
     const G = this.G, m = G.mission;
@@ -382,7 +567,7 @@ export class Hud {
     _v3.copy(_v1).project(cam);
     let sx = (_v3.x * 0.5 + 0.5) * this.w;
     let sy = (-_v3.y * 0.5 + 0.5) * this.h;
-    const s = this.s, margin = 76 * s;
+    const s = this.s, margin = this.h * 0.07;
     const cx = this.w / 2, cy = this.h / 2;
     const off = behind || sx < margin || sx > this.w - margin || sy < margin || sy > this.h - margin;
     if (off) {
@@ -397,12 +582,14 @@ export class Hud {
       const tt = Math.min(tx, ty);
       sx = cx + vx * tt; sy = cy + vy * tt;
       this._arrow(ctx, sx, sy, Math.atan2(vy, vx), AMBER, 0.9);
-      this._text(ctx, Math.round(dist) + ' m', sx, sy - 16 * s, { size: 12 * s, weight: 600, color: AMBER, align: 'center', alpha: 0.9 });
+      this._text(ctx, Math.round(dist) + ' m', sx, sy - 13 * s, { size: 11 * s, weight: 600, color: AMBER, align: 'center', alpha: 0.9 });
     } else {
-      this._diamond(ctx, sx, sy, 9 * s, AMBER, 0.95);
-      this._text(ctx, Math.round(dist) + ' m', sx, sy + 24 * s, { size: 12 * s, weight: 600, color: AMBER, align: 'center', alpha: 0.9 });
+      this._diamond(ctx, sx, sy, 7 * s, AMBER, 0.95);
+      this._text(ctx, Math.round(dist) + ' m', sx, sy + 20 * s, { size: 11 * s, weight: 600, color: AMBER, align: 'center', alpha: 0.9 });
     }
   }
+
+  /* ---------------- crosshair ---------------- */
 
   _drawCrosshair(ctx) {
     const G = this.G, wpn = G.weapons, p = G.player;
@@ -410,28 +597,31 @@ export class Hud {
     const aiming = !!(p && p.aiming);
     const spread = wpn ? clamp(wpn.spread || 0, 0, 1) : 0;
     const recoil = wpn ? clamp(wpn.recoil || 0, 0, 1) : 0;
-    const gap = (5 + spread * 24 + recoil * 10) * s;
-    const len = 8 * s, thick = 1.8 * s;
+    const gap = (4 + spread * 18 + recoil * 8) * s;
+    const len = 6 * s, thick = 1.2 * s;
+
+    ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3 * this.s;
     if (aiming) {
       ctx.globalAlpha = this._a(0.9); ctx.fillStyle = BONE;
-      ctx.beginPath(); ctx.arc(cx, cy, 2.2 * s, 0, TAU); ctx.fill();
-      ctx.globalAlpha = this._a(0.25); ctx.strokeStyle = BONE; ctx.lineWidth = 1 * s;
-      ctx.beginPath(); ctx.arc(cx, cy, 10 * s, 0, TAU); ctx.stroke();
-      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(cx, cy, 1.6 * s, 0, TAU); ctx.fill();
+      ctx.globalAlpha = this._a(0.22); ctx.strokeStyle = BONE; ctx.lineWidth = 1 * s;
+      ctx.beginPath(); ctx.arc(cx, cy, 8 * s, 0, TAU); ctx.stroke();
     } else {
       this._line(ctx, cx - gap - len, cy, cx - gap, cy, BONE, thick, 0.85);
       this._line(ctx, cx + gap, cy, cx + gap + len, cy, BONE, thick, 0.85);
       this._line(ctx, cx, cy - gap - len, cx, cy - gap, BONE, thick, 0.85);
       this._line(ctx, cx, cy + gap, cx, cy + gap + len, BONE, thick, 0.85);
-      ctx.globalAlpha = this._a(0.5); ctx.fillStyle = BONE;
-      ctx.fillRect(cx - 0.8 * s, cy - 0.8 * s, 1.6 * s, 1.6 * s);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = this._a(0.55); ctx.fillStyle = BONE;
+      ctx.fillRect(cx - 0.7 * s, cy - 0.7 * s, 1.4 * s, 1.4 * s);
     }
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+
     if (this._hit.t > 0) {
       const k = this._hit.t / this._hit.dur;
       const alpha = clamp(k * 1.5, 0, 1);
-      const size = (10 + (this._hit.head ? 4 : 0)) * s;
-      const th = (this._hit.head ? 3.2 : 2.2) * s;
+      const size = (8 + (this._hit.head ? 3 : 0)) * s;
+      const th = (this._hit.head ? 2.4 : 1.6) * s;
       const col = this._hit.kill ? RED : BONE;
       const o = size * 0.55;
       this._line(ctx, cx - o, cy - o, cx + o, cy + o, col, th, alpha);
@@ -443,61 +633,67 @@ export class Hud {
   _drawInteract(ctx, cx, cy) {
     const it = this._interact;
     if (!it) return;
-    const s = this.s, y = cy + 64 * s;
+    const s = this.s, y = cy + 48 * s;
     const label = it.label || 'INTERACT';
     const text = '[E] ' + label;
-    const size = 15 * s;
+    const size = 13 * s;
     const tw = this._measure(ctx, text, size, 600);
     const x = cx - tw / 2;
-    this._backing(ctx, x - 14 * s, y - 16 * s, tw + 28 * s, 26 * s, 0.6, false);
-    this._text(ctx, text, cx, y, { size: size, weight: 600, color: BONE, align: 'center', alpha: 0.95, track: 0.6 * s });
+    this._text(ctx, text, cx, y, { size: size, weight: 600, color: BONE, align: 'center', alpha: 0.95, track: 0.5 * s });
     if (it.hold && it.hold > 0) {
       const prog = clamp(it.progress || 0, 0, 1);
-      const rx = x - 18 * s, ry = y - 5 * s, rr = 8 * s;
-      ctx.globalAlpha = this._a(0.35); ctx.strokeStyle = BONE_DIM; ctx.lineWidth = 2 * s;
+      const rx = x - 14 * s, ry = y - 4 * s, rr = 6 * s;
+      ctx.globalAlpha = this._a(0.35); ctx.strokeStyle = BONE_DIM; ctx.lineWidth = 1.4 * s;
       ctx.beginPath(); ctx.arc(rx, ry, rr, 0, TAU); ctx.stroke();
-      ctx.globalAlpha = this._a(0.95); ctx.strokeStyle = AMBER; ctx.lineWidth = 2.4 * s;
+      ctx.globalAlpha = this._a(0.95); ctx.strokeStyle = AMBER; ctx.lineWidth = 1.8 * s;
       ctx.beginPath(); ctx.arc(rx, ry, rr, -Math.PI / 2, -Math.PI / 2 + TAU * prog); ctx.stroke();
       ctx.globalAlpha = 1;
     }
   }
 
+  /* ---------------- health (bottom left) ---------------- */
+
   _drawHealth(ctx) {
     const G = this.G, p = G.player;
     if (!p) return;
-    const s = this.s, h = this.h;
-    const x = 40 * s, y = h - 118 * s;
-    const bw = 300 * s, bh = 13 * s;
+    const s = this.s;
+    const mx = this.w * 0.04, my = this.h * 0.04;
+    const bw = 180 * s;                 /* 180 px at 1080p */
+    const x = mx, y = this.h - my - 14 * s;
     const maxHp = p.maxHp || 100;
     const frac = clamp(this._hp / maxHp, 0, 1);
     const gfrac = clamp(this._hpGhost / maxHp, 0, 1);
     const low = frac < 0.3;
     const pulse = low ? Math.pow(0.5 + 0.5 * Math.sin((G.time || 0) * 7.0), 3) : 0;
-    this._backing(ctx, x - 14 * s, y - 30 * s, bw + 120 * s, 74 * s, 0.55, false);
-    this._text(ctx, 'HEALTH', x, y - 10 * s, { size: 10 * s, weight: 600, color: AMBER, track: 2.2 * s, alpha: 0.85 });
-    this._rect(ctx, x, y, bw, bh, 'rgba(232,228,220,0.10)', 1);
-    if (gfrac > frac + 0.001) this._rect(ctx, x, y, bw * gfrac, bh, RED, 0.45);
-    const segs = 10, gap = 2.5 * s, segW = bw / segs;
+
+    /* label */
+    this._text(ctx, 'HEALTH', x, y - 12 * s, { size: 9 * s, weight: 600, color: AMBER, track: 2 * s, alpha: 0.8 });
+
+    /* 2 px track */
+    this._rect(ctx, x, y, bw, 2 * s, 'rgba(232,228,220,0.14)', 1);
+    /* ghost damage */
+    if (gfrac > frac + 0.001) this._rect(ctx, x, y - 1 * s, bw * gfrac, 4 * s, RED, 0.4);
+    /* 4 px fill */
     const col = low ? RED : BONE;
-    for (let i = 0; i < segs; i++) {
-      const f = clamp(frac * segs - i, 0, 1);
-      if (f <= 0) continue;
-      this._rect(ctx, x + i * segW + gap / 2, y + 1.5 * s, (segW - gap) * f, bh - 3 * s, col, 0.92);
-    }
-    ctx.globalAlpha = this._a(0.35); ctx.strokeStyle = BONE_DIM; ctx.lineWidth = 1 * s;
-    ctx.strokeRect(x, y, bw, bh); ctx.globalAlpha = 1;
-    if (pulse > 0) this._rect(ctx, x - 3 * s, y - 3 * s, bw + 6 * s, bh + 6 * s, RED, pulse * 0.18);
+    this._rect(ctx, x, y - 1 * s, bw * frac, 4 * s, col, 0.92);
+    if (pulse > 0) this._rect(ctx, x - 2 * s, y - 3 * s, bw * frac + 4 * s, 8 * s, RED, pulse * 0.16);
+
+    /* number */
     const hpStr = String(Math.ceil(this._hp));
-    this._text(ctx, hpStr, x + bw + 14 * s, y + bh - 1 * s, { size: 26 * s, weight: 700, color: low ? RED : BONE, alpha: 0.95 });
-    const mw = this._measure(ctx, hpStr, 26 * s, 700);
-    this._text(ctx, '/ ' + maxHp, x + bw + 14 * s + mw + 6 * s, y + bh - 1 * s, { size: 12 * s, weight: 500, color: BONE_DIM, alpha: 0.7 });
+    const nx = x + bw + 12 * s;
+    this._text(ctx, hpStr, nx, y + 4 * s, { size: 18 * s, weight: 600, color: low ? RED : BONE, alpha: 0.95 });
+    const mw = this._measure(ctx, hpStr, 18 * s, 600);
+    this._text(ctx, '/ ' + maxHp, nx + mw + 4 * s, y + 4 * s, { size: 10 * s, weight: 500, color: BONE_DIM, alpha: 0.65 });
+
+    /* stamina hairline */
     const st = clamp((p.stamina != null ? p.stamina : 100) / 100, 0, 1);
-    const sy = y + bh + 12 * s, sw = 200 * s, sh = 3 * s;
-    const sAlpha = st < 0.995 ? 0.8 : 0.22;
-    this._rect(ctx, x, sy, sw, sh, 'rgba(232,228,220,0.10)', 1);
-    this._rect(ctx, x, sy, sw * st, sh, BONE, sAlpha);
-    this._text(ctx, 'STAMINA', x, sy + 14 * s, { size: 9 * s, weight: 600, color: BONE_DIM, track: 1.8 * s, alpha: sAlpha * 0.8 });
+    const sy = y + 12 * s, sw = 140 * s;
+    const sAlpha = st < 0.995 ? 0.75 : 0.18;
+    this._rect(ctx, x, sy, sw, 1 * s, 'rgba(232,228,220,0.10)', 1);
+    this._rect(ctx, x, sy, sw * st, 1 * s, BONE, sAlpha);
   }
+
+  /* ---------------- inventory helpers ---------------- */
 
   _invCount(inv, name) {
     if (!inv) return 0;
@@ -509,136 +705,166 @@ export class Hud {
     return 0;
   }
 
-  _weaponSil(ctx, kind, cx, cy, s, color, alpha) {
-    ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
-    ctx.globalAlpha = this._a(alpha); ctx.fillStyle = color;
+  /* ---------------- weapon outline ---------------- */
+
+  _weaponOutline(ctx, kind, cx, cy, s, alpha) {
+    const paths = WEAPON_PATHS[kind] || WEAPON_PATHS.rifle;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(s * 0.62, s * 0.62);
+    ctx.globalAlpha = this._a(alpha);
+    ctx.strokeStyle = BONE;
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 4;
     ctx.beginPath();
-    if (kind === 'shotgun') {
-      ctx.moveTo(-100, 6); ctx.lineTo(-100, -10); ctx.lineTo(-72, -14); ctx.lineTo(-42, -16);
-      ctx.lineTo(20, -16); ctx.lineTo(96, -12); ctx.lineTo(108, -8); ctx.lineTo(108, -2);
-      ctx.lineTo(96, 0); ctx.lineTo(20, 2); ctx.lineTo(-8, 2); ctx.lineTo(-12, 16);
-      ctx.lineTo(-30, 18); ctx.lineTo(-34, 2); ctx.lineTo(-56, 2); ctx.lineTo(-60, 16);
-      ctx.lineTo(-72, 16); ctx.lineTo(-74, 2); ctx.lineTo(-100, 8); ctx.closePath();
-    } else if (kind === 'pistol') {
-      ctx.moveTo(-42, 12); ctx.lineTo(-42, -8); ctx.lineTo(-32, -12); ctx.lineTo(18, -12);
-      ctx.lineTo(46, -8); ctx.lineTo(46, -2); ctx.lineTo(18, 0); ctx.lineTo(6, 0);
-      ctx.lineTo(2, 14); ctx.lineTo(-12, 16); ctx.lineTo(-16, 0); ctx.lineTo(-30, 2);
-      ctx.lineTo(-34, 14); ctx.closePath();
-      ctx.moveTo(-30, -6); ctx.lineTo(16, -6); ctx.lineTo(16, -4); ctx.lineTo(-30, -4); ctx.closePath();
-    } else {
-      ctx.moveTo(-104, 8); ctx.lineTo(-104, -8); ctx.lineTo(-80, -12); ctx.lineTo(-58, -16);
-      ctx.lineTo(-40, -20); ctx.lineTo(28, -20); ctx.lineTo(84, -16); ctx.lineTo(106, -12);
-      ctx.lineTo(106, -6); ctx.lineTo(84, -4); ctx.lineTo(28, -2); ctx.lineTo(6, -2);
-      ctx.lineTo(4, 16); ctx.lineTo(-10, 18); ctx.lineTo(-14, -2); ctx.lineTo(-34, -2);
-      ctx.lineTo(-38, 14); ctx.lineTo(-50, 16); ctx.lineTo(-52, -2); ctx.lineTo(-80, 0);
-      ctx.lineTo(-90, 10); ctx.lineTo(-104, 10); ctx.closePath();
-      ctx.moveTo(-30, -32); ctx.lineTo(10, -32); ctx.lineTo(10, -22); ctx.lineTo(-30, -22); ctx.closePath();
+    for (let i = 0; i < paths.length; i++) {
+      const p = new Path2D(paths[i]);
+      ctx.stroke(p);
     }
-    ctx.fill();
-    ctx.restore(); ctx.globalAlpha = 1;
+    ctx.restore();
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
   }
 
   _iconGrenade(ctx, x, y, s, color, alpha) {
-    ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = color; ctx.lineWidth = 1.4 * s;
-    ctx.beginPath(); ctx.arc(x, y, 5 * s, 0, TAU); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x + 3 * s, y - 4 * s); ctx.lineTo(x + 6 * s, y - 8 * s); ctx.stroke();
+    ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = color; ctx.lineWidth = 1.1 * s;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 3 * this.s;
+    ctx.beginPath(); ctx.arc(x, y, 4 * s, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 2.4 * s, y - 3.2 * s); ctx.lineTo(x + 4.8 * s, y - 6.4 * s); ctx.stroke();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
 
   _iconMed(ctx, x, y, s, color, alpha) {
-    ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = color; ctx.lineWidth = 1.4 * s;
-    ctx.strokeRect(x - 6 * s, y - 6 * s, 12 * s, 12 * s);
-    ctx.beginPath(); ctx.moveTo(x - 3 * s, y); ctx.lineTo(x + 3 * s, y); ctx.moveTo(x, y - 3 * s); ctx.lineTo(x, y + 3 * s); ctx.stroke();
+    ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = color; ctx.lineWidth = 1.1 * s;
+    ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 3 * this.s;
+    ctx.strokeRect(x - 4.5 * s, y - 4.5 * s, 9 * s, 9 * s);
+    ctx.beginPath(); ctx.moveTo(x - 2.2 * s, y); ctx.lineTo(x + 2.2 * s, y); ctx.moveTo(x, y - 2.2 * s); ctx.lineTo(x, y + 2.2 * s); ctx.stroke();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
   }
+
+  /* ---------------- weapon (bottom right) ---------------- */
 
   _drawWeapon(ctx) {
     const G = this.G, wpn = G.weapons;
     if (!wpn) return;
-    const s = this.s, w = this.w, h = this.h;
-    const right = w - 40 * s;
-    const baseY = h - 150 * s;
+    const s = this.s;
+    const right = this.w - this.w * 0.04;
+    const baseY = this.h - this.h * 0.04;
     const cur = (wpn.slots && wpn.slots[wpn.current]) || null;
     const kind = cur ? String(cur.id || '').replace('w_', '') : 'rifle';
-    this._backing(ctx, right - 360 * s, baseY - 96 * s, 360 * s, 176 * s, 0.55, true);
-    const name = cur ? (cur.name || kind.toUpperCase()) : 'RIFLE';
-    const nameAlpha = 0.9 + this._flash * 0.1;
-    this._text(ctx, name.toUpperCase(), right, baseY - 78 * s, { size: 13 * s, weight: 600, color: AMBER, align: 'right', track: 2 * s, alpha: nameAlpha });
-    this._weaponSil(ctx, kind, right - 120 * s, baseY - 28 * s, s, BONE, 0.85);
+
+    /* weapon name — small caps */
+    const name = cur ? (cur.name || kind) : 'Rifle';
+    const nameAlpha = 0.85 + this._flash * 0.15;
+    this._text(ctx, smallCaps(name), right, baseY - 74 * s, { size: 11 * s, weight: 600, color: AMBER, align: 'right', track: 1.6 * s, alpha: nameAlpha });
+
+    /* thin-line outline */
+    this._weaponOutline(ctx, kind, right - 60 * s, baseY - 40 * s, s, 0.8);
+
+    /* ammo */
     const mag = cur ? cur.mag : 0, reserve = cur ? cur.reserve : 0;
-    const ammoY = baseY + 24 * s;
-    this._text(ctx, String(mag), right, ammoY, { size: 34 * s, weight: 700, color: mag === 0 ? RED : BONE, align: 'right', alpha: 0.95 });
-    const mw = this._measure(ctx, String(mag), 34 * s, 700);
-    this._text(ctx, '/ ' + reserve, right - mw - 8 * s, ammoY, { size: 15 * s, weight: 500, color: BONE_DIM, align: 'right', alpha: 0.8 });
+    const ammoY = baseY - 12 * s;
+    const magStr = String(mag);
+    this._text(ctx, magStr, right, ammoY, { size: 26 * s, weight: 700, color: mag === 0 ? RED : BONE, align: 'right', alpha: 0.95 });
+    const mw = this._measure(ctx, magStr, 26 * s, 700);
+    this._text(ctx, '/ ' + reserve, right - mw - 6 * s, ammoY, { size: 13 * s, weight: 500, color: BONE_DIM, align: 'right', alpha: 0.75 });
+
+    /* fine line under ammo */
+    const lineW = Math.max(mw + 60 * s, 120 * s);
+    this._rule(ctx, right - lineW, ammoY + 8 * s, lineW, BONE_DIM, 0.35, 1 * s);
+
+    /* reload progress on the line */
     if (wpn.reloading) {
       const t = clamp(wpn.reloadT || 0, 0, 1);
-      const rw = 180 * s, rx = right - rw, ry = baseY + 34 * s;
-      this._rect(ctx, rx, ry, rw, 3 * s, 'rgba(232,228,220,0.12)', 1);
-      this._rect(ctx, rx, ry, rw * t, 3 * s, AMBER, 0.95);
-      this._text(ctx, 'RELOADING', rx, ry + 14 * s, { size: 9 * s, weight: 600, color: AMBER, track: 1.6 * s, alpha: 0.8 });
+      this._rect(ctx, right - lineW, ammoY + 7 * s, lineW * t, 2 * s, AMBER, 0.9);
+      this._text(ctx, 'RELOADING', right - lineW, ammoY + 22 * s, { size: 8 * s, weight: 600, color: AMBER, track: 1.4 * s, alpha: 0.8 });
     }
+
+    /* grenade + medkit */
     const inv = G.inventory;
     const gren = this._invCount(inv, 'grenade');
     const med = this._invCount(inv, 'medkit');
-    const gy = baseY + 50 * s;
-    this._iconGrenade(ctx, right - 150 * s, gy, s, BONE, 0.8);
-    this._text(ctx, '×' + gren, right - 138 * s, gy + 4 * s, { size: 13 * s, weight: 600, color: BONE, alpha: 0.85 });
-    this._iconMed(ctx, right - 90 * s, gy, s, BONE, 0.8);
-    this._text(ctx, '×' + med, right - 78 * s, gy + 4 * s, { size: 13 * s, weight: 600, color: BONE, alpha: 0.85 });
+    const gy = baseY + 22 * s;
+    this._iconGrenade(ctx, right - 108 * s, gy, s, BONE, 0.75);
+    this._text(ctx, '×' + gren, right - 98 * s, gy + 3 * s, { size: 11 * s, weight: 600, color: BONE, alpha: 0.8 });
+    this._iconMed(ctx, right - 62 * s, gy, s, BONE, 0.75);
+    this._text(ctx, '×' + med, right - 52 * s, gy + 3 * s, { size: 11 * s, weight: 600, color: BONE, alpha: 0.8 });
+
+    /* slot pips */
     const activeIdx = wpn.current | 0;
     for (let i = 0; i < 3; i++) {
-      const sx = right - 150 * s + i * 34 * s, sy = baseY + 68 * s;
+      const sx = right - 108 * s + i * 26 * s, sy = baseY + 36 * s;
       const on = i === activeIdx;
-      this._rect(ctx, sx, sy, 26 * s, 18 * s, on ? AMBER : 'rgba(232,228,220,0.10)', on ? 0.9 : 1);
-      this._text(ctx, String(i + 1), sx + 13 * s, sy + 13 * s, { size: 11 * s, weight: 700, color: on ? '#0b0d10' : BONE_DIM, align: 'center', alpha: on ? 1 : 0.7 });
+      this._rect(ctx, sx, sy, 18 * s, 2 * s, on ? AMBER : 'rgba(232,228,220,0.18)', on ? 0.95 : 1);
     }
   }
+
+  /* ---------------- boss (bottom centre) ---------------- */
 
   _drawBoss(ctx) {
     const G = this.G, b = G.boss;
     if (!b || !b.active) return;
     const s = this.s, w = this.w, h = this.h;
-    const bw = Math.min(560 * s, w * 0.7), bh = 10 * s;
-    const x = w / 2 - bw / 2, y = h - 64 * s;
-    this._backing(ctx, x - 20 * s, y - 34 * s, bw + 40 * s, 64 * s, 0.6, false);
-    this._text(ctx, 'THE HARBINGER', w / 2, y - 14 * s, { size: 15 * s, weight: 700, color: BONE, align: 'center', track: 4 * s, alpha: 0.95 });
+    const bw = Math.min(420 * s, w * 0.6), bh = 3 * s;
+    const x = w / 2 - bw / 2, y = h - h * 0.04 - 10 * s;
+
+    /* name in letterspaced capitals */
+    this._text(ctx, 'THE HARBINGER', w / 2, y - 10 * s, { size: 12 * s, weight: 600, color: BONE, align: 'center', track: 4 * s, alpha: 0.9 });
+
+    /* thin red bar */
     const frac = clamp((b.hp != null ? b.hp : 1) / (b.maxHp || 1), 0, 1);
-    this._rect(ctx, x, y, bw, bh, 'rgba(232,228,220,0.10)', 1);
+    this._rect(ctx, x, y, bw, bh, 'rgba(232,228,220,0.12)', 1);
     this._rect(ctx, x, y, bw * frac, bh, RED, 0.9);
-    for (let i = 1; i < 3; i++) { const nx = x + bw * i / 3; this._line(ctx, nx, y - 2 * s, nx, y + bh + 2 * s, 'rgba(8,10,13,0.9)', 2 * s, 1); }
+
+    /* two phase ticks */
+    for (let i = 1; i <= 2; i++) {
+      const nx = x + bw * i / 3;
+      this._line(ctx, nx, y - 2 * s, nx, y + bh + 2 * s, 'rgba(8,10,13,0.9)', 1.5 * s, 1);
+    }
+
+    /* phase pips */
     const phase = b.phase || 1;
     for (let i = 0; i < 3; i++) {
-      const px = w / 2 + (i - 1) * 24 * s;
-      this._rect(ctx, px - 6 * s, y + bh + 8 * s, 12 * s, 3 * s, i < phase ? AMBER : 'rgba(232,228,220,0.15)', 1);
+      const px = w / 2 + (i - 1) * 18 * s;
+      this._rect(ctx, px - 4 * s, y + bh + 6 * s, 8 * s, 2 * s, i < phase ? AMBER : 'rgba(232,228,220,0.15)', 1);
     }
-    this._text(ctx, 'PHASE ' + phase, w / 2, y + bh + 22 * s, { size: 10 * s, weight: 600, color: AMBER, align: 'center', track: 2 * s, alpha: 0.8 });
+    this._text(ctx, 'PHASE ' + phase, w / 2, y + bh + 18 * s, { size: 9 * s, weight: 600, color: AMBER, align: 'center', track: 1.6 * s, alpha: 0.75 });
   }
+
+  /* ---------------- carry ---------------- */
 
   _drawCarry(ctx) {
     const G = this.G, p = G.player, c = p && p.carrying;
     if (!c) return;
-    const s = this.s, x = 40 * s, y = this.h - 210 * s, bw = 300 * s;
-    this._backing(ctx, x - 14 * s, y - 24 * s, bw + 28 * s, 54 * s, 0.55, false);
-    this._text(ctx, 'CARRYING', x, y - 8 * s, { size: 10 * s, weight: 600, color: AMBER, track: 2 * s, alpha: 0.85 });
-    this._text(ctx, c.name || 'CIVILIAN', x, y + 10 * s, { size: 15 * s, weight: 600, color: BONE, alpha: 0.95 });
+    const s = this.s;
+    const x = this.w * 0.04, y = this.h - this.h * 0.04 - 64 * s, bw = 180 * s;
+    this._text(ctx, 'CARRYING', x, y - 8 * s, { size: 9 * s, weight: 600, color: AMBER, track: 1.8 * s, alpha: 0.8 });
+    this._text(ctx, c.name || 'CIVILIAN', x, y + 8 * s, { size: 13 * s, weight: 600, color: BONE, alpha: 0.95 });
     const hp = clamp((c.hp != null ? c.hp : 100) / (c.maxHp || 100), 0, 1);
-    this._rect(ctx, x, y + 18 * s, bw, 5 * s, 'rgba(232,228,220,0.12)', 1);
-    this._rect(ctx, x, y + 18 * s, bw * hp, 5 * s, hp < 0.3 ? RED : BONE, 0.9);
+    this._rect(ctx, x, y + 14 * s, bw, 2 * s, 'rgba(232,228,220,0.12)', 1);
+    this._rect(ctx, x, y + 14 * s, bw * hp, 2 * s, hp < 0.3 ? RED : BONE, 0.9);
   }
 
+  /* ---------------- toasts ---------------- */
+
   _drawToasts(ctx) {
-    const s = this.s, right = this.w - 40 * s;
-    let y = this.h - 260 * s;
+    const s = this.s, right = this.w - this.w * 0.04;
+    let y = this.h - this.h * 0.04 - 120 * s;
     for (let i = 0; i < this._toasts.length; i++) {
       const t = this._toasts[i];
       const k = t.t / t.dur;
       const a = k < 0.1 ? k / 0.1 : k > 0.8 ? (1 - k) / 0.2 : 1;
-      this._rect(ctx, right - 4 * s, y - 14 * s, 3 * s, 20 * s, AMBER, 0.9 * a);
-      this._text(ctx, t.text, right - 10 * s, y, { size: 14 * s, weight: 600, color: BONE, align: 'right', alpha: 0.95 * a, track: 0.8 * s });
-      if (t.sub) this._text(ctx, t.sub, right - 10 * s, y + 14 * s, { size: 11 * s, weight: 500, color: BONE_DIM, align: 'right', alpha: 0.7 * a });
-      y -= 30 * s;
+      this._rect(ctx, right - 3 * s, y - 10 * s, 2 * s, 14 * s, AMBER, 0.9 * a);
+      this._text(ctx, t.text, right - 8 * s, y, { size: 12 * s, weight: 600, color: BONE, align: 'right', alpha: 0.95 * a, track: 0.6 * s });
+      if (t.sub) this._text(ctx, t.sub, right - 8 * s, y + 12 * s, { size: 10 * s, weight: 500, color: BONE_DIM, align: 'right', alpha: 0.7 * a });
+      y -= 26 * s;
     }
   }
+
+  /* ---------------- banner ---------------- */
 
   _drawBanner(ctx) {
     const b = this._banner;
@@ -646,22 +872,24 @@ export class Hud {
     const s = this.s, k = b.t / b.dur;
     const a = k < 0.08 ? k / 0.08 : k > 0.85 ? (1 - k) / 0.15 : 1;
     const y = this.h * 0.30;
-    this._text(ctx, b.title, this.w / 2, y, { size: Math.min(46 * s, this.w * 0.05), weight: 700, color: BONE, align: 'center', track: 8 * s, alpha: 0.95 * a });
-    if (b.sub) this._text(ctx, b.sub, this.w / 2, y + 30 * s, { size: 15 * s, weight: 500, color: AMBER, align: 'center', track: 2 * s, alpha: 0.85 * a });
-    const rw = Math.min(300 * s, this.w * 0.4);
-    this._line(ctx, this.w / 2 - rw, y - 24 * s, this.w / 2 + rw, y - 24 * s, AMBER, 1 * s, 0.5 * a);
+    this._text(ctx, b.title, this.w / 2, y, { size: Math.min(34 * s, this.w * 0.04), weight: 700, color: BONE, align: 'center', track: 6 * s, alpha: 0.95 * a });
+    if (b.sub) this._text(ctx, b.sub, this.w / 2, y + 24 * s, { size: 13 * s, weight: 500, color: AMBER, align: 'center', track: 1.6 * s, alpha: 0.85 * a });
+    const rw = Math.min(220 * s, this.w * 0.3);
+    this._rule(ctx, this.w / 2 - rw, y - 18 * s, rw * 2, AMBER, 0.5 * a, 1 * s);
   }
+
+  /* ---------------- subtitle ---------------- */
 
   _drawSubtitle(ctx) {
     const s = this._sub;
     if (!s) return;
     const k = s.t / s.dur;
     const a = k < 0.1 ? k / 0.1 : k > 0.8 ? (1 - k) / 0.2 : 1;
-    const y = this.h - 120 * s, size = 15 * s;
-    const tw = this._measure(ctx, s.text, size, 500);
-    this._backing(ctx, this.w / 2 - tw / 2 - 16 * s, y - 18 * s, tw + 32 * s, 28 * s, 0.6, false);
+    const y = this.h - this.h * 0.04 - 40 * s, size = 13 * s;
     this._text(ctx, s.text, this.w / 2, y, { size: size, weight: 500, color: BONE, align: 'center', alpha: 0.95 * a });
   }
+
+  /* ---------------- damage arcs ---------------- */
 
   _drawArcs(ctx) {
     const cx = this.w / 2, cy = this.h / 2, s = this.s;
@@ -670,13 +898,15 @@ export class Hud {
       const k = a.t / a.dur;
       if (k >= 1) continue;
       const alpha = (1 - k) * 0.85;
-      const r = 95 * s, half = 0.32;
+      const r = 70 * s, half = 0.32;
       const start = -Math.PI / 2 + a.a - half;
       const end = -Math.PI / 2 + a.a + half;
-      ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = RED; ctx.lineWidth = 6 * s;
+      ctx.globalAlpha = this._a(alpha); ctx.strokeStyle = RED; ctx.lineWidth = 4 * s;
+      ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 4 * this.s;
       ctx.beginPath(); ctx.arc(cx, cy, r, start, end); ctx.stroke();
-      ctx.globalAlpha = this._a(alpha * 0.5); ctx.lineWidth = 2 * s;
-      ctx.beginPath(); ctx.arc(cx, cy, r - 10 * s, start, end); ctx.stroke();
+      ctx.globalAlpha = this._a(alpha * 0.5); ctx.lineWidth = 1.5 * s;
+      ctx.beginPath(); ctx.arc(cx, cy, r - 8 * s, start, end); ctx.stroke();
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
     }
   }

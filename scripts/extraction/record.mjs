@@ -38,6 +38,13 @@ const MIME = {
 };
 
 /* ------------------------------------------------------------------ */
+/* constants                                                           */
+/* ------------------------------------------------------------------ */
+
+const TIMEOUT_MS = 1200000; // 20 minutes for every page wait
+const PROGRESS_INTERVAL_MS = 15000; // print loading progress every 15 s
+
+/* ------------------------------------------------------------------ */
 /* args                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -53,9 +60,13 @@ function parseArgs(argv) {
     stills: null,
     scale: null,
     keep: false,
+    resume: false,
     audioOnly: false,
     videoOnly: false,
     crf: 16,
+    quality: 'high',
+    tex: null,
+    params: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -70,9 +81,13 @@ function parseArgs(argv) {
       case '--stills': args.stills = argv[++i]; break;
       case '--scale': args.scale = argv[++i]; break;
       case '--keep': args.keep = true; break;
+      case '--resume': args.resume = true; break;
       case '--audio-only': args.audioOnly = true; break;
       case '--video-only': args.videoOnly = true; break;
       case '--crf': args.crf = parseInt(argv[++i], 10); break;
+      case '--quality': args.quality = argv[++i]; break;
+      case '--tex': args.tex = argv[++i]; break;
+      case '--param': args.params = argv[++i]; break;
       default:
         if (a.startsWith('--')) {
           console.error('Unknown option: ' + a);
@@ -86,6 +101,18 @@ function parseArgs(argv) {
   }
   if (!(args.workers >= 1)) args.workers = 1;
   if (!(args.crf >= 0 && args.crf <= 51)) args.crf = 16;
+  if (!['low', 'medium', 'high'].includes(args.quality)) {
+    console.error('Error: --quality must be low, medium, or high.');
+    process.exit(1);
+  }
+  if (args.tex !== null) {
+    const t = parseInt(args.tex, 10);
+    if (!(t > 0)) {
+      console.error('Error: --tex must be a positive integer (pixels).');
+      process.exit(1);
+    }
+    args.tex = t;
+  }
   return args;
 }
 
@@ -158,7 +185,14 @@ function startServer(distDir, framesDir) {
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const buf = Buffer.concat(chunks);
-          await fsp.writeFile(filepath, buf);
+          if (buf.length === 0) {
+            res.writeHead(400); res.end('empty upload'); return;
+          }
+          // Write to a temporary name and rename atomically so an
+          // interrupted run never leaves a half file behind.
+          const tmpFilepath = filepath + '.tmp';
+          await fsp.writeFile(tmpFilepath, buf);
+          await fsp.rename(tmpFilepath, filepath);
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, size: buf.length }));
           return;
@@ -204,12 +238,39 @@ function startServer(distDir, framesDir) {
 /* page setup                                                          */
 /* ------------------------------------------------------------------ */
 
-async function setupPage(page, gameUrl) {
-  page.setDefaultTimeout(120000);
-  await page.goto(gameUrl, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.LX && (window.LX.ready || window.LX.error), { timeout: 120000 });
+async function waitForGame(page, gameUrl) {
+  // Navigate with the 20-minute timeout.
+  await page.goto(gameUrl, { waitUntil: 'load', timeout: TIMEOUT_MS });
+  // While waiting for the game to become ready, print the loading
+  // progress text every 15 seconds.
+  const progressTimer = setInterval(async () => {
+    try {
+      const text = await page.evaluate(() => {
+        const el = document.querySelector('#loading, .loading, #loader, .loader');
+        if (el) return el.textContent.trim();
+        const LX = window.LX;
+        if (LX && LX.loadingText) return LX.loadingText;
+        if (LX && LX.progress) return String(LX.progress);
+        return null;
+      });
+      if (text) console.log('[loading] ' + text);
+      else console.log('[loading] waiting for game...');
+    } catch (e) {
+      console.log('[loading] waiting for game...');
+    }
+  }, PROGRESS_INTERVAL_MS);
+  try {
+    await page.waitForFunction(() => window.LX && (window.LX.ready || window.LX.error), { timeout: TIMEOUT_MS });
+  } finally {
+    clearInterval(progressTimer);
+  }
   const err = await page.evaluate(() => window.LX && window.LX.error);
   if (err) throw new Error('Game error: ' + err);
+}
+
+async function setupPage(page, gameUrl) {
+  page.setDefaultTimeout(TIMEOUT_MS);
+  await waitForGame(page, gameUrl);
   await page.evaluate(async () => {
     if (window.LX && !window.LX.demo) await window.LX.startDemo();
     window.__lxCaptureFrame = async (frameIndex, W, H, doStep) => {
@@ -321,11 +382,11 @@ async function worker(id, browser, gameUrl, framesDir, args, jobs, state, totalF
     }
     state.framesDone += job.frameCount;
     const now = Date.now();
-    if (now - state.lastProgress > 10000) {
-      state.lastProgress = now;
-      const elapsed = (now - state.startTime) / 1000;
-      const spf = elapsed / Math.max(1, state.framesDone);
-      const eta = (totalFrames - state.framesDone) * spf;
+    const elapsed = (now - state.startTime) / 1000;
+    const spf = elapsed / Math.max(1, state.framesDone);
+    const eta = (totalFrames - state.framesDone) * spf;
+    // Print seconds per frame and estimated remaining time every 10 frames.
+    if (state.framesDone % 10 === 0 || state.framesDone === totalFrames) {
       console.log(`[worker ${id}] ${state.framesDone}/${totalFrames} frames (${((state.framesDone / totalFrames) * 100).toFixed(1)}%), ${spf.toFixed(3)} s/frame, ETA ${formatTime(eta)}`);
     }
   }
@@ -363,11 +424,8 @@ async function runAudio(browser, gameUrl, framesDir, args) {
   const context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
   await context.addInitScript(() => { window.LX_AUDIO_LOG = []; });
   const page = await context.newPage();
-  page.setDefaultTimeout(0);
-  await page.goto(gameUrl, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.LX && (window.LX.ready || window.LX.error), { timeout: 120000 });
-  const err = await page.evaluate(() => window.LX && window.LX.error);
-  if (err) throw new Error('Game error: ' + err);
+  page.setDefaultTimeout(TIMEOUT_MS);
+  await waitForGame(page, gameUrl);
   await page.evaluate(async () => { if (window.LX && !window.LX.demo) await window.LX.startDemo(); });
   const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
 
@@ -452,6 +510,12 @@ async function runStills(browser, gameUrl, framesDir, args) {
   const page = await context.newPage();
   await setupPage(page, gameUrl);
   const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
+
+  // Write stills to <out without extension>_stills/t<seconds>.jpg
+  const outBase = args.out.replace(/\.[^/.]+$/, '');
+  const stillsDir = outBase + '_stills';
+  await fsp.mkdir(stillsDir, { recursive: true });
+
   for (let i = 0; i < args.stills.length; i++) {
     const t = args.stills[i];
     const frame = Math.round(t * 30);
@@ -466,8 +530,24 @@ async function runStills(browser, gameUrl, framesDir, args) {
       await page.evaluate((n) => window.LX.step(1 / 60, n), skipSteps);
     }
     await page.evaluate(() => { for (let k = 0; k < 4; k++) window.LX.render(); });
-    await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, false), [frame, args.width, args.height]);
-    console.log(`Saved still at t=${t}s (frame ${frame})`);
+
+    // Capture directly to the stills directory with the required naming.
+    const stillPath = path.join(stillsDir, `t${t}.jpg`);
+    const stillTmp = stillPath + '.tmp';
+    await page.evaluate(async ([tmpPath, W, H]) => {
+      const LX = window.LX;
+      const canvas = document.createElement('canvas');
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(LX.viewCanvas, 0, 0, W, H);
+      ctx.drawImage(LX.hudCanvas, 0, 0, W, H);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
+      const buf = await blob.arrayBuffer();
+      const resp = await fetch('/__upload/' + encodeURIComponent(path.basename(tmpPath)), { method: 'PUT', body: buf });
+      if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
+    }, [stillTmp, args.width, args.height]);
+    await fsp.rename(stillTmp, stillPath);
+    console.log(`Saved still at t=${t}s (frame ${frame}) -> ${stillPath}`);
   }
   await context.close();
 }
@@ -567,6 +647,10 @@ async function main() {
     console.error('Error: --stills contains no valid times.');
     process.exit(1);
   }
+  if (args.resume && !args.keep) {
+    console.error('Error: --resume requires --keep (frames directory must be preserved).');
+    process.exit(1);
+  }
 
   await fsp.mkdir(path.dirname(args.out), { recursive: true });
   const framesDir = args.frames || await fsp.mkdtemp(path.join(os.tmpdir(), 'lx-frames-'));
@@ -583,7 +667,9 @@ async function main() {
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const scaleParam = args.scale ? `&scale=${encodeURIComponent(args.scale)}` : '';
-  const gameUrl = `${baseUrl}/extraction/?demo&manual&w=${args.width}&h=${args.height}&quality=high${scaleParam}`;
+  const texParam = args.tex ? `&tex=${encodeURIComponent(args.tex)}` : '';
+  const extraParam = args.params ? `&${args.params}` : '';
+  const gameUrl = `${baseUrl}/extraction/?demo&manual&w=${args.width}&h=${args.height}&quality=${args.quality}${scaleParam}${texParam}${extraParam}`;
   console.log('Serving dist/ at ' + baseUrl);
   console.log('Game URL: ' + gameUrl);
 

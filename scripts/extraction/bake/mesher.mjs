@@ -192,6 +192,9 @@ const CLOTH_SOFT = 0.030;
 const CLOTH_HIPS_R = 0.10;   // hips fade-in radius around the hip joint
 const CLOTH_ARM_R = 0.09;    // spine/chest reach along the upper arm
 const CLOTH_SKIRT_SOFT = 0.06;
+const CLOTH_CROTCH = 0.06;   // crotch sits this far below the hip joint
+const CLOTH_MID_X = 0.02;    // |x| below this: side is decided by the nearer leg
+const CLOTH_HIPS_DROP = 0.12;// hips carry no weight this far below the hip joint
 
 function clothKind(part) {
   const k = part.clothKind;
@@ -209,6 +212,15 @@ function boneByName(sk, name) {
   const bones = sk.bones;
   for (let i = 0; i < bones.length; i++) if (bones[i].name === name) return bones[i];
   return null;
+}
+// the leg chain of one side, named from the skeleton rather than assumed
+function legBones(sk, side) {
+  const out = [];
+  for (const n of ['thigh', 'shin', 'foot', 'toe']) {
+    const b = boneByName(sk, n + side);
+    if (b) out.push(b.name);
+  }
+  return out;
 }
 function boneIndexByName(sk, name) {
   const bones = sk.bones;
@@ -230,18 +242,34 @@ function clothMask(kind, sk, x, y, z, bones, w, n) {
   if (kind === 'trousers') {
     const hips = sk.hips;
     if (!hips) return;
-    const crotchY = hips.pos[1] - 0.06;
+    const crotchY = hips.pos[1] - CLOTH_CROTCH;
     if (y < crotchY) {
-      // own side only; hips fades in within 0.10 m of the hip joint
-      const side = x >= 0 ? 1 : -1;
-      const hipD = Math.hypot(x - hips.pos[0], y - hips.pos[1], z - hips.pos[2]);
-      const hipFade = 1 - clamp(hipD / CLOTH_HIPS_R, 0, 1);
+      // Below the crotch a trouser vertex belongs to ONE leg: its own side.
+      // Sign of x decides; within CLOTH_MID_X of the centre line the nearer
+      // leg wins, so a hem vertex that straddles the gap can never be pulled
+      // across to the other leg (that is what stretched the hem spikes).
+      let side = x >= 0 ? 1 : -1;
+      if (Math.abs(x) < CLOTH_MID_X) {
+        const thL = boneByName(sk, 'thighL'), thR = boneByName(sk, 'thighR');
+        if (thL && thR) {
+          const dL = boneDist(thL, x, y, z), dR = boneDist(thR, x, y, z);
+          side = dL <= dR ? 1 : -1;
+        }
+      }
+      const own = legBones(sk, side > 0 ? 'L' : 'R');
+      // hips carry nothing at all once the vertex is CLOTH_HIPS_DROP below the
+      // hip joint; above that they fade in over CLOTH_HIPS_R around the joint.
+      const drop = hips.pos[1] - y;
+      const hipFade = drop > CLOTH_HIPS_DROP ? 0
+        : 1 - clamp(Math.hypot(x - hips.pos[0], y - hips.pos[1], z - hips.pos[2]) / CLOTH_HIPS_R, 0, 1);
       for (let i = 0; i < n; i++) {
         const nm = bones[i].name;
         if (nm === 'hips') { w[i] *= hipFade; continue; }
         if (limbOf(nm) === 'leg') {
-          const ss = sideOf(nm);
-          if (ss !== 0 && ss !== side) w[i] = 0;
+          // hard rule: only the leg bones of this vertex's own side survive
+          let ok = false;
+          for (let q = 0; q < own.length; q++) if (own[q] === nm) { ok = true; break; }
+          if (!ok) w[i] = 0;
         } else if (nm !== 'spine' && nm !== 'chest') {
           // spine/chest are allowed to fade near the crotch only
           w[i] *= hipFade;
@@ -323,6 +351,24 @@ function computeSkin(sculpt, part, x, y, z, rigidBone, outIdx, outW) {
 
   const kind = clothKind(part);
   if (kind === 'skirt') { clothSkirt(sk, x, y, z, outIdx, outW); return; }
+  // A ragged flap / hem / patch is a single rigid primitive, so it is normally
+  // pinned to one bone. Below the crotch that bone must be the SHIN of the
+  // vertex's own side -- a flap pinned to the hips or to the wrong leg is what
+  // tore the trouser hems into long spikes between the two legs.
+  if (rigidBone >= 0 && y < sk.hips.pos[1] - CLOTH_CROTCH) {
+    const rb = bones[rigidBone];
+    if (rb && limbOf(rb.name) === 'leg') {
+      let side = x >= 0 ? 1 : -1;
+      if (Math.abs(x) < CLOTH_MID_X) {
+        const thL = boneByName(sk, 'thighL'), thR = boneByName(sk, 'thighR');
+        if (thL && thR) side = boneDist(thL, x, y, z) <= boneDist(thR, x, y, z) ? 1 : -1;
+      }
+      if (sideOf(rb.name) !== side) {
+        const shin = boneIndexByName(sk, 'shin' + (side > 0 ? 'L' : 'R'));
+        if (shin >= 0) { outIdx[0] = shin; return; }
+      }
+    }
+  }
 
   const di = n <= _diScratch.length ? _diScratch : new Float64Array(n);
   const w = n <= _wScratch.length ? _wScratch : new Float64Array(n);

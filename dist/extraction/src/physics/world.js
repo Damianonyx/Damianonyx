@@ -205,9 +205,12 @@ export class PhysWorld {
 
   // ---------------- terrain ----------------
   ground(x, z) {
-    if (this._groundY) {
-      const y = this._groundY(x, z);
-      return y === undefined ? 0 : y;
+    // Tolerate a detached call (G.physics.ground passed as a bare function)
+    // and a level without groundY: never throw, never return NaN.
+    const fn = this && this._groundY;
+    if (typeof fn === 'function') {
+      const y = fn.call(this, x, z);
+      return (typeof y === 'number' && y === y && y !== Infinity && y !== -Infinity) ? y : 0;
     }
     return 0;
   }

@@ -283,8 +283,14 @@ export class Mission {
       this.updateStage(dt, p);
     }
     this.updateInteractables();
-    const demoActive = !!(G.demo && G.demo.active);
-    if (!demoActive) {
+    const demoActive = !!(G._demoActive || (G.demo && G.demo.active));
+    if (demoActive) {
+      // The demo owns the time of day while it plays. Mirror its value so any
+      // other consumer (HUD, audio, storm) reads the same clock, and never
+      // damp or re-light the scene from here.
+      if (G.demo && typeof G.demo.tod === 'number' && isFinite(G.demo.tod)) this.tod = G.demo.tod;
+      this.todTarget = this.tod;
+    } else {
       this.tod = damp(this.tod, this.todTarget, 0.12, dt);
       if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
       this.updateStorm();
@@ -553,6 +559,8 @@ export class Mission {
   updateMusic() {
     const G = this.G;
     if (!G.audio || typeof G.audio.music !== 'function') return;
+    // The demo drives the music itself while it is playing.
+    if (G._demoActive || (G.demo && G.demo.active)) return;
     let state = 'music_tension';
     if (this.stage === 5) state = 'music_boss';
     else if (G.director && G.director.intensity > 0.55) state = 'music_combat';

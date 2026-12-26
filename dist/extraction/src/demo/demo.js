@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, damp, smoothstep, TAU } from '../core/math.js';
 import { Rng } from '../core/rng.js';
 import { valueNoise } from '../player/camera.js';
+import { KIND, FR } from '../fx/particles.js';
 import { Bot } from './bot.js';
 
 export const DURATION = 45;
@@ -16,14 +17,20 @@ export const SEGMENTS = [
 
 const FIXED_DT = 1 / 30;
 const EMPTY = Object.freeze({});
+const DEG = Math.PI / 180;
 // Per-segment time of day: exploration day, supermarket/combat late afternoon,
 // rescue sunset, night street, boss night storm.
-const SEGMENT_TOD = [0.05, 0.20, 0.20, 0.50, 0.85, 1.0];
+const SEGMENT_TOD = [0.05, 0.15, 0.32, 0.48, 0.85, 1.0];
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _subject = new THREE.Vector3();
+const _chest = new THREE.Vector3();
+const _bossC = new THREE.Vector3();
+const _mayaC = new THREE.Vector3();
+const _mid = new THREE.Vector3();
+const _axisOff = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 function finite(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
 function horiz(ax, az, bx, bz) { return Math.hypot(bx - ax, bz - az); }
@@ -71,6 +78,20 @@ export class Demo {
     this._rescueCut = false;
     this._survivorAnnounced = false;
     this._bossDeathAnnounced = false;
+
+    // --- cine camera solver -------------------------------------------------
+    this._holdAim = false;
+    this._camChoice = 0;
+    this._camChoiceT = 0;
+    this._camCand = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    this._subjects = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    this._lookAdj = new THREE.Vector3();
+    this._cineShake = 0;
+    this._clusterPt = new THREE.Vector3();
+    this._offDemo = [];
+    if (G.events && typeof G.events.on === 'function') {
+      this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -84,6 +105,7 @@ export class Demo {
     this.time = 0;
     this.segmentIndex = -1;
     this.G.state = 'play';
+    this.G._demoActive = true;
     if (this.G.input && typeof this.G.input.setBot === 'function') this.G.input.setBot(this._botFn);
     this._installHudOverlay();
     this._enterSegment(0, true);
@@ -93,6 +115,7 @@ export class Demo {
   stop() {
     this.active = false;
     this.done = true;
+    this.G._demoActive = false;
     if (this.G.input && typeof this.G.input.clearBot === 'function') this.G.input.clearBot();
     this.bot.dispose();
     this.intent = null;
@@ -119,6 +142,7 @@ export class Demo {
       this.active = true;
       this.done = false;
       this.G.state = 'play';
+      this.G._demoActive = true;
       if (this.G.input && typeof this.G.input.setBot === 'function') this.G.input.setBot(this._botFn);
       this._installHudOverlay();
     }
@@ -131,6 +155,7 @@ export class Demo {
     dt = clamp(finite(dt, 0), 0, FIXED_DT);
     if (dt <= 0) {
       this.intent = this.bot.update(0);
+      this._applyHoldAim();
       this._updateCamera(0);
       this._updateOverlay();
       return this.intent;
@@ -144,6 +169,7 @@ export class Demo {
       this.segmentTime = DURATION - SEGMENTS[SEGMENTS.length - 1].start;
       const out = this.bot.update(dt);
       this.intent = out;
+      this._applyHoldAim();
       this._updateCamera(dt);
       this._updateOverlay();
       // In manual mode (record.mjs / tests) freeze at the end instead of
@@ -156,9 +182,14 @@ export class Demo {
     if (idx !== this.segmentIndex) this._enterSegment(idx, false);
     this.segmentTime = this.time - SEGMENTS[this.segmentIndex].start;
     this.intent = this.bot.update(dt);
+    this._applyHoldAim();
     this._segmentUpdate(dt);
     this._updateOverlay();
     return this.intent;
+  }
+
+  _applyHoldAim() {
+    if (this._holdAim && this.intent) this.intent.aim = true;
   }
 
   // -------------------------------------------------------------------------
@@ -179,6 +210,10 @@ export class Demo {
     this._marketAmmo = null;
     this._marketMedkit = null;
     this._maya = null;
+    this._holdAim = false;
+    this._camChoice = 0;
+    this._camChoiceT = 0;
+    this._cineShake = 0;
 
     this._applySegmentTod(i);
     this._setupSegment(i);
@@ -190,6 +225,7 @@ export class Demo {
     this.bot.reset();
     this.bot.script(this._scriptForSegment(i));
     this.intent = this.bot.update(0);
+    this._applyHoldAim();
     this._updateCamera(0);
     this._updateOverlay();
   }
@@ -231,6 +267,12 @@ export class Demo {
     if (G.audio && typeof G.audio.update === 'function') G.audio.update(dt);
     if (G.weather && typeof G.weather.update === 'function') G.weather.update(dt);
     if (G.hud && typeof G.hud.update === 'function') G.hud.update(dt);
+    // Demo damage must never wash the frame red: clamp the hurt overlay and
+    // bleed it off in well under half a second.
+    if (G.gfx && G.gfx.hurt > 0) {
+      if (G.gfx.hurt > 0.35) G.gfx.hurt = 0.35;
+      G.gfx.hurt = Math.max(0, G.gfx.hurt - dt * 2.4);
+    }
     // Camera cine is solved after the world has moved, then handed to the
     // follow camera so the same frame consumes it.
     this._updateCamera(dt);
@@ -554,6 +596,9 @@ export class Demo {
     const G = this.G;
     const tod = SEGMENT_TOD[i] !== undefined ? SEGMENT_TOD[i] : 0;
     this.tod = tod;
+    // The demo owns the clock: mirror it into the mission so nothing else
+    // re-lights the scene from a stale stage time of day.
+    if (G.mission) { G.mission.tod = tod; G.mission.todTarget = tod; }
     if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(tod);
   }
 
@@ -584,11 +629,14 @@ export class Demo {
 
   _setupSupermarket() {
     this._setupCommon(1);
-    this._setPlayer(-16, 37.5, -Math.PI / 2, { pitch: -0.03, light: true });
+    // Aisle between the gondola rows at z 35.2 and 38.3 (aisle centre 36.75).
+    this._setPlayer(-16, 36.75, -Math.PI / 2, { pitch: -0.02, light: true });
     this._setEnvironment(0.2, 0.6, 0.3, 'music_tension');
-    this._marketAmmo = this._spawnPickup('ammo_rifle', -19, 36.5, 30);
-    this._marketMedkit = this._spawnPickup('medkit', -23, 35.0, 1);
-    this._marketZombie = this._spawnZ('walker', -26, 36.2, { yaw: Math.PI / 2, state: 'dormant', alert: 0, pose: 'stand' });
+    this._marketAmmo = this._spawnPickup('ammo_rifle', -18.5, 36.75, 30);
+    this._marketMedkit = this._spawnPickup('medkit', -24.0, 36.75, 1);
+    // Dormant at the far end of the aisle, just past the shelf ends (x -31).
+    this._marketZombie = this._spawnZ('walker', -32.5, 36.75, { yaw: Math.PI / 2, state: 'dormant', alert: 0, pose: 'stand' });
+    if (this._marketZombie) { this._marketZombie.hp = 40; this._marketZombie.maxHp = 40; }
   }
 
   _setupStreet() {
@@ -597,40 +645,43 @@ export class Demo {
     this._setEnvironment(0.45, 0.9, 0.7, 'music_combat');
     this._addWreck(5.2, 16, 0.25);
     this._addBarrel(2.5, 12);
+    // 3-8 m in front of the camera, spread across the avenue.
     const walkers = [
-      [1.5, 11], [3.5, 12], [2.5, 13.5], [-4, 10], [-2, 8], [0, 12],
-      [4, 11], [-5, 6], [3, 5],
+      [1.5, 17], [3.5, 16], [2.5, 18.5], [-4, 15], [-2, 13], [0, 17],
+      [4, 14], [-5, 11], [3, 10], [-1, 19], [5, 12], [-3, 17],
     ];
     for (let i = 0; i < walkers.length; i++) {
       const z = this._spawnZ('walker', walkers[i][0], walkers[i][1], { yaw: Math.PI, state: 'chase', alert: 1 });
-      if (z) { z.target = this.G.player; z.memory = 6; z.lastSeen.copy(this.G.player.pos); }
+      if (z) {
+        z.target = this.G.player; z.memory = 8; z.lastSeen.copy(this.G.player.pos);
+        if (z.hp > 60) { z.hp = 60; z.maxHp = 60; }
+      }
     }
-    const r1 = this._spawnZ('runner', -3, 2, { yaw: Math.PI, state: 'chase', alert: 1 });
-    const r2 = this._spawnZ('runner', 3, 0, { yaw: Math.PI, state: 'chase', alert: 1 });
-    if (r1) { r1.target = this.G.player; r1.memory = 6; }
-    if (r2) { r2.target = this.G.player; r2.memory = 6; }
+    const r1 = this._spawnZ('runner', -3, 14, { yaw: Math.PI, state: 'chase', alert: 1 });
+    const r2 = this._spawnZ('runner', 3, 12, { yaw: Math.PI, state: 'chase', alert: 1 });
+    if (r1) { r1.target = this.G.player; r1.memory = 8; if (r1.hp > 50) { r1.hp = 50; r1.maxHp = 50; } }
+    if (r2) { r2.target = this.G.player; r2.memory = 8; if (r2.hp > 50) { r2.hp = 50; r2.maxHp = 50; } }
   }
 
   _setupRescue() {
     this._setupCommon(2);
-    this._setPlayer(-14, 37.5, -Math.PI / 2, { pitch: -0.1, light: true });
+    // Storeroom x -38..-33, z 38..48. Maya waits in the middle under the lamp.
+    this._setPlayer(-34.4, 44.5, -Math.PI / 2, { pitch: -0.05, light: true });
     this._setEnvironment(0.5, 0.8, 0.6, 'music_tension');
     const maya = this._findCiv('Maya Torres');
     this._maya = maya;
     if (maya) {
       maya.state = 'waiting';
       maya.hp = 100;
-      maya.pos.set(-15.2, this.G.level.groundY(-15.2, 38.2), 38.2);
+      maya.pos.set(-35.6, this.G.level.groundY(-35.6, 44.5), 44.5);
       maya.yaw = Math.PI / 2;
       if (maya.rig && maya.rig.root) maya.rig.root.position.copy(maya.pos);
     }
-    this._spawnZ('walker', -10, -32, { yaw: 0, state: 'idle', alert: 0 });
-    this._spawnZ('walker', -14, -36, { yaw: 0, state: 'idle', alert: 0 });
   }
 
   _setupInteraction() {
     this._setupCommon(4);
-    this._setPlayer(-7.2, -19.5, -Math.PI / 2, { pitch: -0.05, light: true });
+    this._setPlayer(-7.0, -19.5, -Math.PI / 2, { pitch: -0.05, light: true });
     this._setEnvironment(0.6, 0.9, 0.7, 'music_tension');
     if (this.G.mission) {
       this.G.mission.generatorOn = false;
@@ -693,38 +744,55 @@ export class Demo {
 
   *_scriptSupermarket() {
     const bot = this.bot;
+    // Weapon raised for the whole aisle walk; the bot keeps it up while fighting.
+    this._holdAim = true;
     bot.setLight(true);
     bot.setWeapon('rifle');
-    yield* bot.moveTo(-19, 36.5, { stop: 0.6, run: false, timeout: 2.2 });
-    if (this._marketAmmo) yield* bot.use(this._marketAmmo, { hold: 0.2, timeout: 0.8, approach: false });
-    yield* bot.moveTo(-23, 35.0, { stop: 0.6, run: false, timeout: 2.2 });
-    if (this._marketMedkit) yield* bot.use(this._marketMedkit, { hold: 0.35, timeout: 1.0, approach: false });
-    bot.setWeapon('shotgun');
-    yield* bot.fight({ duration: 3.2, leash: { x: -23, z: 36, r: 4 } });
-    yield* bot.idle(0.2);
+    yield* bot.moveTo(-22.0, 36.75, { stop: 0.35, run: false, timeout: 3.0 });
+    this._holdAim = false;
+    const z = this._marketZombie;
+    if (z && !z.dead) {
+      yield* bot.fight({ duration: 3.0, leash: { x: -22, z: 36.75, r: 2.5 }, stopWhen: () => z.dead });
+    }
+    yield* bot.idle(0.4);
   }
 
   *_scriptStreet() {
     const bot = this.bot;
     bot.setWeapon('rifle');
     bot.setLight(false);
-    yield* bot.fight({ duration: 10, leash: { x: 0, z: 22, r: 3 } });
+    yield* bot.fight({ duration: 5.8, leash: { x: 0, z: 22, r: 3 } });
+    const g = this._streetCluster();
+    if (g && this.G.inventory && this.G.inventory.grenades > 0) {
+      yield* bot.throwGrenade(() => g);
+    }
+    // Second wave: the grenade cluster, spawned after the rifle burst so it
+    // is still alive when the grenade goes off.
+    const walkers2 = [
+      [4, 14], [-5, 11], [3, 10], [-1, 19], [5, 12], [-3, 17],
+    ];
+    for (let i = 0; i < walkers2.length; i++) {
+      const z = this._spawnZ('walker', walkers2[i][0], walkers2[i][1], { yaw: Math.PI, state: 'chase', alert: 1 });
+      if (z) { z.target = this.G.player; z.memory = 8; z.lastSeen.copy(this.G.player.pos); }
+    }
+    yield* bot.fight({ duration: 3.6, leash: { x: 0, z: 22, r: 3 } });
     yield* bot.idle(0.2);
   }
 
   *_scriptRescue() {
     const bot = this.bot, G = this.G, maya = this._maya;
-    if (!maya) { yield* bot.idle(6); return; }
+    if (!maya) { yield* bot.idle(7); return; }
     bot.setWeapon('pistol');
     bot.setLight(true);
-    yield* bot.moveTo(maya.pos.x, maya.pos.z, { stop: 0.75, run: false, timeout: 2.5 });
     yield* bot.crouch(true);
     yield* bot.use(maya, { hold: 0.55, timeout: 1.6, approach: false });
     yield* bot.crouch(false);
-    yield* bot.waitUntil(() => G.player.carrying === maya, 1.2);
+    yield* bot.waitUntil(() => G.player.carrying === maya, 1.0);
+    // The cut to the evac tent is fired by _segmentUpdate at t = 3.0.
+    yield* bot.waitUntil(() => this._rescueCut, 4.0);
     bot.setWeapon('pistol');
-    yield* bot.moveTo(-16, -40, { stop: 1.15, run: false, timeout: 6, fight: true });
-    yield* bot.drop(1.4);
+    yield* bot.moveTo(-16, -37.2, { stop: 0.5, run: false, timeout: 4.0, fight: true });
+    yield* bot.drop(1.2);
     yield* bot.idle(0.3);
   }
 
@@ -738,15 +806,31 @@ export class Demo {
   }
 
   *_scriptBoss() {
-    const bot = this.bot, G = this.G;
+    const bot = this.bot, G = this.G, b = G.boss;
     bot.setWeapon('rifle');
     bot.setLight(false);
+    // Hold position for the landing, then fight.
+    yield* bot.waitUntil(() => !b || b.state === 'combat' || b.state === 'death', 4.2);
     yield* bot.fight({ duration: 2.4, boss: true, leash: { x: 0, z: -52, r: 14 } });
-    const b = G.boss;
     if (b && b.active && G.inventory && G.inventory.grenades > 0) {
       yield* bot.throwGrenade(() => b.pos);
     }
     yield* bot.fight({ duration: 8, boss: true, leash: { x: 0, z: -52, r: 14 } });
+  }
+
+  _streetCluster() {
+    const G = this.G, Z = G.zombies, p = G.player;
+    const out = this._clusterPt;
+    if (!Z || !Z.list || !p) return null;
+    let n = 0, sx = 0, sy = 0, sz = 0;
+    for (let i = 0; i < Z.list.length; i++) {
+      const z = Z.list[i];
+      if (!z || z.dead || z.hp <= 0) continue;
+      if (horiz(p.pos.x, p.pos.z, z.pos.x, z.pos.z) > 14) continue;
+      sx += z.pos.x; sy += z.pos.y + 0.8; sz += z.pos.z; n++;
+    }
+    if (n < 2) return null;
+    return out.set(sx / n, sy / n, sz / n);
   }
 
   // -------------------------------------------------------------------------
@@ -767,12 +851,16 @@ export class Demo {
         if (G.audio) G.audio.play('scream_far1', { x: -10, y: 3, z: 40, vol: 0.5 });
       });
     } else if (id === 'supermarket') {
-      this._cue('wake', t > 1.6, () => {
+      this._cue('wake', t > 3.05, () => {
         const z = this._marketZombie;
-        if (z && !z.dead) G.events.emit('noise', { x: z.pos.x, z: z.pos.z, r: 3 });
+        if (z && !z.dead) {
+          z.state = 'chase'; z.alert = 1; z.memory = 8;
+          z.target = G.player;
+          if (z.lastSeen) z.lastSeen.copy(G.player.pos);
+        }
       });
     } else if (id === 'rescue') {
-      if (t >= 2.2 && !this._rescueCut) {
+      if (t >= 3.0 && !this._rescueCut) {
         this._rescueCut = true;
         this._doRescueCut();
       }
@@ -783,11 +871,14 @@ export class Demo {
         if (G.audio) G.audio.play('civ_thanks', { x: maya.pos.x, y: maya.pos.y + 1.2, z: maya.pos.z, vol: 0.8 });
       }
     } else if (id === 'interaction') {
+      this._cue('spark1', t > 0.9, () => this._sparks(-9, 1.0, -19.5, 10));
+      this._cue('spark2', t > 1.6, () => this._sparks(-9, 1.1, -19.5, 12));
+      this._cue('spark3', t > 2.3, () => this._sparks(-9, 1.0, -19.5, 14));
       if (G.mission && G.mission.generatorOn && !this._cueFlags.genOn) {
         this._cueFlags.genOn = 1;
         this._setCheckpointLights(true);
         const gen = this._generatorEntity();
-        if (gen) { gen.on = true; gen.shakeT = 1.2; }
+        if (gen) { gen.on = true; gen.shakeT = 1.2; this._sparks(gen.x, gen.y + 1.0, gen.z, 24); }
       }
     } else if (id === 'boss') {
       this._cue('lightning1', t > 0.35, () => this._lightning('thunder1'));
@@ -813,10 +904,50 @@ export class Demo {
     if (G.audio) G.audio.play(name, { x: 0, y: 20, z: -60, vol: 0.7 });
   }
 
+  _sparks(x, y, z, n) {
+    const G = this.G, fx = G.fx;
+    if (!fx) return;
+    if (typeof fx.sparks === 'function') {
+      try { fx.sparks(x, y, z, n || 14); return; } catch (e) { /* fall through */ }
+    }
+    const pool = fx.glow;
+    const tpl = fx._p;
+    if (!pool || typeof pool.spawn !== 'function' || !tpl) return;
+    const r = G.rngFx || G.rng;
+    const ember = (KIND && KIND.EMBER !== undefined) ? KIND.EMBER : 3;
+    const frame = (FR && FR.ember !== undefined) ? FR.ember : 0;
+    const count = n || 14;
+    for (let i = 0; i < count; i++) {
+      const a = r.range(0, TAU);
+      const sp = r.range(1.2, 4.5);
+      tpl.size = 0.016 + r.next() * 0.018;
+      tpl.size1 = tpl.size * 0.35;
+      tpl.x = x + r.range(-0.12, 0.12);
+      tpl.y = y + r.range(-0.08, 0.18);
+      tpl.z = z + r.range(-0.12, 0.12);
+      tpl.vx = Math.cos(a) * sp;
+      tpl.vy = r.range(1.0, 4.0);
+      tpl.vz = Math.sin(a) * sp;
+      tpl.kind = ember;
+      tpl.life = 0.3 + r.next() * 0.45;
+      tpl.drag = 0.7;
+      tpl.gy = -9.0; tpl.gx = 0; tpl.gz = 0;
+      tpl.color = [1.0, 0.95, 0.72];
+      tpl.color1 = [1.0, 0.32, 0.04];
+      tpl.frame = frame;
+      tpl.alpha = 1.0; tpl.aIn = 0.02; tpl.aOut = 0.55;
+      tpl.soft = 0.12; tpl.stretch = 0.7; tpl.rot = 0; tpl.rotV = 0;
+      tpl.fire = 1.0; tpl.turb = 0.4;
+      pool.spawn(tpl);
+    }
+  }
+
   _doRescueCut() {
     const G = this.G, p = G.player, maya = this._maya;
     if (!p) return;
-    const x = -12, z = -34;
+    // Cut to the evac tent approach: the player is already carrying Maya and
+    // walks the last few metres north to the tent and its sign.
+    const x = -16, z = -33.0;
     p.pos.set(x, G.physics && typeof G.physics.ground === 'function' ? G.physics.ground(x, z) : 0, z);
     p.vel.set(0, 0, 0);
     p.yaw = Math.PI;
@@ -844,6 +975,12 @@ export class Demo {
     this.bot._aimInit = false;
     this.bot._aimVelYaw = 0;
     this.bot._aimVelPitch = 0;
+    this.bot._aimYaw = p.aimYaw;
+    this.bot._aimPitch = p.aimPitch;
+    this.bot.aimYaw = p.aimYaw;
+    this.bot.aimPitch = p.aimPitch;
+    this._cut = true;
+    this._shotKey = '';
   }
 
   _activateHeli() {
@@ -864,17 +1001,181 @@ export class Demo {
   }
 
   // -------------------------------------------------------------------------
-  // camera — real follow camera softened by the bot spring, blended with cine
+  // camera — one solver for every cine shot
   // -------------------------------------------------------------------------
+  // Sphere sweep from the subject's chest to a wanted camera position. Uses a
+  // native sphere cast when physics exposes one, otherwise a 6-ray capsule
+  // approximation with the same radius.
+  _sphereClear(ax, ay, az, bx, by, bz, r) {
+    const G = this.G, phys = G.physics;
+    if (!phys) return true;
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return true;
+    const nx = dx / len, ny = dy / len, nz = dz / len;
+    if (typeof phys.sphereCast === 'function') {
+      try {
+        const h = phys.sphereCast(ax, ay, az, nx, ny, nz, len, r, { sight: true });
+        return !(h && h.t < len - 0.06);
+      } catch (e) { /* fall through to the ray approximation */ }
+    }
+    if (typeof phys.raycast !== 'function') return true;
+    for (let i = 0; i < 6; i++) {
+      const ox = _axisOff[i][0], oy = _axisOff[i][1], oz = _axisOff[i][2];
+      const dot = ox * nx + oy * ny + oz * nz;
+      let px = ox - nx * dot, py = oy - ny * dot, pz = oz - nz * dot;
+      const pl = Math.hypot(px, py, pz);
+      if (pl < 1e-4) continue;
+      px = px / pl * r; py = py / pl * r; pz = pz / pl * r;
+      const h = phys.raycast(ax + px, ay + py, az + pz, nx, ny, nz, len, { sight: true });
+      if (h && h.t < len - 0.06) return false;
+    }
+    return true;
+  }
+
+  _camCandClear(c, chest) {
+    const G = this.G, phys = G.physics;
+    const dx = c.x - chest.x, dy = c.y - chest.y, dz = c.z - chest.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d < 1.29) return false;
+    if (phys && typeof phys.ground === 'function') {
+      const gy = phys.ground(c.x, c.z);
+      if (c.y < gy + 0.2) return false;
+    }
+    return this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.25);
+  }
+
+  // Keep every named subject inside 62 % of the half-frame. Returns the
+  // adjusted look point in this._lookAdj.
+  _frameLook(camPos, wantLook, subjects, n, fov) {
+    const G = this.G;
+    const aspect = (G.camera && G.camera.aspect) ? G.camera.aspect : 1.777;
+    const halfH = Math.tan(fov * 0.5 * DEG);
+    const halfW = halfH * aspect;
+    let fx = wantLook.x - camPos.x, fy = wantLook.y - camPos.y, fz = wantLook.z - camPos.z;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, ry = 0, rz = fx;
+    const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
+    let need = false, accX = 0, accY = 0, accZ = 0, cnt = 0;
+    for (let i = 0; i < n; i++) {
+      const s = subjects[i];
+      const dx = s.x - camPos.x, dy = s.y - camPos.y, dz = s.z - camPos.z;
+      const z = dx * fx + dy * fy + dz * fz;
+      if (z < 0.8) continue;
+      const x = dx * rx + dy * ry + dz * rz;
+      const y = dx * ux + dy * uy + dz * uz;
+      const limX = 0.62 * halfW * z;
+      const limY = 0.62 * halfH * z;
+      if (Math.abs(x) > limX || Math.abs(y) > limY) {
+        need = true;
+        const cx = clamp(x, -limX, limX);
+        const cy = clamp(y, -limY, limY);
+        accX += fx * z + rx * cx + ux * cy;
+        accY += fy * z + ry * cx + uy * cy;
+        accZ += fz * z + rz * cx + uz * cy;
+        cnt++;
+      }
+    }
+    if (need && cnt > 0) {
+      const k = 0.8;
+      this._lookAdj.set(
+        lerp(wantLook.x, camPos.x + accX / cnt, k),
+        lerp(wantLook.y, camPos.y + accY / cnt, k),
+        lerp(wantLook.z, camPos.z + accZ / cnt, k)
+      );
+    } else {
+      this._lookAdj.copy(wantLook);
+    }
+  }
+
+  // The single cine camera solver. Candidates, in priority order:
+  //   0 wanted side, 1 mirrored side, 2 raised +0.6 m, 3 shortened.
+  // The current choice is held for at least 1.2 s unless it is blocked.
+  _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap) {
+    const G = this.G;
+    const chest = subjects[0];
+    const dx = wantPos.x - chest.x, dy = wantPos.y - chest.y, dz = wantPos.z - chest.z;
+    const dist = Math.hypot(dx, dy, dz) || 0.001;
+    const yaw = G.player ? G.player.aimYaw : 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const lat = dx * rx + dz * rz;
+    const fwd = dx * fx + dz * fz;
+    const C = this._camCand;
+    C[0].set(wantPos.x, wantPos.y, wantPos.z);
+    C[1].set(chest.x + fx * fwd - rx * lat, wantPos.y, chest.z + fz * fwd - rz * lat);
+    C[2].set(wantPos.x, wantPos.y + 0.6, wantPos.z);
+    const shortD = Math.max(1.3, dist * 0.62);
+    const inv = shortD / dist;
+    C[3].set(chest.x + dx * inv, chest.y + dy * inv, chest.z + dz * inv);
+
+    if (snap) this._camChoiceT = 99; else this._camChoiceT += dt;
+    let choice = this._camChoice;
+    if (choice < 0 || choice > 3) choice = 0;
+    const curClear = this._camCandClear(C[choice], chest);
+    if (snap || !curClear || this._camChoiceT > 1.2) {
+      let found = -1;
+      for (let i = 0; i < 4; i++) {
+        if (this._camCandClear(C[i], chest)) { found = i; break; }
+      }
+      if (found < 0) found = 3;
+      if (found !== this._camChoice || snap) { this._camChoice = found; this._camChoiceT = 0; }
+    }
+    const target = C[this._camChoice];
+    if (snap) {
+      this._cinePos.copy(target);
+    } else {
+      const k = 7.5;
+      this._cinePos.x = damp(this._cinePos.x, target.x, k, dt);
+      this._cinePos.y = damp(this._cinePos.y, target.y, k, dt);
+      this._cinePos.z = damp(this._cinePos.z, target.z, k, dt);
+    }
+    const phys = G.physics;
+    if (phys && typeof phys.ground === 'function') {
+      const gy = phys.ground(this._cinePos.x, this._cinePos.z);
+      if (this._cinePos.y < gy + 0.22) this._cinePos.y = gy + 0.22;
+    }
+    // Never closer than 1.3 m to the subject.
+    let cdx = this._cinePos.x - chest.x, cdy = this._cinePos.y - chest.y, cdz = this._cinePos.z - chest.z;
+    let cd = Math.hypot(cdx, cdy, cdz);
+    if (cd < 1.3) {
+      if (cd < 1e-4) { cdx = 0; cdy = 0.2; cdz = 1.0; }
+      const l = Math.hypot(cdx, cdy, cdz) || 1;
+      const s = 1.3 / l;
+      this._cinePos.set(chest.x + cdx * s, chest.y + cdy * s, chest.z + cdz * s);
+    }
+    this._frameLook(this._cinePos, wantLook, subjects, n, fov);
+    if (snap) {
+      this._cineLook.copy(this._lookAdj);
+      this._cineFov = fov;
+      this._cine.blend = blend;
+    } else {
+      const kl = 9.0;
+      this._cineLook.x = damp(this._cineLook.x, this._lookAdj.x, kl, dt);
+      this._cineLook.y = damp(this._cineLook.y, this._lookAdj.y, kl, dt);
+      this._cineLook.z = damp(this._cineLook.z, this._lookAdj.z, kl, dt);
+      this._cineFov = damp(this._cineFov, fov, 5, dt);
+      this._cine.blend = damp(this._cine.blend, blend, 7, dt);
+    }
+  }
+
   _updateCamera(dt) {
     const G = this.G, c = G.camCtl;
     if (!c || this.segmentIndex < 0) return;
     const id = SEGMENTS[this.segmentIndex].id, t = this.segmentTime;
-    const p = G.player ? G.player.pos : _v1.set(0, 0, 0);
+    const pl = G.player;
+    if (!pl) return;
+    const p = pl.pos;
     const pos = this._desiredPos, look = this._desiredLook;
+    const S = this._subjects;
+    let nS = 0;
+    const addSubj = (v) => { if (nS < 4) { S[nS].copy(v); nS++; } };
     let blend = 0, fov = 55, key = id;
 
     if (id === 'arrival') {
+      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
       if (t < 2.2) {
         key = 'arrival:low';
         blend = 1; fov = 52;
@@ -885,128 +1186,151 @@ export class Demo {
         key = 'arrival:track';
         blend = 0.85; fov = 55;
         pos.set(p.x - 2.4, p.y + 1.55 + 0.12 * Math.sin(t * 0.7), p.z + 3.6);
-        look.set(p.x + Math.sin(G.player.yaw) * 3.5, p.y + 1.25, p.z + Math.cos(G.player.yaw) * 3.5);
+        look.set(p.x + Math.sin(pl.yaw) * 3.5, p.y + 1.25, p.z + Math.cos(pl.yaw) * 3.5);
       }
     } else if (id === 'supermarket') {
+      addSubj(_chest.set(p.x, p.y + 1.30, p.z));
+      const z = this._marketZombie;
       if (t < 3.0) {
-        key = 'market:aisle';
-        blend = 0.55; fov = 52;
-        pos.set(p.x + 2.2, p.y + 1.45, p.z + 2.0);
-        look.set(p.x + Math.sin(G.player.yaw) * 3, p.y + 1.2, p.z + Math.cos(G.player.yaw) * 3);
+        // Tracking side-front at chest height down the aisle; the gondola
+        // ends pass through the foreground.
+        key = 'market:aisle'; blend = 0.9; fov = 50;
+        pos.set(p.x - 3.3, p.y + 1.28, p.z + 0.62);
+        look.set(p.x + 0.3, p.y + 1.22, p.z - 0.05);
       } else {
-        key = 'market:side';
-        blend = 1; fov = 48;
-        pos.set(-22.5, 0.85, 32.8);
-        const z = this._marketZombie;
-        if (z && !z.dead) look.set((p.x + z.pos.x) * 0.5, (p.y + z.pos.y) * 0.5 + 1.0, (p.z + z.pos.z) * 0.5);
-        else look.set(p.x, p.y + 1.1, p.z);
+        // Over-shoulder down the aisle at the zombie that steps out.
+        key = 'market:ots'; blend = 1; fov = 52;
+        pos.set(p.x + 1.95, p.y + 1.62, p.z + 0.52);
+        look.set(p.x - 7.0, p.y + 1.30, p.z - 0.10);
+        if (z && !z.dead) addSubj(_mid.set(z.pos.x, z.pos.y + 1.1, z.pos.z));
       }
     } else if (id === 'street_fight') {
-      if (t < 4.0) { key = 'street:ots'; blend = 0.18; fov = 58; }
-      else if (t < 7.0) {
-        key = 'street:front'; blend = 1; fov = 50;
-        pos.set(p.x + 3.2, p.y + 0.75, p.z - 4.2);
-        look.set(p.x, p.y + 1.2, p.z);
-      } else if (t < 9.5) { key = 'street:ots2'; blend = 0.25; fov = 58; }
-      else {
-        key = 'street:low'; blend = 1; fov = 46;
-        pos.set(p.x - 2.8, p.y + 0.55, p.z - 2.2);
-        look.set(p.x, p.y + 1.25, p.z);
+      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
+      const yaw = pl.aimYaw;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      if (t < 3.5) {
+        key = 'street:ots'; blend = 0.2; fov = 55;
+        pos.set(p.x - fx * 2.3 + rx * 0.55, p.y + 1.62, p.z - fz * 2.3 + rz * 0.55);
+        look.set(p.x + fx * 8, p.y + 1.30, p.z + fz * 8);
+      } else if (t < 6.0) {
+        key = 'street:aim'; blend = 0.35; fov = 45;
+        pos.set(p.x - fx * 1.5 + rx * 0.42, p.y + 1.55, p.z - fz * 1.5 + rz * 0.42);
+        look.set(p.x + fx * 12, p.y + 1.35, p.z + fz * 12);
+      } else if (t < 8.6) {
+        // Side-wide: the grenade goes off in the middle of the group.
+        key = 'street:wide'; blend = 1; fov = 58;
+        pos.set(p.x + rx * 5.5 - fx * 1.0, p.y + 2.2, p.z + rz * 5.5 - fz * 1.0);
+        look.set(p.x + fx * 5, p.y + 1.1, p.z + fz * 5);
+      } else {
+        key = 'street:ots2'; blend = 0.25; fov = 55;
+        pos.set(p.x - fx * 2.4 + rx * 0.6, p.y + 1.65, p.z - fz * 2.4 + rz * 0.6);
+        look.set(p.x + fx * 9, p.y + 1.30, p.z + fz * 9);
       }
     } else if (id === 'rescue') {
-      if (t < 2.2) {
-        key = 'rescue:kneel'; blend = 0.75; fov = 48;
-        pos.set(p.x + 1.8, p.y + 1.1, p.z + 1.8);
-        const m = this._maya;
-        if (m) look.set((p.x + m.pos.x) * 0.5, (p.y + m.pos.y) * 0.5 + 0.8, (p.z + m.pos.z) * 0.5);
-        else look.set(p.x, p.y + 0.9, p.z);
+      const m = this._maya;
+      if (t < 3.0) {
+        // Slow circle from the front at 2.2 m around the kneeling pair.
+        key = 'rescue:kneel'; blend = 1; fov = 48;
+        const cx = (p.x + (m ? m.pos.x : p.x - 1.2)) * 0.5;
+        const cz = (p.z + (m ? m.pos.z : p.z)) * 0.5;
+        const a = Math.PI + (t / 3.0 - 0.5) * 1.1;
+        const R = 2.2;
+        pos.set(cx + Math.cos(a) * R, p.y + 1.22, cz + Math.sin(a) * R);
+        look.set(cx, p.y + 1.05, cz);
+        addSubj(_chest.set(p.x, p.y + 1.15, p.z));
+        if (m) addSubj(_mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
       } else {
-        key = 'rescue:carry'; blend = 0.65; fov = 55;
-        pos.set(p.x - 2.6, p.y + 1.7, p.z + 3.2);
-        look.set(p.x + Math.sin(G.player.yaw) * 3, p.y + 1.2, p.z + Math.cos(G.player.yaw) * 3);
+        // Behind the soldier, moving backwards: tent and sign stay in frame.
+        key = 'rescue:carry'; blend = 1; fov = 55;
+        const yaw = pl.yaw;
+        const fx = Math.sin(yaw), fz = Math.cos(yaw);
+        pos.set(p.x - fx * 3.2 + Math.cos(yaw) * 1.6, p.y + 1.6, p.z - fz * 3.2 - Math.sin(yaw) * 1.6);
+        look.set(p.x + fx * 4, p.y + 1.2, p.z + fz * 4);
+        addSubj(_chest.set(p.x, p.y + 1.2, p.z));
+        if (m) addSubj(_mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
       }
     } else if (id === 'interaction') {
+      addSubj(_chest.set(p.x, p.y + 1.30, p.z));
+      const gen = this._generatorEntity();
+      if (gen) addSubj(_mid.set(gen.x, gen.y + 0.9, gen.z));
       if (t < 2.7) {
-        key = 'gen:close'; blend = 0.8; fov = 45;
-        pos.set(p.x + 1.4, p.y + 1.35, p.z + 1.6);
-        look.set(-9, 1.0, -19.5);
+        // 2.6 m side-on: soldier on the right, machine on the left.
+        key = 'gen:close'; blend = 1; fov = 50;
+        pos.set(-8.0, 1.35, -16.9);
+        look.set(-8.0, 1.05, -19.5);
       } else {
         key = 'gen:wide'; blend = 1; fov = 58;
-        pos.set(-2.5, 1.0, -14.5);
-        look.set(-9, 2.0, -20);
+        pos.set(-4.5, 1.6, -15.5);
+        look.set(-9.0, 1.2, -19.5);
       }
     } else if (id === 'boss') {
       const b = G.boss;
       const bp = b ? b.pos : _v2.set(0, 0, -58);
-      if (t < 1.3) {
-        key = 'boss:dive'; blend = 1; fov = 55;
-        pos.set(p.x + 1.5, p.y + 0.85, p.z + 6.5);
-        look.copy(bp); look.y += 2.5;
-      } else if (t < 4.0) {
-        key = 'boss:land'; blend = 1; fov = 52;
-        pos.set(p.x + 4.5, p.y + 0.55, p.z + 3.0);
-        look.copy(bp); look.y += 2.0;
-      } else if (t < 9.0) {
-        key = 'boss:fight'; blend = 0.25; fov = 58;
+      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
+      if (b) addSubj(_bossC.set(bp.x, bp.y + 2.6, bp.z));
+      const yaw = pl.aimYaw;
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const act = b ? b.action : null;
+      const kind = typeof act === 'string' ? act : (act && (act.kind || act.name)) || '';
+      if (t < 3.0) {
+        // Low behind the soldier: small soldier, huge boss, both in frame.
+        key = 'boss:dive'; blend = 1; fov = 62;
+        pos.set(p.x - fx * 3.6, p.y + 0.55, p.z - fz * 3.6);
+        look.copy(bp); look.y += 2.6;
+      } else if (t < 10.5) {
+        if (b && b.actionPhase === 'windup' && /wing|sweep|slam/i.test(kind)) {
+          key = 'boss:sweep'; blend = 1; fov = 58;
+          _mid.set((p.x + bp.x) * 0.5, (p.y + bp.y) * 0.5 + 1.5, (p.z + bp.z) * 0.5);
+          const dx = bp.x - p.x, dz = bp.z - p.z;
+          const dl = Math.hypot(dx, dz) || 1;
+          pos.set(_mid.x - dz / dl * 9, _mid.y + 1.5, _mid.z + dx / dl * 9);
+          look.copy(_mid);
+        } else {
+          // Medium-wide, 6 m behind the player: the whole boss is visible.
+          key = 'boss:fight'; blend = 0.3; fov = 55;
+          pos.set(p.x - fx * 6.0, p.y + 2.1, p.z - fz * 6.0);
+          look.copy(bp); look.y += 2.4;
+        }
       } else {
+        // Slow orbit while it screams.
         key = 'boss:end'; blend = 1; fov = 55;
-        pos.set(7, 1.4, -40);
-        look.set(0, 2.5, -58);
+        const a = (t - 10.5) * 0.32;
+        const cx = (p.x + bp.x) * 0.5, cz = (p.z + bp.z) * 0.5;
+        const R = 9.5;
+        pos.set(cx + Math.sin(a) * R, p.y + 2.4, cz + Math.cos(a) * R);
+        look.set(cx, bp.y + 2.4, cz);
       }
     }
 
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
-    if (snap) {
-      this._cinePos.copy(pos);
-      this._cineLook.copy(look);
-      this._cineFov = fov;
-      this._cine.blend = blend;
-    } else {
-      const kp = 5.5, kl = 6.5;
-      this._cinePos.x = damp(this._cinePos.x, pos.x, kp, dt);
-      this._cinePos.y = damp(this._cinePos.y, pos.y, kp, dt);
-      this._cinePos.z = damp(this._cinePos.z, pos.z, kp, dt);
-      this._cineLook.x = damp(this._cineLook.x, look.x, kl, dt);
-      this._cineLook.y = damp(this._cineLook.y, look.y, kl, dt);
-      this._cineLook.z = damp(this._cineLook.z, look.z, kl, dt);
-      this._cineFov = damp(this._cineFov, fov, 4, dt);
-      this._cine.blend = damp(this._cine.blend, blend, 7, dt);
-    }
+    this._solveCine(S, nS, pos, look, fov, blend, dt, snap);
+    this._cut = false;
 
+    // Light handheld noise, deterministic value noise, plus explosion shake.
+    const n1 = valueNoise(G.time * 0.9 + 3.1) * 0.012;
+    const n2 = valueNoise(G.time * 1.1 + 17.7) * 0.012;
+    this._cine.pos.copy(this._cinePos);
+    this._cine.look.copy(this._cineLook);
+    this._cine.pos.x += n1;
+    this._cine.pos.y += n2;
+    this._cine.look.x += n2 * 0.6;
+    this._cine.look.y += n1 * 0.6;
+    this._cine.fov = this._cineFov;
+    if (this._cineShake > 0) {
+      this._cineShake = Math.max(0, this._cineShake - dt * 2.2);
+      const s = this._cineShake * this._cineShake * 0.14;
+      this._cine.pos.x += valueNoise(G.time * 43.0) * s;
+      this._cine.pos.y += valueNoise(G.time * 51.0 + 7.0) * s;
+    }
     if (this._cine.blend > 0.001) {
-      // keep the cine camera out of walls and above the ground
-      _dir.subVectors(this._cinePos, this._cineLook);
-      const len = _dir.length();
-      if (len > 0.05 && G.physics && typeof G.physics.raycast === 'function') {
-        _dir.multiplyScalar(1 / len);
-        const hit = G.physics.raycast(this._cineLook.x, this._cineLook.y, this._cineLook.z, _dir.x, _dir.y, _dir.z, len, { sight: true });
-        if (hit && hit.t < len) {
-          const d = Math.max(0.25, hit.t - 0.25);
-          this._cinePos.copy(this._cineLook).addScaledVector(_dir, d);
-        }
-      }
-      if (G.physics && typeof G.physics.ground === 'function') {
-        const gy = G.physics.ground(this._cinePos.x, this._cinePos.z);
-        if (this._cinePos.y < gy + 0.18) this._cinePos.y = gy + 0.18;
-      }
-      // light handheld noise, deterministic value noise
-      const n1 = valueNoise(G.time * 0.9 + 3.1) * 0.012;
-      const n2 = valueNoise(G.time * 1.1 + 17.7) * 0.012;
-      this._cinePos.x += n1;
-      this._cinePos.y += n2;
-      this._cineLook.x += n2 * 0.6;
-      this._cineLook.y += n1 * 0.6;
-      this._cine.pos.copy(this._cinePos);
-      this._cine.look.copy(this._cineLook);
-      this._cine.fov = this._cineFov;
       c.setCine(this._cine);
       c.setMode('cine');
     } else {
       c.setCine(null);
       c.setMode('follow');
     }
-    this._cut = false;
 
     if (G.gfx && G.gfx.cinema) {
       const cine = G.gfx.cinema;
@@ -1034,17 +1358,19 @@ export class Demo {
     let title = 0, end = 0, fade = 0, lb = 0;
     if (id === 'arrival') {
       title = smoothstep(1.0, 1.45, t) * (1 - smoothstep(3.45, 3.8, t));
-      lb = smoothstep(0, 0.4, t) * (1 - smoothstep(5.6, 6.0, t));
+      // 6 % bars, eased in and out over 0.8 s.
+      lb = smoothstep(0, 0.8, t) * (1 - smoothstep(5.2, 6.0, t));
     } else if (id === 'boss') {
       end = smoothstep(11.1, 11.7, t);
       fade = smoothstep(12.0, 12.5, t);
-      lb = smoothstep(11.0, 11.5, t);
+      lb = smoothstep(0, 0.8, t) * (1 - smoothstep(3.2, 4.0, t));
     }
     this._overlay.title = title;
     this._overlay.end = end;
     this._overlay.fade = fade;
     this._overlay.letterbox = lb;
-    if (G.gfx && G.gfx.cinema) G.gfx.cinema.letterbox = lb;
+    // pipeline.js multiplies uLetterbox by 0.15; 0.4 -> 6 % per bar.
+    if (G.gfx && G.gfx.cinema) G.gfx.cinema.letterbox = lb * 0.4;
   }
 
   _installHudOverlay() {
@@ -1080,7 +1406,7 @@ export class Demo {
     ctx.textBaseline = 'middle';
     const lb = this._overlay.letterbox;
     if (lb > 0.001) {
-      const bh = h * 0.115 * lb;
+      const bh = h * 0.06 * lb;
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, bh);
