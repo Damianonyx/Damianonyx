@@ -1458,7 +1458,15 @@ export class Zombies {
   _kill(z, dir, opts) {
     if (!z.rig) return;
     const G = this.G;
-    const power = (opts && opts.power) ? opts.power : clamp(2.2 + (opts && opts.dmg ? opts.dmg * 0.05 : 0), 2.2, 7);
+    const hasPower = !!(opts && typeof opts.power === 'number' && isFinite(opts.power) && opts.power > 0);
+    const heavy = !!(opts && (opts.explosion || opts.shotgun || opts.heavy || (hasPower && opts.power > 4)));
+    let power = hasPower
+      ? opts.power
+      : clamp(2.2 + (opts && opts.dmg ? opts.dmg * 0.05 : 0), 2.2, 7);
+    // Ordinary rifle hits transfer a short, sagging impulse.  Shotgun and
+    // explosive hits keep their larger impulse; Ragdoll applies the hard
+    // velocity ceilings to both cases.
+    if (!heavy) power = Math.min(power, 2.0);
     _impulse.set(dir ? dir.x : 0, dir ? dir.y : 0, dir ? dir.z : 0);
     if (_impulse.lengthSq() < 1e-6) _impulse.set(0, 0, 1);
     _impulse.normalize().multiplyScalar(power);

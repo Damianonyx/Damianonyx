@@ -107,6 +107,10 @@ export class Demo {
     // Per-instance boss position scratch: _updateCamera must never alias or
     // mutate G.boss.pos (look.copy(bp); look.y += ... used to).
     this._bossPos = new THREE.Vector3();
+    this._focusPoint = new THREE.Vector3();
+    this._focusDist = -1;
+    this._camConeActive = false;
+    this._camConeLook = new THREE.Vector3();
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
@@ -846,7 +850,10 @@ export class Demo {
     // The cut to the evac tent is fired by _segmentUpdate at t = 3.0.
     yield* bot.waitUntil(() => this._rescueCut, 4.0);
     bot.setWeapon('pistol');
-    yield* bot.moveTo(-16, -37.2, { stop: 0.5, run: false, timeout: 4.0, fight: true });
+    // 7.1 m at the 2.3 m/s carry speed takes about three seconds.  Do not
+    // aim/fire during this walk: aiming would silently reduce that speed.
+    yield* bot.moveTo(-16, -36.6, { stop: 0.30, run: false, timeout: 3.0, fight: false });
+    yield* bot.waitUntil(() => this.segmentTime >= 6.15, 0.6);
     yield* bot.drop(1.2);
     yield* bot.idle(0.3);
   }
@@ -1002,7 +1009,7 @@ export class Demo {
     if (!p) return;
     // Cut to the evac tent approach: the player is already carrying Maya and
     // walks the last few metres north to the tent and its sign.
-    const x = -16, z = -33.0;
+    const x = -16, z = -29.5;
     p.pos.set(x, G.physics && typeof G.physics.ground === 'function' ? G.physics.ground(x, z) : 0, z);
     p.vel.set(0, 0, 0);
     p.yaw = Math.PI;
@@ -1012,10 +1019,17 @@ export class Demo {
     p.mode = 'ground';
     p.grounded = true;
     p.carrying = maya || null;
+    // The lift was completed before the cut.  In particular, do not restart
+    // the 1.4 s lift blend here and do not halve the carry walk speed.
+    p.carryT = 1.4;
+    p.carryAttached = true;
+    p.putdown = null;
     if (maya) {
       maya.state = 'carried';
       maya.blendLambda = 14;
       maya.firstPose = false;
+      maya.liftFromPos.copy(p.pos);
+      maya.liftFromQuat.setFromAxisAngle(_v1.set(0, 1, 0), p.yaw);
       maya.pos.copy(p.pos);
     }
     if (p.rig && p.rig.root) {
@@ -1111,6 +1125,7 @@ export class Demo {
      t=34.5 and out of the lantern at t=23.5. */
   _camCandFree(c, chest, second) {
     const G = this.G;
+    if (this._camConeActive && !this._camViewConeClear(c)) return false;
     if (!this._camCandClear(c, chest)) return false;
     /* Free line to chest, head and feet of the primary subject. */
     if (!this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.22)) return false;
@@ -1132,6 +1147,45 @@ export class Demo {
       }
     }
     return true;
+  }
+
+  // Reject a camera when any physics collider enters the first 1.2 m of a
+  // 15-degree cone about the intended view axis.  The centre ray plus an
+  // eight-ray ring catches the planter edges that a single centre ray misses.
+  _camViewConeClear(c) {
+    const G = this.G, phys = G.physics;
+    if (!phys || typeof phys.raycast !== 'function') return true;
+    const look = this._camConeLook;
+    _v1.subVectors(look, c);
+    if (_v1.lengthSq() < 1e-8) return true;
+    _v1.normalize();
+    _v2.set(0, 1, 0);
+    if (Math.abs(_v1.y) > 0.95) _v2.set(1, 0, 0);
+    _v3.crossVectors(_v1, _v2);
+    if (_v3.lengthSq() < 1e-8) return true;
+    _v3.normalize();
+    _v2.crossVectors(_v1, _v3).normalize();
+    const range = 1.2;
+    const tan = Math.tan(15 * DEG);
+    if (this._coneRay(c, _v1.x, _v1.y, _v1.z, range)) return false;
+    for (let i = 0; i < 8; i++) {
+      const a = i * TAU / 8;
+      const ca = Math.cos(a) * tan, sa = Math.sin(a) * tan;
+      _dir.set(
+        _v1.x + _v3.x * ca + _v2.x * sa,
+        _v1.y + _v3.y * ca + _v2.y * sa,
+        _v1.z + _v3.z * ca + _v2.z * sa
+      ).normalize();
+      if (this._coneRay(c, _dir.x, _dir.y, _dir.z, range)) return false;
+    }
+    return true;
+  }
+
+  _coneRay(c, dx, dy, dz, max) {
+    const phys = this.G.physics;
+    if (!phys || typeof phys.raycast !== 'function') return false;
+    const h = phys.raycast(c.x, c.y, c.z, dx, dy, dz, max, { sight: false });
+    return !!(h && h.t < max);
   }
 
   _camPickCandidate(wantPos, chest, second, out) {
@@ -1211,10 +1265,12 @@ export class Demo {
   // The single cine camera solver. Candidates, in priority order:
   //   0 wanted side, 1 mirrored side, 2 raised +0.6 m, 3 shortened.
   // The current choice is held for at least 1.2 s unless it is blocked.
-  _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap) {
+  _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap, viewCone) {
     const G = this.G;
     const chest = subjects[0];
     const second = n > 1 ? subjects[1] : null;
+    this._camConeActive = !!viewCone;
+    this._camConeLook.copy(wantLook);
     const dx = wantPos.x - chest.x, dy = wantPos.y - chest.y, dz = wantPos.z - chest.z;
     const dist = Math.hypot(dx, dy, dz) || 0.001;
     const yaw = G.player ? G.player.aimYaw : 0;
@@ -1231,9 +1287,15 @@ export class Demo {
     C[1].set(chest.x + fx * fwd - rx * lat, wantPos.y, chest.z + fz * fwd - rz * lat);
     C[2].set(wantPos.x, wantPos.y + 0.6, wantPos.z);
     C[3].set(wantPos.x, wantPos.y - 0.35, wantPos.z);
-    const shortD = Math.max(1.3, dist * 0.62);
-    const inv = shortD / dist;
-    C[4].set(chest.x + dx * inv, chest.y + dy * inv, chest.z + dz * inv);
+    if (viewCone) {
+      // A high behind-the-subject fallback is safer than shortening a low
+      // boss-entrance shot into the planter that caused the original block.
+      C[4].set(chest.x - fx * 4.4, chest.y + 2.2, chest.z - fz * 4.4);
+    } else {
+      const shortD = Math.max(1.3, dist * 0.62);
+      const inv = shortD / dist;
+      C[4].set(chest.x + dx * inv, chest.y + dy * inv, chest.z + dz * inv);
+    }
     const d = Math.hypot(dx, dz) || 1;
     const ux = dx / d, uz = dz / d;
     const px = -uz, pz = ux;
@@ -1254,7 +1316,12 @@ export class Demo {
         /* Fall back to the 8-candidate sweep around the wanted position. */
         const picked = this._camPickCandidate(wantPos, chest, second, this._camPick);
         if (picked) { C[0].copy(this._camPick); found = 0; }
-        else found = 4;
+        else {
+          // _camPickCandidate overwrites the candidate array, so restore the
+          // safe high fallback rather than accepting its blocked diagonal.
+          if (viewCone) C[4].set(chest.x - fx * 4.4, chest.y + 2.2, chest.z - fz * 4.4);
+          found = 4;
+        }
       }
       if (found !== this._camChoice || snap) { this._camChoice = found; this._camChoiceT = 0; }
     }
@@ -1365,29 +1432,37 @@ export class Demo {
     } else if (id === 'rescue') {
       const m = this._maya;
       if (t < 3.0) {
-        // Slow circle from the front at 2.2 m around the kneeling pair.
-        key = 'rescue:kneel'; blend = 1; fov = 48;
+        // A 2.9 m orbit around the midpoint leaves room for both complete
+        // bodies while the kneel, lift and shoulder blend are visible.
+        key = 'rescue:kneel'; blend = 1; fov = 50;
         const cx = (p.x + ((m && m.pos) ? m.pos.x : p.x - 1.2)) * 0.5;
         const cz = (p.z + ((m && m.pos) ? m.pos.z : p.z)) * 0.5;
         const a = Math.PI + (t / 3.0 - 0.5) * 1.1;
-        const R = 2.2;
-        pos.set(cx + Math.cos(a) * R, p.y + 1.22, cz + Math.sin(a) * R);
-        look.set(cx, p.y + 1.05, cz);
+        const R = 2.9;
+        pos.set(cx + Math.cos(a) * R, p.y + 1.30, cz + Math.sin(a) * R);
+        look.set(cx, p.y + 1.02, cz);
         addSubj(this._chest.set(p.x, p.y + 1.15, p.z));
         if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
-      } else {
-        // Behind the soldier, moving backwards: tent and sign stay in frame.
+      } else if (t < 5.5) {
+        // Front-left at sqrt(3.0^2 + 1.6^2) = 3.4 m.  The camera travels
+        // backwards with the soldier, facing him and the sunset behind it.
         key = 'rescue:carry'; blend = 1; fov = 55;
         const yaw = pl.yaw;
         const fx = Math.sin(yaw), fz = Math.cos(yaw);
-        pos.set(p.x - fx * 3.2 + Math.cos(yaw) * 1.6, p.y + 1.6, p.z - fz * 3.2 - Math.sin(yaw) * 1.6);
-        /* Look at the pair, not past them: the old look point was 4 m ahead
-           of the soldier, which put the tent sign in frame and the soldier
-           and Maya out of it. */
-        const lx = (m && m.pos) ? (p.x + m.pos.x) * 0.5 : p.x;
-        const lz = (m && m.pos) ? (p.z + m.pos.z) * 0.5 : p.z;
-        look.set(lx, p.y + 1.15, lz);
-        addSubj(this._chest.set(p.x, p.y + 1.2, p.z));
+        const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+        pos.set(p.x + fx * 3.0 - rx * 1.6, p.y + 1.55, p.z + fz * 3.0 - rz * 1.6);
+        look.set(p.x - fx * 0.20, p.y + 1.22, p.z - fz * 0.20);
+        addSubj(this._chest.set(p.x, p.y + 1.20, p.z));
+        if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
+      } else {
+        // The final 1.5 s cut behind the pair looks down the street to the
+        // evacuation sign instead of hiding it behind the camera.
+        key = 'rescue:carryBehind'; blend = 1; fov = 56;
+        const yaw = pl.yaw;
+        const fx = Math.sin(yaw), fz = Math.cos(yaw);
+        pos.set(p.x - fx * 3.4, p.y + 1.65, p.z - fz * 3.4);
+        look.set(p.x + fx * 2.4, p.y + 1.25, p.z + fz * 2.4);
+        addSubj(this._chest.set(p.x, p.y + 1.20, p.z));
         if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
       }
     } else if (id === 'interaction') {
@@ -1420,7 +1495,8 @@ export class Demo {
       if (t < 3.0) {
         // Low behind the soldier: small soldier, huge boss, both in frame.
         key = 'boss:dive'; blend = 1; fov = 62;
-        pos.set(p.x - fx * 3.6, p.y + 0.55, p.z - fz * 3.6);
+        const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+        pos.set(p.x - fx * 3.4 + rx * 1.1, p.y + 1.1, p.z - fz * 3.4 + rz * 1.1);
         look.set(bp.x, bp.y + 2.6, bp.z);
       } else if (t < 10.5) {
         if (b && b.actionPhase === 'windup' && /wing|sweep|slam/i.test(kind)) {
@@ -1449,7 +1525,7 @@ export class Demo {
 
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
-    this._solveCine(S, nS, pos, look, fov, blend, dt, snap);
+    this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0);
     this._cut = false;
 
     // Light handheld noise, deterministic value noise, plus explosion shake.
@@ -1479,10 +1555,39 @@ export class Demo {
     if (G.gfx && G.gfx.cinema) {
       const cine = G.gfx.cinema;
       cine.motionBlur = (id === 'street_fight' || id === 'boss') ? 1 : 0;
-      cine.dof = (this._cine.blend > 0.5 && (id === 'supermarket' || id === 'rescue' || id === 'interaction')) ? 1 : 0;
-      if (G.boss && G.boss.active && G.boss.pos && id === 'boss') this._subject.copy(G.boss.pos);
-      else this._subject.copy(p);
-      cine.focus = G.camera ? G.camera.position.distanceTo(this._subject) : 4;
+      cine.dof = (this._cine.blend > 0.5 && (id === 'supermarket' || id === 'rescue' || id === 'interaction')) ? 0.6 : 0;
+
+      // Focus is the subject of the shot, not the soldier's feet.  Shot cuts
+      // snap; ordinary motion has a 0.4 s time constant so rack focus does
+      // not pump while a zombie or a carried civilian moves.
+      const fp = this._focusPoint;
+      let focusSet = false;
+      if (id === 'supermarket' && this._marketZombie && !this._marketZombie.dead) {
+        fp.copy(this._marketZombie.pos); fp.y += 1.0; focusSet = true;
+      } else if (id === 'rescue' && this._maya && this._maya.pos) {
+        fp.copy(this._maya.pos); fp.y += 1.0; focusSet = true;
+      } else if (id === 'interaction') {
+        const gen = this._generatorEntity();
+        if (gen) { fp.set(gen.x, gen.y + 0.9, gen.z); focusSet = true; }
+      } else if (id === 'boss' && G.boss && G.boss.pos) {
+        fp.copy(G.boss.pos); fp.y += 2.4; focusSet = true;
+      } else if (id === 'street_fight' && G.zombies && G.zombies.list) {
+        let bd = Infinity, bz = null;
+        const zl = G.zombies.list;
+        for (let i = 0; i < zl.length; i++) {
+          const z = zl[i];
+          if (!z || z.dead) continue;
+          const dx = z.pos.x - p.x, dz = z.pos.z - p.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bd) { bd = d2; bz = z; }
+        }
+        if (bz) { fp.copy(bz.pos); fp.y += 1.0; focusSet = true; }
+      }
+      if (!focusSet) fp.set(p.x, p.y + 1.25, p.z);
+      const fd = G.camera ? G.camera.position.distanceTo(fp) : 4;
+      if (snap || this._focusDist < 0 || !isFinite(this._focusDist)) this._focusDist = fd;
+      else if (dt > 0) this._focusDist += (fd - this._focusDist) * (1 - Math.exp(-dt / 0.4));
+      cine.focus = this._focusDist;
     }
     /* The demo owns the camera: make sure the soldier body is never hidden by
        the follow-camera near test while a shot is running. */

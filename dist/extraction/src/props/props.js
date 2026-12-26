@@ -224,7 +224,17 @@ export class Props {
       if (f.kind === 'ladder') this._addLadder(f);
       else if (f.kind === 'barricade' || f.kind === 'jersey' || f.kind === 'hesco' || f.kind === 'fence') this._addFurnitureBreakable(f);
     }
-    for (let i = 0; i < L.lamps.length; i++) this._addLightFixture(L.lamps[i], true);
+    /* The level lists some street poles more than once (9/6/56, 9/6/-28);
+       registering each position once keeps a pole from owning three
+       fixtures, three colliders and three pooled lights. */
+    const seenLamp = new Set();
+    for (let i = 0; i < L.lamps.length; i++) {
+      const l = L.lamps[i];
+      const key = Math.round(l.x * 4) + ':' + Math.round(l.z * 4);
+      if (seenLamp.has(key)) continue;
+      seenLamp.add(key);
+      this._addLightFixture(l, true);
+    }
     for (let i = 0; i < L.lights.length; i++) this._addLightFixture(L.lights[i], false);
     this._buildNav();
   }

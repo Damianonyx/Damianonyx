@@ -111,6 +111,48 @@ function grimePaint(amount) {
     }
   };
 }
+// Dress wear.  Everything here is authored in sRGB 0-255 and converted with C()
+// so the dress stops reading as lemon yellow: washed-out grey-beige base, a
+// brown-grey dirt gradient up the lowest quarter of the skirt (noisy upper edge)
+// and three large irregular OLD dried-blood patches (belly, left hip, hem).
+function dressWearPaint(skel, hemY) {
+  const dirt = C(74, 62, 50);
+  const old = C(62, 18, 14);
+  const Hp = skel.hips.pos, Ch = skel.chest.pos;
+  const band = hemY + (Hp[1] - hemY) * 0.25;
+  // three large irregular patches: [x, y, z, radius]
+  const patches = [
+    [0.000, Hp[1] + (Ch[1] - Hp[1]) * 0.45, 0.150, 0.085], // belly
+    [0.150, Hp[1] - 0.020, 0.040, 0.075],                  // left hip
+    [-0.055, hemY + 0.060, 0.090, 0.095],                  // hem
+  ];
+  return function (x, y, z, v) {
+    if (v == null || v.mat !== 21) return;
+    let r = v.r, g = v.g, b = v.b;
+    // --- dirt gradient: 1 at the hem, 0 above the noisy band edge ---
+    const n = fbm3(x * 11, y * 11, z * 11, 3) * 0.5 + 0.5;
+    const edge = band + (n - 0.5) * 0.10;
+    const t = clamp((edge - y) / 0.10, 0, 1) * (0.55 + 0.45 * n);
+    if (t > 0) {
+      r = lerp(r, dirt[0], t); g = lerp(g, dirt[1], t); b = lerp(b, dirt[2], t);
+    }
+    // --- old dried blood: large soft-edged irregular patches ---
+    let pb = 0;
+    for (let i = 0; i < patches.length; i++) {
+      const p = patches[i];
+      const d = Math.hypot(x - p[0], y - p[1], z - p[2]) / p[3];
+      const w = fbm3(x * 26 + i * 7.3, y * 26, z * 26 - i * 3.1, 3) * 0.5 + 0.5;
+      const e = clamp((1.0 + (w - 0.5) * 0.7 - d) / 0.35, 0, 1);
+      if (e > pb) pb = e;
+    }
+    if (pb > 0) {
+      const pt = pb * pb * (3 - 2 * pb) * 0.85;
+      r = lerp(r, old[0], pt); g = lerp(g, old[1], pt); b = lerp(b, old[2], pt);
+      if (v.rough !== undefined) v.rough = clamp(v.rough + pt * 0.1, 0, 1);
+    }
+    v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
+  };
+}
 function driedBloodFace(skel) {
   const Hd = skel.head.pos, s = (skel.head.pos[1] - skel.hips.pos[1]) / 0.625;
   const mouth = [Hd[0], Hd[1] + 0.045 * s, Hd[2] + 0.10 * s];
@@ -248,7 +290,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   /* ---------------- pale-yellow dress: one skirt from the waist ---------------- */
   const dress = sc.part('dress', { res: 0.005, tris: 12000, weightSoft: 0.030 });
   dress.clothKind = 'skirt';
-  const dressCol = C(0.78, 0.74, 0.42), dressEdge = C(0.70, 0.66, 0.36);
+  const dressCol = C(134 / 255, 126 / 255, 108 / 255), dressEdge = C(104 / 255, 96 / 255, 80 / 255);
   const yBot = shL[1] - 0.04 * S;
   H.clothLayer(dress, {
     skel, kind: 'skirt', build: BUILD, color: dressCol, mat: 21, rough: 0.9,
@@ -262,6 +304,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   dress.paint(H.paintCloth({ sun: 0.6 }));
   dress.paint(bloodPaint(1.0));
   dress.paint(grimePaint(0.95));
+  dress.paint(dressWearPaint(skel, yBot));
   dress.displace(H.folds(H.standardFolds(skel, 'all')), 0.014);
 
   /* ---------------- dirty grey cardigan (open) ---------------- */

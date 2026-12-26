@@ -15,6 +15,11 @@ export class LightPool {
     this._fogPool.count = 0;
     this._seed = 1;
     this._time = 0;
+    /* Simulated-time cursor. Light life and fades are driven by the delta of
+       the `time` argument, never by the render dt: a recording may render only
+       every second or fourth simulation step, and a real dt would then burn a
+       flash's life (and its fog contribution) in a couple of frames. */
+    this._lastTime = null;
     this.level = 1;
     for (let i = 0; i < this.n; i++){
       const l = new THREE.PointLight(0xffffff, 0, 1, 2);
@@ -156,17 +161,40 @@ export class LightPool {
       return (list[b].intensity * list[b].fog * list[b].level * mb) - (list[a].intensity * list[a].fog * list[a].level * ma);
     });
     const cnt = Math.min(max, idx.length, pool.length);
-    for (let k = 0; k < cnt; k++){
-      const L = list[idx[k]];
-      const o = pool[k];
+    let used = 0;
+    for (let j = 0; j < idx.length && used < cnt; j++){
+      const L = list[idx[j]];
+      /* Reject a light sitting almost on top of one already chosen: two
+         co-located emitters would double the fog radiance for no visible gain. */
+      let dup = false;
+      for (let k = 0; k < used; k++){
+        const o = pool[k];
+        const dx = L.x - o.x, dy = L.y - o.y, dz = L.z - o.z;
+        if (dx * dx + dy * dy + dz * dz < 2.25){ dup = true; break; }
+      }
+      if (dup) continue;
+      const o = pool[used];
       o.x = L.x; o.y = L.y; o.z = L.z; o.r = L.radius;
       let fl = 1.0;
       if (L.flicker > 0) fl = this._flicker(L.seed, this._time, L.flicker);
+      /* Same life envelope as update(): a dying flash must fade in the fog
+         exactly as it fades in the light slots. */
+      let lifeMul = 1.0;
+      if (L.maxLife > 0) lifeMul = Math.min(1, L.life / (L.maxLife * 0.5));
+      /* Explosions are short, very bright and already covered by the light
+         slots — they only get a quarter weight in the volumetric pass. */
+      const kind = L.maxLife > 0 ? 0.25 : 1.0;
       const mul = L.fixed ? 1.0 : this.level;
-      const kk = L.intensity * L.level * fl * mul;
+      let kk = L.intensity * L.level * fl * lifeMul * mul * L.fog * kind;
+      /* Hard ceiling on the brightest channel so a big flash can never wash
+         the whole fog volume out to a single flat colour. */
+      const cr = L.color.r * kk, cg = L.color.g * kk, cb = L.color.b * kk;
+      const peak = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
+      if (peak > 10) kk *= 10 / peak;
       o.cr = L.color.r * kk; o.cg = L.color.g * kk; o.cb = L.color.b * kk;
+      used++;
     }
-    pool.count = cnt;
+    pool.count = used;
     return pool;
   }
 }

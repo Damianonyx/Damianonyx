@@ -22,6 +22,9 @@ const H = 1 / 120;
 const GRAV = 9.8;
 const DAMP = 0.995;
 const ITER = 8;
+const MAX_START_H = 3.5;
+const MAX_START_UP = 1.2;
+const MAX_STEP_SPEED = 9.0;
 
 const PARTICLE_DEFS = [
   { name: 'hipL', bone: 'thighL', r: 0.10, m: 2.2 },
@@ -205,6 +208,16 @@ export class Ragdoll {
         _v5.crossVectors(_v2, _v4).multiplyScalar(tumbleSpeed);
         vx += _v5.x; vy += _v5.y; vz += _v5.z;
       }
+      // Animation LOD can make prevBonePos several frames old.  Neither that
+      // difference nor impulse / invMass is allowed to launch a body into the
+      // air: rifle hits sag, heavy hits retain a bounded throw.
+      const startH = Math.hypot(vx, vz);
+      if (startH > MAX_START_H) {
+        const s = MAX_START_H / startH;
+        vx *= s; vz *= s;
+      }
+      if (vy > MAX_START_UP) vy = MAX_START_UP;
+      else if (vy < -MAX_START_H) vy = -MAX_START_H;
       p.prev.copy(p.pos);
       p.prev.x -= vx * H; p.prev.y -= vy * H; p.prev.z -= vz * H;
     }
@@ -238,6 +251,9 @@ export class Ragdoll {
       const w = clamp(1 - d / 0.5, 0, 1);
       if (w <= 0) continue;
       _v1.copy(impulse).multiplyScalar(w * p.invMass * H);
+      const impulseLen = _v1.length();
+      const maxImpulse = MAX_STEP_SPEED * H;
+      if (impulseLen > maxImpulse) _v1.multiplyScalar(maxImpulse / impulseLen);
       p.prev.sub(_v1);
     }
     return this;
@@ -252,10 +268,13 @@ export class Ragdoll {
       const hl = ps[this._pIndex.hipL], hr = ps[this._pIndex.hipR];
       if (hl && hr) hipMid = _v1.addVectors(hl.pos, hr.pos).multiplyScalar(0.5);
     }
+    const maxStep = MAX_STEP_SPEED * h;
     for (let i = 0; i < ps.length; i++) {
       const p = ps[i];
       if (p.invMass <= 0) continue;
       _v2.subVectors(p.pos, p.prev).multiplyScalar(DAMP);
+      const stepLen = _v2.length();
+      if (stepLen > maxStep) _v2.multiplyScalar(maxStep / stepLen);
       p.prev.copy(p.pos);
       p.pos.add(_v2);
       p.pos.y -= GRAV * h2;
@@ -267,6 +286,22 @@ export class Ragdoll {
     }
     for (let it = 0; it < ITER; it++) this._solveConstraints();
     this._collide();
+    // Constraints and contacts can also create a large one-step displacement.
+    // Clamp the final per-substep velocity as well as the integrator input.
+    for (let i = 0; i < ps.length; i++) this._clampStep(ps[i], h);
+  }
+
+  _clampStep(p, h) {
+    if (p.invMass <= 0) return;
+    const dx = p.pos.x - p.prev.x;
+    const dy = p.pos.y - p.prev.y;
+    const dz = p.pos.z - p.prev.z;
+    const max = MAX_STEP_SPEED * h;
+    const l = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (l > max) {
+      const s = max / l;
+      p.pos.set(p.prev.x + dx * s, p.prev.y + dy * s, p.prev.z + dz * s);
+    }
   }
 
   _solveConstraints() {

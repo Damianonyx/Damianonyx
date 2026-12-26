@@ -34,17 +34,17 @@ import {
 // ---------------------------------------------------------------------------
 const S2L = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
 const lin = (r, g, b) => [S2L(r), S2L(g), S2L(b)];
-const JACKET      = lin(0.2745, 0.3294, 0.4078); // slate blue-grey 70,84,104
-const JACKET_DK   = lin(0.190, 0.230, 0.300);
-const JACKET_LT   = lin(0.360, 0.410, 0.490);
+const JACKET      = lin(62 / 255, 68 / 255, 70 / 255); // neutral grey-green 62,68,70 (no blue)
+const JACKET_DK   = lin(44 / 255, 48 / 255, 50 / 255); // 44,48,50
+const JACKET_LT   = lin(86 / 255, 92 / 255, 92 / 255); // 86,92,92
 const SCARF       = lin(0.250, 0.260, 0.210);    // olive-grey
 const SCARF_DK    = lin(0.180, 0.190, 0.150);
 const TR_KHAKI    = lin(96 / 255, 90 / 255, 74 / 255);   // trousers 96,90,74
 const TR_GREY     = lin(0.250, 0.250, 0.240);
 const TR_BROWN    = lin(0.210, 0.180, 0.140);
 const TR_LIGHT    = lin(0.380, 0.360, 0.300);
-const BOOT_TAN    = lin(120 / 255, 92 / 255, 62 / 255);  // boots 120,92,62
-const BOOT_TAN_DK = lin(0.360, 0.280, 0.200);            // scuffed toe / sole
+const BOOT_TAN    = lin(88 / 255, 76 / 255, 60 / 255);   // boots 88,76,60 (no orange)
+const BOOT_TAN_DK = lin(66 / 255, 57 / 255, 46 / 255);   // scuffed toe / sole 66,57,46
 const BOOT_SOLE   = lin(0.180, 0.165, 0.150);
 const GLOVE       = lin(0.070, 0.070, 0.080);
 const GLOVE_DK    = lin(0.052, 0.052, 0.060);

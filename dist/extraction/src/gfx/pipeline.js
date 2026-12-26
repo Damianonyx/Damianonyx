@@ -584,7 +584,13 @@ void main(){
   }
   mb /= 8.0;
   float z = linZ(d);
-  float coc = clamp(abs(z - uFocus) / max(uFocus, 0.1), 0.0, 1.0) * uDof;
+  // Normalise defocus by the fragment's own depth.  The old focus-relative
+  // formula gave full blur to everything past 2 * focus, making a 4 m enemy
+  // unreadable with a 2 m focus.  A 12 % depth dead zone keeps the subject
+  // sharp; near field is slightly gentler than far field.
+  float coc = clamp((abs(z - uFocus) / max(z, 0.1) - 0.12) * 0.55, 0.0, 1.0);
+  if (z < uFocus) coc *= 0.7;
+  coc *= uDof;
   float radius = coc * uMaxRadius;
   vec3 dof = vec3(0.0);
   float wsum = 0.0;

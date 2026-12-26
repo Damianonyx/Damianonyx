@@ -332,12 +332,15 @@ vec3 skyColor(vec3 d){
     float mhaze = exp(-angM * angM / (2.0 * 0.10 * 0.10));
     col += uMoonCol * (mdisc * 6.0 + mhaze * 0.25) * uMoon;
     if (uStars > 0.001){
-      vec3 sd = d * 220.0;
+      // Four times finer cells make points rather than screen-filling blobs.
+      // The threshold compensates for the 64x larger 3D cell population.
+      vec3 sd = d * 880.0;
       vec3 scell = floor(sd);
       float sh = sk_hash13(scell);
-      float star = step(0.9975, sh);
+      float star = step(0.99985, sh);
       float tw = 0.6 + 0.4 * sin(uSkyTime * 2.0 + sh * 100.0);
-      col += vec3(0.8, 0.88, 1.0) * star * tw * uStars * smoothstep(0.0, 0.25, y) * (1.0 - cover);
+      float starMask = max(0.0, 1.0 - uStorm) * max(0.0, 1.0 - cover);
+      col += vec3(0.4, 0.44, 0.5) * star * tw * uStars * smoothstep(0.0, 0.25, y) * starMask;
     }
       if (uFlash > 0.001){
         /* The only thing that is allowed to make a night sky bright: a

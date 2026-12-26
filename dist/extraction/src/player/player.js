@@ -309,6 +309,10 @@ export class Player {
     if (wasCrouch && !this.crouch && this.G.physics && typeof this.G.physics.overlapCapsule === 'function') {
       if (this.G.physics.overlapCapsule(this.pos.x, this.pos.y, this.pos.z, this.radius, this.standHeight)) this.crouch = true;
     }
+    // The lift begins from a kneel.  The flag is derived from carryT so the
+    // soldier rises by itself while the civilian is being blended onto his
+    // shoulder, without fighting the crouch input after the lift.
+    if (this.carrying && !this.carryAttached && this.carryT < 0.58) this.crouch = true;
     this.height = this.crouch ? this.crouchHeight : this.standHeight;
 
     const canSprint = !this.crouch && !this.carrying && !this.aiming && !this.firing && !reloading &&
@@ -726,6 +730,8 @@ export class Player {
     this.carryT = 0;
     this.carryAttached = false;
     this.putdown = null;
+    this.crouch = true;
+    this.height = this.crouchHeight;
     c.state = 'carried';
     const W = this.G.weapons;
     if (W && typeof W.switchTo === 'function') W.switchTo(2);
@@ -765,15 +771,34 @@ export class Player {
     }
   }
 
-  carryFrame(outPos, outQuat) {
+  carryFrame(outPos, outQuat, civRig) {
     outPos = outPos || new THREE.Vector3();
     const rig = this.rig;
     rig.bonePos('clavL', outPos);
     rig.bonePos('upperArmL', _v1);
     outPos.lerp(_v1, 0.65);
     outPos.y += 0.16 * rig.scale;
+
+    // poseCarried() already lays the civilian down in model space.  The carry
+    // frame is therefore yaw only; an additional X rotation stood her up.
     rig.root.getWorldQuaternion(_q1);
-    if (outQuat) outQuat.copy(_q1).multiply(this._carryQuat);
+    if (outQuat) outQuat.copy(_q1);
+
+    // The civilian root is not her hips.  Subtract the rotated bind-hips
+    // offset so her hips, rather than her root, land on the shoulder top.
+    const cr = civRig || null;
+    let hips = null;
+    if (cr) {
+      if (cr.bindPos && cr.bindPos[0]) hips = cr.bindPos[0];
+      else if (cr.hipsPos) hips = cr.hipsPos;
+    }
+    if (hips) {
+      const s = (typeof cr.scale === 'number' && cr.scale > 0) ? cr.scale : 1;
+      _v2.copy(hips).multiplyScalar(s).applyQuaternion(_q1);
+      outPos.sub(_v2);
+    } else {
+      outPos.y -= 0.9 * rig.scale;
+    }
     return outPos;
   }
 

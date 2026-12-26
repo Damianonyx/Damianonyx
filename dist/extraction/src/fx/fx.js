@@ -344,6 +344,8 @@ class DebrisSystem {
     this.cap = opts.count;
     this.count = 0;
     this.cursor = 0;
+    /* deterministic LCG state; Fx overwrites it with a per-pool seed */
+    this._seed = 0x1234567;
     this.gravity = opts.gravity !== undefined ? opts.gravity : -9.81;
     this.rest = opts.restitution !== undefined ? opts.restitution : 0.35;
     this.friction = opts.friction !== undefined ? opts.friction : 0.7;
@@ -400,7 +402,6 @@ class DebrisSystem {
   update(dt) {
     const G = this.G;
     const phys = G.physics;
-    const n = this._seed === undefined ? (this._seed = 0x1234567) : this._seed;
     let dirty = false;
     for (let i = 0; i < this.cap; i++) {
       const it = this.items[i];
@@ -504,10 +505,10 @@ export class Fx {
     this._v = new THREE.Vector3();
     this._v2 = new THREE.Vector3();
     this._c = new THREE.Color();
-    this._land = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0, kind: 0, size: 0, r: 0, g: 0, b: 0 };
     // ParticleSystem.update() receives this as a bare function, so it must be
     // bound once here — otherwise `this` is undefined inside the callback.
     this._onLand = this._onLand.bind(this);
+    this._fxLights = [];
 
     /* debris pools */
     const shellGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.045, 6, 1);
@@ -521,33 +522,82 @@ export class Fx {
       -0.5, -0.3, 0, 0.1, 0.6, 0, -0.2, 0.1, 0.05
     ], 3));
     shardGeo.computeVertexNormals();
-    const shardMat = new THREE.MeshStandardMaterial({ color: 0x9fb6c4, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
+    const shardMat = new THREE.MeshStandardMaterial({ color: 0x9fb6c4, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
     this.shards = new DebrisSystem(G, { count: 120, geometry: shardGeo, material: shardMat, gravity: -9.81, restitution: 0.22, friction: 0.8, life: 10, restTime: 5, fadeTime: 1.0, name: 'fx-shards' });
 
     const chunkGeo = new THREE.IcosahedronGeometry(0.5, 0);
-    const chunkMat = new THREE.MeshStandardMaterial({ color: 0x6b6459, roughness: 0.95, metalness: 0.0, flatShading: true });
+    const chunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0.0, flatShading: true });
     this.chunks = new DebrisSystem(G, { count: 160, geometry: chunkGeo, material: chunkMat, gravity: -9.81, restitution: 0.3, friction: 0.75, life: 12, restTime: 6, fadeTime: 1.2, name: 'fx-chunks' });
 
     this._chunkTint = {
       wood: 0x6b4a2a, concrete: 0x6b6459, metal: 0x8a8f96, flesh: 0x5a1414, glass: 0x9fb6c4, dirt: 0x4a3f30
     };
     this._chunkMat = chunkMat;
-    this._fxLights = [];
+
+    /* DebrisSystem draws its random numbers from its own LCG seed.
+       The pools must exist before their seed can be written. */
+    this.shells._seed = 0x51ee1;
+    this.shards._seed = 0x51ee2;
+    this.chunks._seed = 0x51ee3;
+    /* scratch particle description reused by every emitter (no per-frame alloc) */
+    this._p = {
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      size: 1, size1: 1, life: 1, drag: 0, gx: 0, gy: 0, gz: 0,
+      kind: KIND.SMOKE, color: [1, 1, 1], color1: [1, 1, 1], frame: FR.glow,
+      alpha: 1, aIn: 0, aOut: 1, soft: 0.5, stretch: 0, rot: 0, rotV: 0,
+      fire: 0, turb: 0
+    };
   }
 
   /* ---------------- helpers ---------------- */
   _spawn(sys, o) { return sys.spawn(o); }
 
+  /* One-shot dynamic light. gfx.lights is a registry whose entries are plain
+     light records ({x,y,z,intensity,on,remove()}), not a factory, so the
+     record is created here and only registered with gfx. */
   _light(x, y, z, color, intensity, radius, life) {
+    const G = this.G;
+    const L = G.gfx && G.gfx.lights;
+    if (!L || !L.add) return null;
+    const rec = {
+      x, y, z, color,
+      intensity: intensity !== undefined ? intensity : 10,
+      radius: radius !== undefined ? radius : 8,
+      flicker: 0,
+      fog: 0.35,
+      on: true,
+      dead: false,
+      remove: null
+    };
+    rec.remove = () => {
+      if (rec.dead) return;
+      rec.dead = true;
+      rec.on = false;
+      if (L.remove) { try { L.remove(rec); } catch (e) { /* registry without remove */ } }
+    };
+    const h = L.add(rec);
+    if (h && h !== rec && h.remove) {
+      /* the registry wrapped the record: make sure removal still happens once */
+      const inner = h.remove.bind(h);
+      h.remove = () => { rec.dead = true; rec.on = false; inner(); };
+    }
+    const ttl = life !== undefined ? life : 0.1;
+    this.timers.push({ t: ttl, fn: () => { if (rec.remove) rec.remove(); } });
+    return h || rec;
+  }
+
+  _lightOld(x, y, z, color, intensity, radius, life) {
     const L = this.G.gfx && this.G.gfx.lights;
     if (!L) return null;
     let h = null;
     if (L.flash) { try { h = L.flash(x, y, z, color, intensity, radius, life); } catch (e) { h = null; } }
     if (!h && L.add) {
       h = L.add({ x, y, z, color, intensity, radius, flicker: 0 });
-      if (h) { this.timers.push({ t: life || 0.1, fn: () => h.remove && h.remove() }); }
+      if (h) {
+        /* the handle goes away with the light: never let a stale entry pile up */
+        this.timers.push({ t: life || 0.1, fn: () => { if (h.remove) h.remove(); else h.dead = true; } });
+      }
     }
-    if (h) this._fxLights.push(h);
     return h;
   }
 
@@ -778,7 +828,8 @@ export class Fx {
       p.fire = 0.4; p.turb = 0.6;
       this.smokeSys.spawn(p);
     }
-    this._light(x + dx * 0.4, y + dy * 0.4, z + dz * 0.4, 0xffb066, 14 * big, 7 * big, 0.06);
+    this._light(x + dx * 0.4, y + dy * 0.4, z + dz * 0.4, 0xffb066,
+      Math.min(60, 14 * big), Math.min(18, 7 * big), 0.06);
   }
 
   /* ---------------- tracer ---------------- */
@@ -815,8 +866,8 @@ export class Fx {
     p.frame = FR.glow; p.alpha = 1; p.aIn = 0; p.aOut = 0.95;
     p.soft = 1.0; p.stretch = 0; p.rot = 0; p.rotV = 0; p.fire = 0; p.turb = 0;
     this.glow.spawn(p);
-    this._light(x, y + 0.5, z, 0xffa040, 90 * s, 22 * s, 0.18);
-    this._light(x, y + 0.5, z, 0xff6020, 40 * s, 14 * s, 0.5);
+    this._light(x, y + 0.5, z, 0xffa040, Math.min(60, 90 * s), Math.min(18, 22 * s), Math.min(0.35, 0.18));
+    this._light(x, y + 0.5, z, 0xff6020, Math.min(60, 40 * s), Math.min(18, 14 * s), Math.min(0.35, 0.5));
     /* stage 1: white-yellow core */
     this._after(0.0, () => {
       for (let i = 0; i < 14; i++) {
@@ -920,25 +971,67 @@ export class Fx {
   }
 
   /* ---------------- fire (continuous) ---------------- */
+  /* Fires standing within 3 m of each other share ONE dynamic light: the
+     cluster owner. Only the owner may destroy that light, and it is released
+     as soon as the last fire of the group is gone. */
+  _fireLight(h) {
+    const fires = this.fires;
+    for (let i = 0; i < fires.length; i++) {
+      const o = fires[i];
+      if (!o.on || !o.light) continue;
+      const dx = o.x - h.x, dy = o.y - h.y, dz = o.z - h.z;
+      if (dx * dx + dy * dy + dz * dz <= 9) {
+        h.light = o.light;
+        h.shared = true;
+        h.owner = o.owner || o;
+        return o.light;
+      }
+    }
+    const L = this.G.gfx && this.G.gfx.lights;
+    if (!L || !L.add) return null;
+    const light = L.add({
+      x: h.x, y: h.y + 0.5 * h.size, z: h.z,
+      color: 0xff7a30,
+      intensity: clamp(6 * h.size, 3, 14),
+      radius: clamp(4 + 3 * h.size, 5, 14),
+      flicker: 0,
+      fog: 0.35
+    });
+    h.shared = false;
+    h.owner = h;
+    return light;
+  }
+
+  _releaseFireLight(h) {
+    if (!h.light || h.shared) return;
+    /* the owner is going away: hand the light to another fire of the group */
+    const fires = this.fires;
+    for (let i = 0; i < fires.length; i++) {
+      const o = fires[i];
+      if (o === h || !o.on || !o.light || o.light !== h.light) continue;
+      o.shared = false;
+      o.owner = o;
+      return;
+    }
+    /* last one of the group: destroy it */
+    if (h.light.remove) h.light.remove();
+    else h.light.dead = true;
+  }
+
   fire(opts) {
-    const G = this.G;
     const h = {
       x: opts.x, y: opts.y, z: opts.z, size: opts.size || 1,
-      on: true, acc: 0, emberAcc: 0, smokeAcc: 0, light: null, phase: this.rng.range(0, TAU),
+      on: true, acc: 0, emberAcc: 0, smokeAcc: 0, light: null, shared: false, owner: null,
+      phase: this.rng.range(0, TAU),
       remove: null
     };
     h.remove = () => {
       h.on = false;
-      if (h.light && h.light.remove) h.light.remove();
       const i = this.fires.indexOf(h);
       if (i >= 0) this.fires.splice(i, 1);
+      this._releaseFireLight(h);
     };
-    if (G.gfx && G.gfx.lights && G.gfx.lights.add) {
-      h.light = G.gfx.lights.add({
-        x: h.x, y: h.y + 0.6 * h.size, z: h.z,
-        color: 0xff7a2a, intensity: 6 * h.size, radius: 9 * h.size, flicker: 1
-      });
-    }
+    h.light = this._fireLight(h);
     this.fires.push(h);
     return h;
   }
@@ -1010,10 +1103,10 @@ export class Fx {
         p.fire = 0.8; p.turb = 0.9;
         this.smokeSys.spawn(p);
       }
-      /* flicker light */
-      if (h.light) {
+      /* flicker light — only the cluster owner drives the shared light */
+      if (h.light && !h.shared) {
         const f = 0.75 + 0.25 * Math.sin(t * 11.3) * Math.sin(t * 7.1 + 1.3) + 0.12 * Math.sin(t * 23.7);
-        h.light.intensity = 6 * s * clamp(f, 0.3, 1.4);
+        h.light.intensity = clamp(6 * s, 3, 14) * clamp(f, 0.3, 1.4);
       }
     }
   }
@@ -1057,19 +1150,20 @@ export class Fx {
     const r = this.rng;
     const count = Math.min(40, n || 8);
     const pw = power || 5;
-    const tint = this._chunkTint[kind] || 0x6b6459;
-    this._chunkMat.color.setHex(tint);
     for (let i = 0; i < count; i++) {
       const a = r.range(0, TAU), b = r.range(-0.3, 1);
       const sp = pw * (0.3 + r.next() * 0.9);
-      this.chunks.spawn(
+      /* per-instance tint: the chunk pool is shared by every material kind */
+      const idx = this.chunks.spawn(
         x + (r.next() - 0.5) * 0.2, y + (r.next() - 0.5) * 0.2, z + (r.next() - 0.5) * 0.2,
         Math.cos(a) * Math.sqrt(1 - b * b) * sp,
         b * sp + pw * 0.35,
         Math.sin(a) * Math.sqrt(1 - b * b) * sp,
         0.05 + r.next() * 0.14, 1
       );
+      this.chunks.mesh.setColorAt(idx, this._c.setHex(this._chunkTint[kind] || 0x6b6459));
     }
+    if (this.chunks.mesh.instanceColor) this.chunks.mesh.instanceColor.needsUpdate = true;
   }
 
   /* ---------------- acid ---------------- */
@@ -1300,16 +1394,11 @@ export class Fx {
 
     if (this.timers) this.timers.length = 0;
 
-    if (this._fxLights) {
-      for (let i = 0; i < this._fxLights.length; i++) {
-        const h = this._fxLights[i];
-        if (h && typeof h.remove === 'function') { try { h.remove(); } catch (e) { /* noop */ } }
-      }
-      this._fxLights.length = 0;
-    }
+    if (this._fxLights) this._fxLights.length = 0;
   }
 
   dispose() {
+    this.clear();
     this.smokeSys.dispose();
     this.glow.dispose();
     this.decals.mesh.geometry.dispose();

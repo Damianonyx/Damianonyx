@@ -329,10 +329,16 @@ function registerLights (G, state) {
         /* remember the neon at the supermarket for flicker */
         if (L.color === 0xff4466 && state.neon === null) state.neon = h;
     }
-    /* working street lamps */
+    /* working street lamps — the level lists the same pole more than once
+       (9/6/56, 9/6/-28), and props.js registers a fixture light for every
+       entry, so de-duplicate by position or those poles burn three lights. */
+    const seenLamp = new Set();
     for (let i = 0; i < LEVEL.lamps.length; i++) {
         const l = LEVEL.lamps[i];
         if (!l.on) continue;
+        const key = Math.round(l.x * 4) + ':' + Math.round(l.z * 4);
+        if (seenLamp.has(key)) continue;
+        seenLamp.add(key);
         G.gfx.lights.add({ x: l.x, y: 6.0, z: l.z, color: 0xffb066, intensity: 12, radius: 14, flicker: 0, fog: 1 });
     }
 }

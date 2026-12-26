@@ -125,6 +125,8 @@ export class Civilians {
         helpT: G.rng.range(4, 9),
         blendLambda: 10,
         firstPose: true,
+        liftFromPos: new THREE.Vector3(),
+        liftFromQuat: new THREE.Quaternion(),
         curQ: {}, desQ: {},
         curHips: rig.hipsPos.clone(),
         sway: new THREE.Vector3(), swayVel: new THREE.Vector3(), prevVel: new THREE.Vector3(),
@@ -243,9 +245,15 @@ export class Civilians {
     if (c.state === 'carried') {
       const p = G.player;
       if (p && typeof p.carryFrame === 'function') {
-        p.carryFrame(_carryPos, _carryQuat);
-        root.position.copy(_carryPos);
-        root.quaternion.copy(_carryQuat);
+        p.carryFrame(_carryPos, _carryQuat, c.rig);
+        // pickUp() captures the real standing/kneeling transform.  Both the
+        // position and the yaw-only carry rotation ease onto the shoulder over
+        // the same 1.4 s that player.carryT uses to attach the carry.
+        const liftT = (typeof p.carryT === 'number' && isFinite(p.carryT)) ? p.carryT : 1.4;
+        const u = clamp(liftT / 1.4, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        root.position.lerpVectors(c.liftFromPos, _carryPos, e);
+        root.quaternion.slerpQuaternions(c.liftFromQuat, _carryQuat, e);
       } else if (p) {
         const yaw = p.yaw || 0;
         const lx = Math.cos(yaw), lz = -Math.sin(yaw);
@@ -420,31 +428,41 @@ export class Civilians {
     setBasis(rig, 'hips', _vX.set(-1, 0, 0), _vY.set(0, 0, -1), _vZ.set(0, -1, 0));
     const base = rig.q.hips;
     const sx = c.sway.x, sz = c.sway.z;
-    _eul.set(sx, 0, sz, 'XYZ');
+    // A little idle motion remains even when the soldier is standing still;
+    // the acceleration-driven sway is layered on top of it.
+    const hx = sx + Math.sin(time * 2.2 + c.savedSpot) * 0.035;
+    const hz = sz + Math.sin(time * 1.7 + c.savedSpot * 1.31) * 0.025;
+    // Progressive neck/upper-back droop puts her head behind his back and
+    // below the hips instead of leaving the skull pointing along the body.
+    _eul.set(sx + 0.08, 0, sz, 'XYZ');
     _q1.setFromEuler(_eul);
     rig.q.spine.copy(base).multiply(_q1);
+    _eul.set(sx * 0.8 + 0.18, 0, sz * 0.8, 'XYZ');
+    _q1.setFromEuler(_eul);
     rig.q.chest.copy(base).multiply(_q1);
+    _eul.set(sx * 0.6 + 0.48, 0, sz * 0.6, 'XYZ');
+    _q1.setFromEuler(_eul);
     rig.q.neck.copy(base).multiply(_q1);
-    _eul.set(-0.45 + sx * 0.6, 0, sz * 0.6, 'XYZ');
+    _eul.set(0.72 + hx * 0.6, 0, hz * 0.6, 'XYZ');
     _q2.setFromEuler(_eul);
     rig.q.head.copy(base).multiply(_q2);
     rig.q.jaw.copy(base);
     rig.q.clavL.copy(base);
     rig.q.clavR.copy(base);
     // arms hang down (model -Y == world down for a yaw-only carry frame)
-    setDir(rig, 'upperArmL', 0.30 + sx * 0.3, -0.90, 0.20 + sz * 0.3);
-    setDir(rig, 'forearmL', 0.20 + sx * 0.3, -0.95, 0.10 + sz * 0.3);
-    setDir(rig, 'upperArmR', -0.30 + sx * 0.3, -0.90, 0.20 + sz * 0.3);
-    setDir(rig, 'forearmR', -0.20 + sx * 0.3, -0.95, 0.10 + sz * 0.3);
+    setDir(rig, 'upperArmL', 0.30 + hx * 0.3, -0.94, 0.20 + hz * 0.3);
+    setDir(rig, 'forearmL', 0.20 + hx * 0.3, -0.98, 0.10 + hz * 0.3);
+    setDir(rig, 'upperArmR', -0.30 + hx * 0.3, -0.94, 0.20 + hz * 0.3);
+    setDir(rig, 'forearmR', -0.20 + hx * 0.3, -0.98, 0.10 + hz * 0.3);
     rig.q.fingersL.copy(rig.q.handL);
     rig.q.fingersR.copy(rig.q.handR);
-    // legs in front, hanging down
-    setDir(rig, 'thighL', 0.10, -0.65, 0.75);
-    setDir(rig, 'shinL', 0.05, -0.25, 0.97);
-    setDir(rig, 'footL', 0, -0.1, 0.99);
-    setDir(rig, 'thighR', -0.10, -0.65, 0.75);
-    setDir(rig, 'shinR', -0.05, -0.25, 0.97);
-    setDir(rig, 'footR', 0, -0.1, 0.99);
+    // Knees remain in front of his chest while the lower legs hang down.
+    setDir(rig, 'thighL', 0.10 + sx * 0.2, -0.55, 0.83);
+    setDir(rig, 'shinL', 0.05, -0.92, 0.39);
+    setDir(rig, 'footL', 0, -0.15, 0.99);
+    setDir(rig, 'thighR', -0.10 + sx * 0.2, -0.55, 0.83);
+    setDir(rig, 'shinR', -0.05, -0.92, 0.39);
+    setDir(rig, 'footR', 0, -0.15, 0.99);
     rig.q.toeL.copy(rig.q.footL);
     rig.q.toeR.copy(rig.q.footR);
   }
@@ -467,6 +485,8 @@ export class Civilians {
     if (!c || c.state === 'carried' || c.state === 'dead' || c.state === 'saved') return false;
     const p = this.G.player;
     if (!p || p.carrying) return false;
+    c.liftFromPos.copy(c.pos);
+    c.liftFromQuat.setFromAxisAngle(_up, c.yaw || 0);
     c.state = 'carried';
     c.blendLambda = 14;
     c.firstPose = false;
@@ -550,6 +570,8 @@ export class Civilians {
       c.pos.set(d.x, G.level.groundY(d.x, d.z), d.z);
       c.yaw = d.yaw || 0;
       c.sway.set(0, 0, 0); c.swayVel.set(0, 0, 0); c.prevVel.set(0, 0, 0);
+      c.liftFromPos.copy(c.pos);
+      c.liftFromQuat.setFromAxisAngle(_up, c.yaw || 0);
       c.helpT = G.rng.range(4, 9);
       c.blendLambda = 10; c.firstPose = true;
       if (c.blanket) c.blanket.visible = false;
@@ -577,6 +599,8 @@ export class Civilians {
       const c = this.list[i], d = s[i];
       c.state = d.state; c.hp = d.hp;
       c.pos.set(d.x, d.y, d.z); c.yaw = d.yaw; c.savedSpot = d.savedSpot;
+      c.liftFromPos.copy(c.pos);
+      c.liftFromQuat.setFromAxisAngle(_up, c.yaw || 0);
       if (c.blanket) c.blanket.visible = (c.state === 'saved');
       c.rig.root.visible = true;
       c.firstPose = true;

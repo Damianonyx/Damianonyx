@@ -140,6 +140,36 @@ function driedBloodFace(skel) {
 function hairSheet(part, pts, w, thick, col, bone) {
   part.add(strap(pts, w, thick, [0, 0, -1]), { k: 0.006, mat: 15, color: col, rough: 0.62, bone });
 }
+// Prison overall wear.  The suit is no longer a clean bright red: 35 % dirt
+// noise (sRGB 70,54,44) all over the fabric, plus a dark sweat/blood soak at
+// the chest and neck.  Authored in sRGB 0-255, converted with C().
+function overallWearPaint(skel) {
+  const dirt = C(70, 54, 44);
+  const sweat = C(34, 22, 18);
+  const Hp = skel.hips.pos, Ch = skel.chest.pos, Nk = skel.neck.pos, Hd = skel.head.pos;
+  const chestY = Ch[1] + 0.02, neckY = Nk[1] - 0.02;
+  return function (x, y, z, v) {
+    if (v == null || v.mat !== 5) return;
+    let r = v.r, g = v.g, b = v.b;
+    // --- 35 % dirt noise over the whole garment ---
+    const n = fbm3(x * 9, y * 9, z * 9, 4) * 0.5 + 0.5;
+    const n2 = fbm3(x * 27 + 5, y * 27, z * 27, 2) * 0.5 + 0.5;
+    const t = clamp(0.35 * (0.45 * n + 0.55 * n2), 0, 1);
+    r = lerp(r, dirt[0], t); g = lerp(g, dirt[1], t); b = lerp(b, dirt[2], t);
+    // --- dark sweat / blood soak: chest front and neck ---
+    const dChest = Math.hypot(x * 1.6, (y - chestY) * 1.1, (z - (Ch[2] + 0.10)) * 1.4);
+    const dNeck = Math.hypot(x * 2.0, (y - neckY) * 1.2, (z - (Nk[2] + 0.02)) * 1.6);
+    const soak = Math.max(
+      clamp(1 - dChest / 0.16, 0, 1),
+      clamp(1 - dNeck / 0.10, 0, 1));
+    const st = soak * soak * (0.55 + 0.45 * n) * 0.8;
+    if (st > 0) {
+      r = lerp(r, sweat[0], st); g = lerp(g, sweat[1], st); b = lerp(b, sweat[2], st);
+      if (v.rough !== undefined) v.rough = clamp(v.rough - st * 0.15, 0, 1);
+    }
+    v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
+  };
+}
 
 /* ============================== skeleton (hunched, unchanged) ============================== */
 export function makeSkeleton() {
@@ -276,8 +306,8 @@ export function build(SculptClass = Sculpt, opts = {}) {
   /* ---------------- rust-red coverall / overalls ---------------- */
   const suit = sc.part('coverall', { res: 0.0055, tris: 13000, weightSoft: 0.030 });
   suit.clothKind = 'garment';
-  // coverall: sRGB (0.52,0.29,0.23) -- a faded rust-brown, not bright orange
-  const rust = C(0.52, 0.29, 0.23), rustDark = C(0.42, 0.23, 0.18), rustEdge = C(0.58, 0.34, 0.27);
+  // coverall: sRGB 128,66,44 -- a faded rust-brown, not bright orange
+  const rust = C(128 / 255, 66 / 255, 44 / 255), rustDark = C(104 / 255, 54 / 255, 36 / 255), rustEdge = C(142 / 255, 76 / 255, 52 / 255);
   // torso + short (rolled) sleeves to the elbow. NO bone: automatic weights.
   H.clothLayer(suit, {
     skel, kind: 'jacket', build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, color: rust, mat: 5, rough: 0.88,
@@ -327,6 +357,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   suit.paint(H.paintCloth({ sun: 0.5 }));
   suit.paint(bloodPaint(0.55, bloodWhere));
   suit.paint(grimePaint(0.95));
+  suit.paint(overallWearPaint(skel));
   suit.displace(H.folds(H.standardFolds(skel, 'all')), 0.014);
 
   /* ---------------- sneakers ---------------- */
