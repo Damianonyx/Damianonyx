@@ -403,7 +403,7 @@ export const SECTIONS = [
     points: ['Carbon-fibre roof', 'Drag coefficient about 0.34', 'Length 4,794 mm'],
     parts: ['body-sides', 'rear-window', 'windscreen', 'roof', 'sills', 'doors', 'front-wings', 'bootlid', 'bonnet', 'tail-lights', 'headlights', 'rear-bumper', 'front-bumper', 'grille'],
     xray: [], ghost: false, view: { az: 38, el: 14 }, demo: 'air',
-    demoText: 'Air flows over the closed body, showing drag and downforce.'
+    demoText: 'Air streams over the closed body. Warmer colours mark where it speeds up.'
   }
 ];
 
