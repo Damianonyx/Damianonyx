@@ -307,14 +307,16 @@ h2 {
   opacity: 0;
 }
 #sections button:hover { background: var(--hover); }
-#sections button[aria-current="true"],
+#sections button[aria-pressed="true"],
 #sections button[aria-selected="true"],
 #sections button.active,
 #sections button[data-on] {
   font-weight: 600;
   box-shadow: inset 3px 0 0 var(--blue);
+  background: var(--hover);
 }
-#sections button[aria-current="true"]::after,
+#sections button[aria-pressed="true"] > :last-child { font-weight: 600; color: var(--blue); }
+#sections button[aria-pressed="true"]::after,
 #sections button[aria-selected="true"]::after,
 #sections button.active::after,
 #sections button[data-on]::after { opacity: 1; }

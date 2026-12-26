@@ -257,7 +257,7 @@ function applyViews() {
   }
   // Culling: what the closed body hides is not drawn at all.
   const closedNow = state.p >= 0.9999 && spreadE < 0.001 && isoE < 0.001;
-  const hide = closedNow && !sec && !focusIds && state.body && !state.xray && !state.power && !state.heat && !state.part;
+  const hide = closedNow && !sec && !focusIds && state.body && !state.xray && !state.power && !state.heat && !state.part && stage.camera.position.y > 0.2;
   if (hide !== lastHide) { lastHide = hide; for (let i = 0; i < ENCLOSED.length; i++) assembly.setCulled(ENCLOSED[i], hide); }
   const shadowMode = closedNow || (!RECORD && Math.min(innerWidth, innerHeight) < 700) ? 1 : 0;
   if (shadowMode !== lastShadowMode) { lastShadowMode = shadowMode; assembly.setShadowMode(shadowMode); }
@@ -762,7 +762,7 @@ function step(dt, draw) {
   // 5. effects
   const opening = Math.max(1 - state.p, spreadE);
   const groundK = state.section && !GROUND_SECTIONS.has(state.section) ? 0 : 1 - smooth(0, 0.12, opening);
-  stage.setGround(groundK);
+  stage.setGround(groundK, state.section && state.section !== 'bodywork' ? 0 : 1);
   const airOn = (state.air || state.section === 'bodywork') && state.p > 0.995 && spreadE < 0.02;
   airK = lerp(airK, airOn ? 1 : 0, 1 - Math.exp(-dt / 0.13));
   airflow.update(dt, S, airK);

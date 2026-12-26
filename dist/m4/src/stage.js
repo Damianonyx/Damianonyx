@@ -155,10 +155,12 @@ export function createStage({ canvas, host, record = false }) {
   ground.add(shadowPlane, contactPlane);
   scene.add(ground);
 
-  function setGround(k) {
+  function setGround(k, body = 1) {
     const g = clamp(k, 0, 1);
+    const b = clamp(body, 0, 1);
     shadowMat.opacity = 0.2 * g;
-    contactMat.opacity = 0.55 * g;
+    contactMat.opacity = 0.55 * g * b;
+    contactPlane.visible = b > 0;
     ground.visible = g > 0;
   }
   setGround(1);
