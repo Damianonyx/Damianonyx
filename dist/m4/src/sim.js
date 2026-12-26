@@ -612,7 +612,7 @@ export function createSim() {
     S.wheelRpm = Math.abs(S.w.wheelR) * RAD_TO_RPM;
 
     // --- visual angles ---
-    const visDt = dtV * SPEC.slow;
+    const visDt = dt * SPEC.slow;
     S.crank += S.w.crank * visDt;
     S.crank = wrap(S.crank, 4 * Math.PI);
     const wIn = S.w.input;

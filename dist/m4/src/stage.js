@@ -132,7 +132,7 @@ export function createStage({ canvas, host, record = false }) {
   const shadowMat = new THREE.ShadowMaterial({
     color: 0x000000, opacity: 0.2, transparent: true, depthWrite: false, side: THREE.FrontSide,
   });
-  const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), shadowMat);
+  const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(12, 12, 24, 24), shadowMat);
   shadowPlane.name = 'shadow-plane';
   shadowPlane.rotation.x = -PI / 2;
   shadowPlane.receiveShadow = true;

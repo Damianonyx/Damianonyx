@@ -142,6 +142,7 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
     sideOf: new Map(),
     dimsOn: false, dimsOp: '',
     dNormal: '', dHi: '', dDots: '', dExt: '', dDim: '',
+    opN: '', opH: '', opD: '',
   };
   const pool = [];
   const live = new Map();
@@ -601,6 +602,7 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
 
     // ---- leaders ----
     let dN = '', dH = '', dD = '';
+    let oN = 0, oH = 0;
     const namesMode = state.mode === 'names';
     for (const [id, r] of live) {
       const dir = r.side === 'L' ? 1 : -1;
@@ -610,12 +612,18 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
       const seg = 'M' + ix.toFixed(1) + ' ' + r.cy.toFixed(1) +
         'L' + sx.toFixed(1) + ' ' + r.cy.toFixed(1) +
         'L' + r.ax.toFixed(1) + ' ' + r.ay.toFixed(1);
-      if (view.selected === id || state.hovered === id) dH += seg; else dN += seg;
+      if (view.selected === id || state.hovered === id) { dH += seg; oH = Math.max(oH, r.op); } else { dN += seg; oN = Math.max(oN, r.op); }
       dD += dotPath(r.ax, r.ay, 2.2);
     }
     setD(normalPath, dN, 'dNormal');
     setD(hiPath, dH, 'dHi');
     setD(dotsPath, dD, 'dDots');
+    const sN = (0.36 * oN).toFixed(3);
+    if (sN !== state.opN) { normalPath.setAttribute('opacity', sN); state.opN = sN; }
+    const sH = (0.95 * oH).toFixed(3);
+    if (sH !== state.opH) { hiPath.setAttribute('opacity', sH); state.opH = sH; }
+    const sD = (0.6 * Math.max(oN, oH)).toFixed(3);
+    if (sD !== state.opD) { dotsPath.setAttribute('opacity', sD); state.opD = sD; }
 
     updateDims(view);
     updateTags(view);
