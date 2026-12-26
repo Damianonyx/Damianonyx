@@ -531,10 +531,16 @@ async function runStills(browser, gameUrl, framesDir, args) {
     }
     await page.evaluate(() => { for (let k = 0; k < 4; k++) window.LX.render(); });
 
-    // Capture directly to the stills directory with the required naming.
+    // Capture via the upload endpoint into framesDir, then move the file
+    // into the stills directory. The upload filename is computed here in
+    // Node (the browser context has no access to node:path), and the move
+    // uses copyFile + rm because framesDir and stillsDir may live on
+    // different file systems.
     const stillPath = path.join(stillsDir, `t${t}.jpg`);
-    const stillTmp = stillPath + '.tmp';
-    await page.evaluate(async ([tmpPath, W, H]) => {
+    const uploadName = `still_${t}.jpg`;
+    const uploadedPath = path.join(framesDir, uploadName);
+    const renderStart = Date.now();
+    await page.evaluate(async ([name, W, H]) => {
       const LX = window.LX;
       const canvas = document.createElement('canvas');
       canvas.width = W; canvas.height = H;
@@ -543,11 +549,13 @@ async function runStills(browser, gameUrl, framesDir, args) {
       ctx.drawImage(LX.hudCanvas, 0, 0, W, H);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
       const buf = await blob.arrayBuffer();
-      const resp = await fetch('/__upload/' + encodeURIComponent(path.basename(tmpPath)), { method: 'PUT', body: buf });
+      const resp = await fetch('/__upload/' + encodeURIComponent(name), { method: 'PUT', body: buf });
       if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
-    }, [stillTmp, args.width, args.height]);
-    await fsp.rename(stillTmp, stillPath);
-    console.log(`Saved still at t=${t}s (frame ${frame}) -> ${stillPath}`);
+    }, [uploadName, args.width, args.height]);
+    const renderSecs = (Date.now() - renderStart) / 1000;
+    await fsp.copyFile(uploadedPath, stillPath);
+    await fsp.rm(uploadedPath, { force: true });
+    console.log(`Saved still at t=${t}s (frame ${frame}) -> ${stillPath} (render ${renderSecs.toFixed(2)}s)`);
   }
   await context.close();
 }

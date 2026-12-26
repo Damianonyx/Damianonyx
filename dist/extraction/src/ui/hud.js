@@ -285,7 +285,10 @@ export class Hud {
   _letterbox() {
     const G = this.G;
     if (!G || !G.gfx) return 0;
-    const lb = G.gfx.letterbox;
+    // The bars live on gfx.cinema.letterbox (pipeline.js scales it by 0.15);
+    // gfx.letterbox does not exist.
+    const c = G.gfx.cinema;
+    const lb = c ? c.letterbox : 0;
     return typeof lb === 'number' ? lb : 0;
   }
 
@@ -296,8 +299,10 @@ export class Hud {
     if (this._cineHide()) a = 0;
     else {
       const lb = this._letterbox();
-      if (lb > 0) a = 0;
-      else if (demo) a = 0.8;
+      // While the bars are up the HUD must be gone, not cut in half: fade it
+      // out completely by the time the bars reach their 0.12 full height.
+      a *= 1 - clamp(lb / 0.12, 0, 1);
+      if (a > 0 && demo) a = Math.min(a, 0.8);
     }
     this._base = clamp(a, 0, 1) * this.opacity;
     return this._base;
@@ -305,7 +310,7 @@ export class Hud {
 
   _demoOnly() {
     const G = this.G;
-    return !!(G && G.demo) && !this._cineHide() && this._letterbox() <= 0;
+    return !!(G && G.demo) && !this._cineHide() && this._letterbox() <= 0.001;
   }
 
   draw() {

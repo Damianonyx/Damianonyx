@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { clamp, lerp, damp, smoothstep, TAU } from '../core/math.js';
+import { clamp, lerp, damp, smoothstep, angDiff, TAU } from '../core/math.js';
 import { Rng } from '../core/rng.js';
 import { valueNoise } from '../player/camera.js';
 import { KIND, FR } from '../fx/particles.js';
@@ -124,6 +124,9 @@ export class Demo {
     this._busSide = 1;
     this._grenadeCueT = 6.55;
     this._grenadeFired = false;
+    // street:ots2 framing yaw: captured at the cut, then slewed at most
+    // 0.5 rad/s towards the living-infected centroid direction.
+    this._ots2Yaw = null;
     this._genOnT = 0;
     this._usePt = new THREE.Vector3();
     this._usePrev = false;
@@ -290,6 +293,7 @@ export class Demo {
     this._genOnT = 0;
     this._usePrev = false;
     this._useRelease = 0;
+    this._ots2Yaw = null;
 
     this._applySegmentTod(i);
     this._setupSegment(i);
@@ -1057,8 +1061,11 @@ export class Demo {
     }
     this._busSide = (best === 0 || best === 2 || best === 4 || best === 8) ? 1 : -1;
     outPos.copy(C[best]);
-    // Look at the centroid of the visible group so the blast lands in the
-    // middle third of the frame.
+    // Never above the soldier's head: looking down from a high camera put him
+    // at the top edge of the frame with the pack filling the foreground.
+    if (outPos.y > p.y + 1.9) outPos.y = p.y + 1.9;
+    // Final look point: 65 % soldier chest, 35 % centre of the visible group,
+    // so the soldier is framed with the infected instead of above them.
     const n = this._visibleEnemies(outPos, this._busPts);
     if (n >= 1) {
       let sx = 0, sy = 0, sz = 0, cnt = 0;
@@ -1068,7 +1075,11 @@ export class Demo {
         sx += v.x; sy += v.y; sz += v.z; cnt++;
       }
       if (cnt > 0) {
-        outLook.set(sx / cnt, sy / cnt - 0.15, sz / cnt);
+        outLook.set(
+          p.x * 0.65 + (sx / cnt) * 0.35,
+          (p.y + 1.35) * 0.65 + sy / cnt * 0.35,
+          p.z * 0.65 + (sz / cnt) * 0.35
+        );
         return;
       }
     }
@@ -1088,6 +1099,42 @@ export class Demo {
     }
     if (n < 2) return null;
     return out.set(sx / n, sy / n, sz / n);
+  }
+
+  // Horizontal direction from the player to the centroid of the living
+  // infected within 14 m. Returns null when there is nothing to frame.
+  _clusterYaw() {
+    const G = this.G, Z = G.zombies, p = G.player;
+    if (!Z || !Z.list || !p) return null;
+    let n = 0, sx = 0, sz = 0;
+    for (let i = 0; i < Z.list.length; i++) {
+      const z = Z.list[i];
+      if (!z || z.dead || z.hp <= 0) continue;
+      if (horiz(p.pos.x, p.pos.z, z.pos.x, z.pos.z) > 14) continue;
+      sx += z.pos.x; sz += z.pos.z; n++;
+    }
+    if (n === 0) return null;
+    return Math.atan2(sx / n - p.pos.x, sz / n - p.pos.z);
+  }
+
+  // street:ots2 yaw: at the cut (or when the shot starts) capture the
+  // direction to the infected centroid; afterwards slew towards the current
+  // centroid direction at no more than 0.5 rad/s so the camera never whips
+  // around with the bot's aimYaw.
+  _ots2YawFor(dt) {
+    const p = this.G.player;
+    const want = this._clusterYaw();
+    if (this._ots2Yaw === null || this._ots2Yaw === undefined || !isFinite(this._ots2Yaw)) {
+      this._ots2Yaw = (want !== null && want !== undefined) ? want : p.aimYaw;
+      return this._ots2Yaw;
+    }
+    if (want !== null && want !== undefined) {
+      const d = angDiff(this._ots2Yaw, want);
+      const maxStep = 0.5 * (dt || 0);
+      if (Math.abs(d) <= maxStep) this._ots2Yaw = want;
+      else this._ots2Yaw += (d > 0 ? 1 : -1) * maxStep;
+    }
+    return this._ots2Yaw;
   }
 
   // -------------------------------------------------------------------------
@@ -1737,9 +1784,15 @@ export class Demo {
         key = 'street:wide'; blend = 1; fov = 58;
         this._streetWide(pl, pos, look);
       } else {
-        key = 'street:ots2'; blend = 0.25; fov = 55;
-        pos.set(p.x - fx * 2.9 + rx * 0.85, p.y + 1.65, p.z - fz * 2.9 + rz * 0.85);
-        look.set(p.x + fx * 9, p.y + 1.30, p.z + fz * 9);
+        // Hard cut to a locked framing: the yaw is captured at the cut from
+        // the infected centroid and only ever slewed at 0.5 rad/s, so the
+        // soldier stays in frame instead of the camera hanging above the horde.
+        key = 'street:ots2'; blend = 1; fov = 55;
+        const oy = this._ots2YawFor(dt);
+        const ofx = Math.sin(oy), ofz = Math.cos(oy);
+        const orx = Math.cos(oy), orz = -Math.sin(oy);
+        pos.set(p.x - ofx * 3.3 + orx * 0.95, p.y + 1.62, p.z - ofz * 3.3 + orz * 0.95);
+        look.set(p.x + ofx * 4.5, p.y + 1.15, p.z + ofz * 4.5);
       }
     } else if (id === 'rescue') {
       const m = this._maya;
@@ -1755,9 +1808,11 @@ export class Demo {
         look.set(cx, p.y + 1.02, cz);
         addSubj(this._chest.set(p.x, p.y + 1.15, p.z));
         if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
-      } else if (t < 5.5) {
+      } else if (t < 4.5) {
         // Front-left at sqrt(3.0^2 + 1.6^2) = 3.4 m.  The camera travels
         // backwards with the soldier, facing him and the sunset behind it.
+        // Ends at 4.5 s: running longer walks the camera into the blue
+        // evacuation tent and its roof fills the top half of the frame.
         key = 'rescue:carry'; blend = 1; fov = 55;
         const yaw = pl.yaw;
         const fx = Math.sin(yaw), fz = Math.cos(yaw);
@@ -2007,7 +2062,21 @@ export class Demo {
     }
     const title = this._overlay.title;
     if (title > 0.001) {
+      // Soft horizontal dark band behind the title so it stays readable in
+      // front of a bright building facade.
+      const y0 = h * 0.42 - 95 * s;
+      const y1 = h * 0.42 + 105 * s;
+      const band = ctx.createLinearGradient(0, y0, 0, y1);
+      band.addColorStop(0, 'rgba(8,9,10,0)');
+      band.addColorStop(0.3, 'rgba(8,9,10,0.58)');
+      band.addColorStop(0.7, 'rgba(8,9,10,0.58)');
+      band.addColorStop(1, 'rgba(8,9,10,0)');
       ctx.globalAlpha = title;
+      ctx.fillStyle = band;
+      ctx.fillRect(0, y0, w, y1 - y0);
+      ctx.globalAlpha = title;
+      ctx.shadowColor = 'rgba(0,0,0,0.75)';
+      ctx.shadowBlur = 18 * s;
       ctx.fillStyle = '#e8e4dc';
       ctx.font = '700 ' + Math.min(72 * s, w * 0.075) + 'px "Barlow Condensed","Arial Narrow",sans-serif';
       ctx.fillText('LAST EXTRACTION', w / 2, h * 0.42);
@@ -2015,10 +2084,13 @@ export class Demo {
       ctx.fillStyle = '#e8a33d';
       ctx.font = '600 ' + Math.max(11, 14 * s) + 'px "Barlow Condensed","Arial Narrow",sans-serif';
       ctx.fillText('H A R L A N   A V E N U E', w / 2, h * 0.42 + 46 * s);
+      ctx.shadowBlur = 0;
     }
     const end = this._overlay.end;
     if (end > 0.001) {
       ctx.globalAlpha = end;
+      ctx.shadowColor = 'rgba(0,0,0,0.75)';
+      ctx.shadowBlur = 18 * s;
       ctx.fillStyle = '#e8e4dc';
       ctx.font = '700 ' + Math.min(58 * s, w * 0.06) + 'px "Barlow Condensed","Arial Narrow",sans-serif';
       ctx.fillText('LAST EXTRACTION', w / 2, h * 0.44);
@@ -2026,6 +2098,7 @@ export class Demo {
       ctx.fillStyle = '#e8a33d';
       ctx.font = '600 ' + Math.max(11, 15 * s) + 'px "Barlow Condensed","Arial Narrow",sans-serif';
       ctx.fillText('PLAYABLE IN YOUR BROWSER', w / 2, h * 0.44 + 40 * s);
+      ctx.shadowBlur = 0;
     }
     const fade = this._overlay.fade;
     if (fade > 0.001) {
