@@ -25,7 +25,7 @@
       <svg id="leaders" aria-hidden="true"></svg>
       <div id="balloons"></div>
       <p id="loading"><span id="loading-text">Drawing the car</span><i id="loading-bar"></i></p>
-      <p id="hint">Drag to turn, scroll or pinch to zoom, click a part to inspect it</p>
+      <p id="hint"><span class="mouse">Drag to turn, scroll to zoom, click a part to inspect it</span><span class="touch">Drag to turn, pinch to zoom, tap a part to inspect it</span></p>
     </section>
     <header class="top">
       <h1>The engineering behind a <em>BMW M4</em></h1>
@@ -166,9 +166,11 @@
       <button type="button" role="tab" data-tab="block">Sheet</button>
     </div>
     <div id="film" hidden aria-hidden="true">
-      <p id="film-no"></p>
-      <h2 id="film-title"></h2>
-      <p id="film-text"></p>
+      <div id="film-box">
+        <p id="film-no"></p>
+        <h2 id="film-title"></h2>
+        <p id="film-text"></p>
+      </div>
       <div id="film-bar"><i></i></div>
     </div>
   </div>

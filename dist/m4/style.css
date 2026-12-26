@@ -812,6 +812,7 @@ input[type="range"][data-center]::-moz-range-track {
   z-index: 4;
   width: 300px;
   padding: 12px 14px;
+  pointer-events: auto;
   background: var(--paper);
   border: 1.5px solid var(--ink);
   display: grid;
@@ -1017,6 +1018,12 @@ svg .dim, svg .tag {
 #leaders .l-hot { stroke: var(--red); stroke-width: 1.4; opacity: 1; }
 #leaders .l-dots { stroke-dasharray: 2 3; }
 
+#hint .touch { display: none; }
+@media (pointer: coarse) {
+  #hint .mouse { display: none; }
+  #hint .touch { display: inline; }
+}
+
 /* ---------- Film ---------- */
 #film {
   position: absolute;
@@ -1026,8 +1033,15 @@ svg .dim, svg .tag {
   flex-direction: column;
   align-items: flex-start;
   justify-content: flex-end;
-  padding: 0 56px 52px;
+  padding: 0 40px 36px;
   pointer-events: none;
+}
+#film-box {
+  background: rgba(251, 251, 248, .92);
+  border: 1.5px solid var(--ink);
+  padding: 16px 24px 18px 20px;
+  max-width: min(860px, 100%);
+  opacity: 0;
 }
 #film-no {
   font: 13px/1.2 var(--mono);
@@ -1035,13 +1049,14 @@ svg .dim, svg .tag {
   margin: 0 0 6px;
 }
 #film-title {
-  font: 400 46px/1 var(--serif);
+  font: 400 58px/1 var(--serif);
+  color: var(--ink);
   margin: 0 0 8px;
 }
 #film-text {
-  font: 17px/1.4 var(--geist);
+  font: 20px/1.4 var(--geist);
   color: var(--soft);
-  max-width: 560px;
+  max-width: none;
   margin: 0;
 }
 #film-bar {
@@ -1096,6 +1111,7 @@ body[data-film="1"] #titleblock {
   inset: 0;
   z-index: 0;
   overflow: visible;
+  pointer-events: auto;
 }
 #stage canvas {
   position: absolute;
@@ -1216,6 +1232,7 @@ body[data-film="1"] #titleblock {
   }
 
   /* Timeline */
+  .bottom { display: contents; }
   #timeline {
     grid-column: 1;
     grid-row: 3;
@@ -1227,7 +1244,7 @@ body[data-film="1"] #titleblock {
   .tl-head span { display: none; }
   .tl-head output { font-size: 11px; }
   #tl-track { margin-top: 0; }
-  #tl-ticks button { color: transparent; padding-top: 0; }
+  #tl-ticks button { color: transparent; padding-top: 0; height: 100%; }
 
   /* Tabs */
   .tabs {
@@ -1238,6 +1255,7 @@ body[data-film="1"] #titleblock {
     height: 40px;
     border-top: 1px solid var(--ink);
     background: var(--paper);
+    pointer-events: auto;
   }
   .tabs button {
     height: 40px;
@@ -1360,9 +1378,9 @@ body[data-film="1"] #titleblock {
     overflow: hidden;
   }
   .top h1 {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
-    font-size: clamp(14px, 3vw, 20px);
+    font-size: 15px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1414,3 +1432,5 @@ body[data-film="1"] #titleblock {
     animation: none !important;
   }
 }
+
+[data-record] *, [data-record] *::before, [data-record] *::after { transition: none !important; animation: none !important; }

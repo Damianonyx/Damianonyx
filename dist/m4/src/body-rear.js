@@ -620,24 +620,66 @@ function buildRearWindow() {
     g.add(mesh(chGeo, M.ledRed, 'rear-window-chmsl'));
   }
 
-  // twelve defroster lines
+  // eight defroster lines: each a flat strip lying on the glass, just under
+  // its inner surface, so the strip has a stable projected width at any
+  // distance. A translucent dark clone of the glass material lets the lines
+  // fade evenly into the glass instead of flickering.
+  const heaterMat = (typeof M.glass === 'object' && M.glass)
+    ? cloneMaterial(M.glass)
+    : new THREE.MeshStandardMaterial({ color: 0x2a2420, transparent: true, opacity: 0.35, depthWrite: false });
+  heaterMat.color.set(0x2a2420);
+  heaterMat.transparent = true;
+  heaterMat.opacity = 0.35;
+  heaterMat.depthWrite = false;
+  heaterMat.userData = { ...(heaterMat.userData || {}), noShade: true };
+
   const bb = paramBounds(OUT.rearWindow);
-  const lineGeos = [];
-  for (let i = 0; i < 12; i++) {
-    const x = bb.a0 + 0.03 + (bb.a1 - bb.a0 - 0.06) * i / 11;
+  const heaterPts = [];
+  const lineCount = 8;
+  const halfW = 0.0035; // 7 mm strip width
+  const P0 = new THREE.Vector3(), P1 = new THREE.Vector3(), N0 = new THREE.Vector3(), N1 = new THREE.Vector3();
+  const D0 = new THREE.Vector3(), D1 = new THREE.Vector3(), V0 = new THREE.Vector3(), V1 = new THREE.Vector3();
+  const pos = [], nor = [], uv = [], idx = [];
+  let vBase = 0;
+  const e = 0.0008;
+  for (let i = 0; i < lineCount; i++) {
+    const x = bb.a0 + 0.03 + (bb.a1 - bb.a0 - 0.06) * i / (lineCount - 1);
     const span = loopSpanAtA(OUT.rearWindow, x);
     if (!span) continue;
     const [s0, s1] = span;
-    const pts = [];
-    const P = new THREE.Vector3(), N = new THREE.Vector3();
+    heaterPts.length = 0;
     for (let k = 0; k <= 10; k++) {
       const s = s0 + 0.05 * (s1 - s0) + 0.9 * (s1 - s0) * k / 10;
-      SURF.top.point(x, s, P); SURF.top.normal(x, s, N);
-      pts.push(P.clone().addScaledVector(N, -0.0034));
+      SURF.top.point(x, s, P0);
+      SURF.top.normal(x, s, N0);
+      SURF.top.point(x, s + e, P1); SURF.top.normal(x, s + e, N1);
+      D0.subVectors(P1, P0);
+      D1.subVectors(N1, N0);
+      V0.crossVectors(D0, D1).normalize(); // strip long direction
+      V1.crossVectors(N0, V0).normalize(); // strip width direction, on the surface
+      const q = P0.clone().addScaledVector(N0, -0.0035); // just under the glass inner face
+      heaterPts.push({ q, w: V1.clone(), n: N0.clone() });
     }
-    lineGeos.push(tube(pts, 0.0009, { segs: seg(12), radial: seg(5, 4) }));
+    for (let k = 0; k < heaterPts.length; k++) {
+      const { q, w, n } = heaterPts[k];
+      const a = q.clone().addScaledVector(w, -halfW);
+      const b = q.clone().addScaledVector(w, halfW);
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      nor.push(n.x, n.y, n.z, n.x, n.y, n.z);
+      uv.push(k / (heaterPts.length - 1), 0, k / (heaterPts.length - 1), 1);
+    }
+    for (let k = 0; k < heaterPts.length - 1; k++) {
+      const o0 = vBase + 2 * k, o1 = o0 + 1, o2 = o0 + 2, o3 = o0 + 3;
+      idx.push(o0, o2, o3, o0, o3, o1);
+    }
+    vBase += 2 * heaterPts.length;
   }
-  if (lineGeos.length) g.add(mesh(mergeGeos(lineGeos), M.glossBlack, 'rear-window-heaters'));
+  if (vBase > 0) {
+    const heaters = finishGeometry(pos, nor, uv, idx);
+    const hm = mesh(heaters, heaterMat, 'rear-window-heaters');
+    hm.userData.noShade = true;
+    g.add(hm);
+  }
 
   const anchor = loopCentroid3D(SURF.top, OUT.rearWindow, 0.01);
   return { id: 'rear-window', pieces: [{ group: g, side: 0 }], anchor };

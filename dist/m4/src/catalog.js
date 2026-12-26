@@ -4,12 +4,12 @@
 export const STAGES = [
   { k: 0, at: 0, name: 'Bare chassis', note: 'The welded floor, bulkhead and strut towers that everything else bolts to.' },
   { k: 1, at: 1 / 12, name: 'Bottom end', note: "The crank, block, pistons and sump go together first, forming the engine's lower half." },
-  { k: 2, at: 2 / 12, name: 'Cylinder head and turbos', note: 'Head, cams, cover, turbochargers, intake and belt drive complete the engine.' },
+  { k: 2, at: 2 / 12, name: 'Cylinder head and turbos', note: 'Head, cams, cover, turbochargers and belt drive complete the engine.' },
   { k: 3, at: 3 / 12, name: 'Gearbox', note: 'The torque converter, gearsets, casing and control unit make the eight-speed transmission.' },
   { k: 4, at: 4 / 12, name: 'Powertrain fitted', note: 'Engine and gearbox are joined and raised into the car from below as one powertrain.' },
   { k: 5, at: 5 / 12, name: 'Rear drive', note: 'Subframe, differential, half-shafts and propeller shaft carry drive to the rear wheels.' },
   { k: 6, at: 6 / 12, name: 'Suspension and steering', note: 'Arms, struts, springs, links, rack and subframe locate the wheels and aim them.' },
-  { k: 7, at: 7 / 12, name: 'Brakes, exhaust, cooling', note: 'Discs, calipers, exhaust and cooling pack are fitted and connected to the engine.' },
+  { k: 7, at: 7 / 12, name: 'Brakes, exhaust, intake', note: 'Discs, calipers, exhaust and cooling pack are fitted, then the air intake is lowered onto the engine.' },
   { k: 8, at: 8 / 12, name: 'Interior', note: 'Console, dashboard, seats, steering wheel and rear bench make the cabin usable.' },
   { k: 9, at: 9 / 12, name: 'Body shell and glass', note: 'Welded to the floor first in the factory; shown apart here so you can see inside.' },
   { k: 10, at: 10 / 12, name: 'Body panels', note: 'Doors, sills, wings, bonnet and boot lid close the shell and give it shape.' },
@@ -76,8 +76,8 @@ export const CATALOG = [
     text: 'Exhaust gas spins two turbines. Each drives a compressor that packs more air into the cylinders, so more fuel can be burned.'
   },
   {
-    id: 'intake', no: 10, name: 'Intake and charge cooler', section: 'engine', also: [], stage: 2,
-    sprung: true, inner: true, moves: [{ v: [0.86, 0, 0], w: [0.72, 1] }, G],
+    id: 'intake', no: 10, name: 'Intake and charge cooler', section: 'engine', also: [], stage: 7,
+    sprung: true, inner: true, moves: [{ v: [0, 0.95, 0], w: [0.62, 0.95] }],
     facts: [['Cooling', 'Indirect charge-air'], ['Side', 'Intake, opposite the turbos'], ['Air path', 'Filter, compressor, cooler, throttle']],
     text: "Filtered, compressed air is cooled in the plenum's charge cooler, because cool air is denser and lowers the risk of knock."
   },
@@ -113,25 +113,25 @@ export const CATALOG = [
   },
   {
     id: 'rear-subframe', no: 16, name: 'Rear subframe', section: 'chassis', also: ['suspension'], stage: 5,
-    sprung: true, inner: true, moves: [{ v: [0, -0.62, 0], w: [0, 0.35] }],
+    sprung: true, inner: true, moves: [{ v: [0, -0.62, 0], w: [0, 0.3] }],
     facts: [['Carries', 'Differential, arms, springs'], ['Role', 'Locates the rear axle'], ['Mount', 'Bolts to the floor']],
     text: 'The subframe bolts to the floor and carries the differential, the five links and the rear springs as one unit.'
   },
   {
     id: 'differential', no: 17, name: 'Rear differential', section: 'transmission', also: [], stage: 5,
-    sprung: true, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.3, 0.65] }, { v: [-0.92, 0, 0], w: [0.15, 0.45] }],
+    sprung: true, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.5, 0.8] }, { v: [-0.92, 0, 0], w: [0.3, 0.5] }],
     facts: [['Final drive', '3.154:1'], ['Lock', 'Multi-plate, electronic'], ['Role', 'Splits torque left to right']],
     text: 'The differential splits drive to the two rear wheels and lets them turn at different speeds in a corner.'
   },
   {
     id: 'half-shafts', no: 18, name: 'Half-shafts', section: 'transmission', also: [], stage: 5,
-    sprung: false, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.45, 0.8] }, { v: [-0.92, 0, 0.42], w: [0.3, 0.6] }],
+    sprung: false, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.68, 1] }, { v: [-0.92, 0, 0.42], w: [0.5, 0.7] }],
     facts: [['Driven', 'Rear wheels'], ['Joints', 'Constant velocity at both ends'], ['Count', '2']],
     text: 'Two half-shafts carry drive from the differential to the rear hubs, with joints that flex as the suspension moves.'
   },
   {
     id: 'propshaft', no: 19, name: 'Propeller shaft', section: 'transmission', also: [], stage: 5,
-    sprung: true, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.6, 1] }, { v: [-0.8, 0, 0], w: [0.5, 0.8] }],
+    sprung: true, inner: true, moves: [{ v: [0, -1.25, 0], w: [0.3, 0.6] }, { v: [-0.8, 0, 0], w: [0, 0.25] }],
     facts: [['From', 'Gearbox output flange'], ['To', 'Rear differential'], ['Role', 'Transfers torque to the rear axle']],
     text: 'The propeller shaft runs from the gearbox to the rear differential, carrying torque down the middle of the car.'
   },
@@ -287,7 +287,7 @@ export const CATALOG = [
   },
   {
     id: 'bonnet', no: 45, name: 'Aluminium bonnet', section: 'bodywork', also: [], stage: 10,
-    sprung: true, inner: false, moves: [{ v: [0.4, 1.02, 0], w: [0.65, 1] }],
+    sprung: true, inner: false, moves: [{ v: [0.4, 1.35, 0], w: [0.65, 1] }],
     facts: [['Material', 'Aluminium'], ['Role', 'Closes the engine bay'], ['Benefit', 'Keeps weight off the front axle']],
     text: 'The bonnet is pressed from aluminium to keep weight off the front axle, and closes the engine bay.'
   },

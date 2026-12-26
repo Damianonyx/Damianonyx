@@ -20,6 +20,7 @@ const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t 
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 const QS = new URLSearchParams(location.search);
 const RECORD = QS.has('record');
+if (RECORD) document.documentElement.dataset.record = '1';
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const ALL_IDS = CATALOG.map((c) => c.id);
@@ -182,7 +183,7 @@ function stateText() {
   if (state.section) { const s = SECTION_BY_ID.get(state.section); return s ? s.name : ''; }
   if (state.p >= 0.999) return 'Complete';
   if (state.p <= 0.001) return 'Exploded';
-  return 'Stage ' + stageAt(state.p).k + ' of 12';
+  return 'Stage ' + stageAt(state.p) + ' of 12';
 }
 
 function updateLive() {
@@ -430,8 +431,10 @@ async function toggleFilm(force) {
     document.body.dataset.film = '1';
     ui.sync();
   } catch (err) {
+    console.error('Film could not start:', err);
     state.film = false;
     delete document.body.dataset.film;
+    if (RECORD) throw err;
   }
 }
 
@@ -443,29 +446,22 @@ function exitFilm(doReset) {
   if (doReset) reset();
 }
 
-let capEl = null, capNo = null, capTitle = null, capText = null;
+let filmBox = null, filmNo = null, filmTitle = null, filmText = null, filmBar = null;
 function ensureCaption() {
-  capEl = $('caption');
-  if (!capEl) {
-    capEl = document.createElement('div');
-    capEl.id = 'caption';
-    capEl.style.cssText = 'position:absolute;left:28px;bottom:104px;max-width:330px;pointer-events:none;opacity:0;transition:opacity .3s;color:#16181c;font-family:Geist,system-ui,sans-serif';
-    capEl.innerHTML = '<div style="font:11px Geist Mono,monospace;letter-spacing:.14em;color:#c8321f"></div>' +
-      '<div style="font-size:19px;font-weight:600;margin:5px 0 6px"></div>' +
-      '<div style="font-size:12.5px;line-height:1.45;opacity:.78"></div>';
-    (host || document.body).appendChild(capEl);
-  }
-  capNo = capEl.querySelector('[data-no]') || capEl.children[0];
-  capTitle = capEl.querySelector('[data-title]') || capEl.children[1];
-  capText = capEl.querySelector('[data-text]') || capEl.children[2];
+  const el = $('film');
+  if (!el) return;
+  const boxEl = $('film-box');
+  filmNo = $('film-no'); filmTitle = $('film-title'); filmText = $('film-text');
+  filmBar = el.querySelector('#film-bar > i');
+  filmBox = boxEl;
 }
-function setCaption(c) {
-  if (!capEl) return;
-  if (!c) { capEl.style.opacity = '0'; return; }
-  if (capNo.textContent !== String(c.no)) capNo.textContent = c.no;
-  if (capTitle.textContent !== c.title) capTitle.textContent = c.title;
-  if (capText.textContent !== c.text) capText.textContent = c.text;
-  capEl.style.opacity = '1';
+function setCaption(c, k = 1) {
+  if (!filmBox) return;
+  if (!c || k <= 0.001) { filmBox.style.opacity = '0'; return; }
+  if (filmNo.textContent !== String(c.no)) filmNo.textContent = c.no;
+  if (filmTitle.textContent !== c.title) filmTitle.textContent = c.title;
+  if (filmText.textContent !== c.text) filmText.textContent = c.text;
+  filmBox.style.opacity = k.toFixed(3);
 }
 
 /* ---------------------------------------------------------------- picking */
@@ -710,6 +706,7 @@ function step(dt, draw) {
   if (state.film && film) {
     filmT += dt;
     film.apply(filmT, dt);
+    if (filmBar) filmBar.style.setProperty('--p', (filmT / film.length * 100).toFixed(2) + '%');
     if (filmT >= film.length) exitFilm(true);
   } else {
     if (state.demo && state.section) {
@@ -771,7 +768,7 @@ function step(dt, draw) {
   // 7. overlays, readouts, sound
   updateLive();
   updateLabelView(S);
-  if (draw) labels.update(dt, labelView);
+  if (draw || RECORD) labels.update(dt, labelView);
   ui.update(S, live);
   audioView.motion = clamp(assembly.moving * 40, 0, 1);
   audioView.air = airK;

@@ -195,6 +195,7 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
   function selectGear(g, focus) {
     const value = /^\d+$/.test(g) ? Number(g) : g;
     app.do('control', { key: 'gear', value });
+    sync();
     if (focus) gearButtons.get(g)?.focus();
   }
   gearsEl.addEventListener('keydown', (e) => {
@@ -225,7 +226,6 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
     name.className = 'tick-name';
     name.textContent = st.name;
     b.append(line, name);
-    b.addEventListener('pointerdown', (e) => e.stopPropagation());
     b.addEventListener('click', (e) => {
       e.stopPropagation();
       app.do('stage', k);
@@ -380,8 +380,14 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
     const pct = ((v - min) / (max - min)) * 100;
     setStyleVar(el, '--v', pct.toFixed(2) + '%');
   }
+  const pointers = new WeakSet();
+  document.addEventListener('pointerdown', (e) => { if (e.target instanceof Element) pointers.add(e.target); }, true);
+  document.addEventListener('pointerup', (e) => { if (e.target instanceof Element) pointers.delete(e.target); }, true);
+  document.addEventListener('pointercancel', (e) => { if (e.target instanceof Element) pointers.delete(e.target); }, true);
   function syncSlider(el, v) {
     if (!el) return;
+    // don't fight the user: never overwrite a slider that is being dragged
+    if (el === document.activeElement && pointers.has(el) && +el.value !== v) return;
     if (+el.value !== v) el.value = v;
     paintSlider(el);
   }
@@ -397,6 +403,7 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
       else if (kind === 'steer') app.do('control', { key: 'steer', value: v / 100 });
       else if (kind === 'susp') app.do('control', { key: 'susp', value: v / 100 });
       else if (kind === 'brake') app.do('control', { key: 'brake', value: v / 100 });
+      sync();
       paintSlider(el);
     });
     if (kind === 'steer' || kind === 'susp' || kind === 'brake') {
@@ -501,27 +508,49 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
 
   // --- timeline --------------------------------------------------------
   let dragging = false;
+  let pending = null;          // pointerdown on a tick: { x, id, pending }
+  let dragHappened = false;    // a drag began since the last pointerdown
   function pFromEvent(e) {
     const r = tlTrack.getBoundingClientRect();
     return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
   }
   tlTrack.style.touchAction = 'none';
   tlTrack.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button')) return;
+    if (e.target.closest('button')) {
+      pending = { x: e.clientX, id: e.pointerId, pending: true };
+      dragHappened = false;
+      return;
+    }
+    pending = null;
     dragging = true;
+    dragHappened = true;
     try { tlTrack.setPointerCapture(e.pointerId); } catch {}
     app.do('progress', pFromEvent(e));
     e.preventDefault();
   });
   tlTrack.addEventListener('pointermove', (e) => {
+    if (!dragging && pending && pending.pending && pending.id === e.pointerId &&
+        Math.abs(e.clientX - pending.x) > 4) {
+      pending.pending = false;
+      dragging = true;
+      dragHappened = true;
+      try { tlTrack.setPointerCapture(e.pointerId); } catch {}
+    }
     if (!dragging) return;
     app.do('progress', pFromEvent(e));
   });
-  function endDrag(e) {
-    if (!dragging) return;
+  function endDrag() {
+    if (!dragging && !pending) return;
     dragging = false;
-    try { tlTrack.releasePointerCapture(e.pointerId); } catch {}
+    pending = null;
   }
+  tlTrack.addEventListener('click', (e) => {
+    if (dragHappened) {
+      dragHappened = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
   tlTrack.addEventListener('pointerup', endDrag);
   tlTrack.addEventListener('pointercancel', endDrag);
   tlTrack.addEventListener('keydown', (e) => {
@@ -753,6 +782,7 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
     textFrames++;
     if (textFrames >= 8) {
       textFrames = 0;
+      sync();
       renderText(live, v);
     }
   }

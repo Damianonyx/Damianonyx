@@ -7,6 +7,7 @@
 const TWO_PI = Math.PI * 2;
 const ENGINE_SCALE = 0.5;   // internal trim so idle ~ -26 dBFS RMS
 const SFX_SCALE = 0.15;     // internal trim so assembly clicks peak ~ -12 dBFS
+const SFX_TRIM = 0.30;      // extra trim so assembly voices stay under the limiter
 const SIN_SIZE = 4096;
 const EMPTY_OPTS = {};
 
@@ -351,7 +352,7 @@ export class M4Synth {
       const s95 = bp95.process(mixed), s210 = bp210.process(mixed),
             s720 = bp720.process(mixed), s1900 = bp1900.process(mixed);
       const open = Math.min(1, load * Math.min(1, erpm / 6500));
-      let sil = s95 + s210 + s720 + s1900 * open;
+      let sil = 0.55 * mixed + s95 + s210 + 0.9 * s720 * (0.4 + 0.6 * open) + 1.4 * s1900 * open;
       sil = lpSil.process(sil);
       const kPos = 1 + load * 2, kNeg = 1 + load * 3;
       const ax = sil < 0 ? -sil : sil;
@@ -361,7 +362,7 @@ export class M4Synth {
       this.dcX1 = sil; this.dcY1 = dcY; sil = dcY;
       const sub = Math.sin(TWO_PI * this.crankAngle / 240) * load * load * 0.08 * on;
       sil += sub;                                      // 1.5th-order warmth
-      let engineMono = sil * ENGINE_SCALE;
+      let engineMono = sil * ENGINE_SCALE * (1.9 + 0.5 * load);
 
       // ---- intake: band-passed noise AM'd by 3rd order
       const intakeBP = bpInt.process(nIntake.next());
@@ -386,18 +387,19 @@ export class M4Synth {
       this.whistlePhaseH += TWO_PI * 2 * f1 * invSr; if (this.whistlePhaseH >= TWO_PI) this.whistlePhaseH -= TWO_PI;
       const w = Math.sin(this.whistlePhase1) + Math.sin(this.whistlePhase2);
       const wh = Math.sin(this.whistlePhaseH) * 0.3;
-      engineMono += (w + wh) * boost * boost * 0.15;
-      engineMono += bpTurb.process(nTurbo.next()) * boost * 0.2;
+      const bn = Math.min(1, boost / 1.7);
+      engineMono += (w + wh) * bn * bn * 0.010;
+      engineMono += bpTurb.process(nTurbo.next()) * bn * 0.05;
 
       // ---- blow-off valve
       if (this.prevThrottle - throttle > 0.05 && boost > 0.5 && this.blowAge >= 0.35) {
-        this.blowAge = 0; this.blowLevel = boost;
+        this.blowAge = 0; this.blowLevel = Math.min(1, boost / 1.7);
       }
       if (this.blowAge < 0.35) {
         this.blowAge += invSr;
         const benv = Math.exp(-this.blowAge / 0.15);
         const flut = 0.7 + 0.3 * Math.sin(TWO_PI * 22 * this.time);
-        engineMono += bpBlow.process(nBlow.next()) * benv * flut * this.blowLevel * 0.6;
+        engineMono += bpBlow.process(nBlow.next()) * benv * flut * this.blowLevel * 0.35;
       }
 
       // ---- starter
@@ -410,7 +412,7 @@ export class M4Synth {
               p2 = Math.sin(2 * this.starterPhase) * 0.5,
               p3 = Math.sin(3 * this.starterPhase) * 0.33;
         const am = 0.5 + 0.5 * Math.sin(TWO_PI * 12.5 * this.time);
-        engineMono += (p1 + p2 + p3) * am * 0.1 * cranking;
+        engineMono += (p1 + p2 + p3) * am * 0.05 * cranking;
       }
 
       // ---- first-firing flare
@@ -418,7 +420,7 @@ export class M4Synth {
       if (this.flareAge < 0.6) {
         this.flareAge += invSr;
         const fenv = Math.exp(-this.flareAge / 0.2);
-        engineMono += lpFlare.process(nBlow.next()) * fenv * 0.3;
+        engineMono += lpFlare.process(nBlow.next()) * fenv * 0.16;
         engineMono *= (1 + fenv * 0.5);
       }
 
@@ -480,8 +482,8 @@ export class M4Synth {
           voice.noiseEnv *= voice.noiseCoef;
         }
         out += voice.noiseAmp * voice.noiseEnv * nSfx.next();
-        sfxL += out * voice.gl;
-        sfxR += out * voice.gr;
+        sfxL += out * voice.gl * SFX_TRIM;
+        sfxR += out * voice.gr * SFX_TRIM;
       }
 
       // ---- gains, room send, master
@@ -607,7 +609,7 @@ export class M4Synth {
     b.pulseAmp = amp;
     b.e1 = 1; b.e2 = 0.18; b.attack = 0;
     b.raspEnv = 1;
-    b.raspAmp = this.p.load * Math.min(1, this.p.rpm / 6000) * 0.5 * this.p.on;
+    b.raspAmp = this.p.load * Math.min(1, this.p.rpm / 6000) * 0.9 * this.p.on;
     this.injEnv = 1;
   }
 

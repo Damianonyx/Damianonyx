@@ -497,13 +497,12 @@ function buildConsole() {
         sat = M.satinBlack, gloss = M.glossBlack, alu = M.machinedAlu, dark = M.darkSteel,
         steel = M.blackSteel, red = M.red, stitch = M.stitch, carpet = M.carpet;
 
-  // console body on the tunnel (tunnel top y = 0.48), carbon top, side trims to the floor
-  put(bins, leather, 'console-body', at(pillow(1.07, 0.09, 0.28, 4), { x: -0.015, y: 0.515 }));
+  // console body standing on the tunnel roof (tunnel top y = 0.482), carbon top, short side trims
+  put(bins, leather, 'console-body', at(pillow(1.07, 0.09, 0.28, 4), { x: -0.015, y: 0.528 }));
   put(bins, carbon, 'console-trim', at(pillow(0.62, 0.014, 0.24, 4), { x: 0.10, y: 0.560 }));
   for (const s of [-1, 1]) {
-    put(bins, carbon, 'console-side-trim', at(pillow(1.07, 0.34, 0.02, 4), { x: -0.015, y: 0.385, z: s * 0.145 }));
+    put(bins, carbon, 'console-side-trim', at(pillow(1.07, 0.075, 0.02, 4), { x: -0.015, y: 0.522, z: s * 0.145 }));
   }
-  put(bins, soft, 'console-base', at(box(1.07, 0.05, 0.28, 0.01), { x: -0.015, y: 0.235 }));
 
   // short gear selector lever
   put(bins, gloss, 'selector-base', at(box(0.10, 0.016, 0.11, 0.006), { x: 0.30, y: 0.565 }));
@@ -548,9 +547,9 @@ function buildConsole() {
     put(bins, stitch, 'arm-rest-seam', seam(pts));
   }
 
-  // carpets left and right (y 0.212 .. 0.222)
+  // carpets left and right (y 0.212 .. 0.222), ending beside the tunnel walls
   for (const s of [-1, 1]) {
-    put(bins, carpet, 'floor-mat', at(pillow(1.70, 0.012, 0.56, 4), { x: 0.05, y: 0.217, z: s * 0.40 }));
+    put(bins, carpet, 'floor-mat', at(pillow(1.70, 0.012, 0.47, 4), { x: 0.05, y: 0.217, z: s * 0.445 }));
   }
 
   // pedals: pivot at the top, pad hanging below. Accelerator 16 deg, brake 14 deg.

@@ -33,8 +33,8 @@ const CSS = `
 #balloons .balloon .bnum{position:absolute;inset:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;border-radius:50%;font:11px/1 var(--label-mono,"Geist Mono",ui-monospace,monospace);color:var(--label-ink,#26282c);background:var(--label-paper,#f6f3ec);border:1px solid var(--label-ink,#26282c)}
 #balloons .balloon .bname{position:absolute;bottom:calc(50% + 4px);font:11.5px/1.2 var(--label-sans,"Geist",system-ui,sans-serif);color:var(--label-ink,#26282c);white-space:nowrap;display:none}
 #balloons.mode-names .balloon .bname{display:block}
-#balloons .balloon.left .bname{left:30px}
-#balloons .balloon.right .bname{right:30px;text-align:right}
+#balloons .balloon.at-left .bname{left:30px}
+#balloons .balloon.at-right .bname{right:30px;text-align:right}
 #balloons .balloon.is-active{z-index:2}
 #balloons .balloon.is-active .bnum{border-color:var(--label-red,#c8321f);color:var(--label-red,#c8321f)}
 `;
@@ -42,10 +42,10 @@ const CSS = `
 // Dimension lines: a/b are the line ends, fa/fb the car features the
 // extension lines start from. Extension ends sit 0.06 m beyond the line.
 const DIMS = [
-  { text: '2,857', a: [1.4285, 0, 1.30], b: [-1.4285, 0, 1.30], fa: [1.4285, 0, 0.8085], fb: [-1.4285, 0, 0.8085] },
+  { text: '2,857', small: true, a: [1.4285, 0, 1.30], b: [-1.4285, 0, 1.30], fa: [1.4285, 0, 0.8085], fb: [-1.4285, 0, 0.8085] },
   { text: '4,794', a: [2.294, 0, 1.62], b: [-2.500, 0, 1.62], fa: [2.294, 0, 0], fb: [-2.500, 0, 0] },
   { text: '1,887', a: [2.75, 0, -0.9435], b: [2.75, 0, 0.9435], fa: [1.4285, 0, -0.9435], fb: [1.4285, 0, 0.9435] },
-  { text: '1,393', a: [-2.95, 0, 0.94], b: [-2.95, 1.393, 0.94], fa: [-2.500, 0, 0.94], fb: [-0.10, 1.393, 0.94] },
+  { text: '1,393', small: true, a: [-2.95, 0, 0.94], b: [-2.95, 1.393, 0.94], fa: [-2.500, 0, 0.94], fb: [-0.10, 1.393, 0.94] },
 ].map(d => {
   const a = new Vector3(d.a[0], d.a[1], d.a[2]);
   const b = new Vector3(d.b[0], d.b[1], d.b[2]);
@@ -53,8 +53,10 @@ const DIMS = [
   const fb = new Vector3(d.fb[0], d.fb[1], d.fb[2]);
   const ea = a.clone().addScaledVector(a.clone().sub(fa).normalize(), 0.06);
   const eb = b.clone().addScaledVector(b.clone().sub(fb).normalize(), 0.06);
-  return { text: d.text, a, b, fa, fb, ea, eb, drawn: false, tr: '' };
+  return { text: d.text, small: !!d.small, a, b, fa, fb, ea, eb, drawn: false, tr: '' };
 });
+
+const SMALL_WIDTH = 620; // below this stage width, the wheelbase/height dims are dropped
 
 function noop() {}
 
@@ -156,6 +158,7 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
   const out = { x: 0, y: 0, behind: false };
   const measureCtx = document.createElement('canvas').getContext('2d');
   const widthCache = new Map();
+  const smallShown = [true, true, true, true]; // cached display state per dim text
 
   // re-measure names once webfonts arrive
   const clearWidths = () => { widthCache.clear(); };
@@ -254,8 +257,8 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
       r.lastOp = r.op;
     }
     if (r.side !== r.lastSide) {
-      btn.classList.toggle('left', r.side === 'L');
-      btn.classList.toggle('right', r.side === 'R');
+      btn.classList.toggle('at-left', r.side === 'L');
+      btn.classList.toggle('at-right', r.side === 'R');
       r.lastSide = r.side;
     }
     const active = view.selected === r.id || state.hovered === r.id;
@@ -350,10 +353,11 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
       }
     }
     for (let i = 0; i < DIMS.length; i++) {
-      const t = dimTexts[i];
       const show = DIMS[i].drawn;
-      if (show && t.style.display === 'none') t.style.display = '';
-      else if (!show && t.style.display !== 'none') t.style.display = 'none';
+      if (show !== smallShown[i]) {
+        dimTexts[i].style.display = show ? '' : 'none';
+        smallShown[i] = show;
+      }
     }
     setD(extPath, dExt, 'dExt');
     setD(dimPath, dDim, 'dDim');

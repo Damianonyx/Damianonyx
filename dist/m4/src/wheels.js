@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { M } from './materials.js';
 import {
-  seg, lathe, cyl, ring, box, plate, circle2,
+  seg, lathe, cyl, ring, box, plate,
   at, mergeGeos, mirrorZ, mesh, clamp
 } from './geo.js';
 
@@ -392,125 +392,6 @@ function makeRim(W, rimR, faceZ) {
   ];
 }
 
-function makeBrake(front) {
-  const discZ = front ? -0.032 : -0.030;
-  const discGeos = [];
-  const darkGeos = [];
-  const heatGeos = [];
-  const caliperGeos = [];
-  const bracketGeos = [];
-  const pistonGeos = [];
-  const pads = [];
-
-  const outerN = seg(72, 44);
-  const innerN = seg(48, 32);
-  const holes = [circle2(0, 0, 0.083, innerN)];
-  const addHoles = (count, radius, holeRadius, phase) => {
-    for (let j = 0; j < count; j++) {
-      const a = TAU * j / count + phase;
-      const cx = Math.cos(a) * radius;
-      const cy = Math.sin(a) * radius;
-      const hole = [];
-      for (let k = 0; k < 8; k++) {
-        const b = TAU * k / 8;
-        hole.push([cx + Math.cos(b) * holeRadius, cy + Math.sin(b) * holeRadius]);
-      }
-      holes.push(hole);
-    }
-  };
-  addHoles(seg(20, 12), 0.154, 0.0030, 0);
-  addHoles(seg(14, 8), 0.116, 0.0024, 0.11);
-
-  // Two drilled friction plates with visible ventilating vanes between them.
-  for (const offset of [-0.0055, 0.0055]) {
-    const g = plate(circle2(0, 0, 0.190, outerN), 0.003, {
-      axis: 'z', bevel: 0.00035, holes
-    });
-    at(g, { z: discZ + offset });
-    discGeos.push(g);
-  }
-  const hat = ring(0.034, 0.087, 0.020, {
-    axis: 'z', segs: seg(64, 40), bevel: 0.001
-  });
-  at(hat, { z: discZ + 0.004 });
-  discGeos.push(hat);
-
-  const vaneCount = seg(28, 18);
-  for (let j = 0; j < vaneCount; j++) {
-    const a = TAU * j / vaneCount;
-    const r = 0.137;
-    const g = box(0.004, 0.088, 0.009, 0);
-    at(g, {
-      x: -Math.sin(a) * r,
-      y: Math.cos(a) * r,
-      z: discZ,
-      rz: a
-    });
-    darkGeos.push(g);
-  }
-  for (let j = 0; j < 5; j++) {
-    const a = TAU * j / 5;
-    const g = cyl(0.004, 0.003, { axis: 'z', segs: 6, bevel: 0.0003 });
-    at(g, { x: Math.cos(a) * 0.058, y: Math.sin(a) * 0.058, z: discZ + 0.0155 });
-    darkGeos.push(g);
-  }
-
-  // A narrow emissive rim is an explainer-style cue at extreme disc temperature.
-  const heat = ring(0.174, 0.188, 0.0006, {
-    axis: 'z', segs: seg(72, 44), bevel: 0
-  });
-  at(heat, { z: discZ + 0.0074 });
-  heatGeos.push(heat);
-
-  const calX = -0.155;
-  const calY = 0.005;
-  const body = box(0.060, 0.135, 0.072, 0.012, 3);
-  at(body, { x: calX, y: calY, z: discZ + 0.002 });
-  caliperGeos.push(body);
-  for (const dy of [-0.035, 0.035]) {
-    const lobe = cyl(0.034, 0.076, {
-      axis: 'z', segs: seg(28, 18), bevel: 0.002
-    });
-    at(lobe, { x: calX, y: calY + dy, z: discZ + 0.002 });
-    caliperGeos.push(lobe);
-  }
-
-  const bracket = box(0.018, 0.105, 0.016, 0.003, 2);
-  at(bracket, { x: -0.112, y: calY, z: discZ - 0.012 });
-  bracketGeos.push(bracket);
-  for (const dy of [-0.035, 0.035]) {
-    const piston = cyl(0.017, 0.006, {
-      axis: 'z', segs: 20, bevel: 0.0007
-    });
-    at(piston, { x: calX, y: calY + dy, z: discZ + 0.041 });
-    pistonGeos.push(piston);
-  }
-
-  // Each pad has a steel carrier and a separate friction layer facing the disc.
-  for (const sign of [-1, 1]) {
-    const metal = box(0.052, 0.100, 0.007, 0.003, 2);
-    at(metal, { x: calX, y: calY, z: 0 });
-    const friction = box(0.048, 0.092, 0.003, 0.001, 1);
-    at(friction, { x: calX, y: calY, z: -sign * 0.005 });
-    pads.push({ sign, metal, friction });
-  }
-
-  return {
-    discZ,
-    spin: [
-      { name: 'brake-disc', mat: M.discIron, geos: discGeos },
-      { name: 'disc-vanes', mat: M.darkSteel, geos: darkGeos },
-      { name: 'disc-heat', mat: M.ledRed, geos: heatGeos }
-    ],
-    fixed: [
-      { name: 'brake-caliper', mat: M.caliperBlue, geos: caliperGeos },
-      { name: 'caliper-bracket', mat: M.darkSteel, geos: bracketGeos },
-      { name: 'caliper-pistons', mat: M.machinedAlu, geos: pistonGeos }
-    ],
-    pads
-  };
-}
-
 function makeWheelTemplate(axle) {
   const front = axle === 'front';
   const R = front ? 0.3375 : 0.3395;
@@ -523,19 +404,11 @@ function makeWheelTemplate(axle) {
     front ? 0.3375 : 0.3395,
     front ? 0.8085 : 0.8025
   );
-  const brake = makeBrake(front);
   const spin = [
     { name: 'tyre', mat: M.tyre, geos: makeTyre(R, W, rimR) },
-    ...makeRim(W, rimR, faceZ),
-    ...brake.spin
+    ...makeRim(W, rimR, faceZ)
   ];
-  return {
-    axle, front, R, W, rimR, h, faceZ, centre,
-    discZ: brake.discZ,
-    spin,
-    fixed: brake.fixed,
-    pads: brake.pads
-  };
+  return { axle, front, R, W, rimR, h, faceZ, centre, spin };
 }
 
 function makeEntryMesh(entry, template, side) {
@@ -558,47 +431,15 @@ function makeWheelPiece(template, side, index) {
 
   const spin = new THREE.Group();
   spin.name = 'spin';
-  const carrier = new THREE.Group();
-  carrier.name = 'carrier';
   const c = template.centre;
-  const centreZ = c.z * side;
-  spin.position.set(c.x, c.y, centreZ);
-  carrier.position.set(c.x, c.y, centreZ);
-  hub.add(spin, carrier);
+  spin.position.set(c.x, c.y, c.z * side);
+  hub.add(spin);
 
-  let heat = null;
   for (const entry of template.spin) {
-    const m = makeEntryMesh(entry, template, side);
-    if (entry.name === 'disc-heat') {
-      heat = m;
-      m.visible = false;
-    }
-    spin.add(m);
-  }
-  for (const entry of template.fixed) {
-    carrier.add(makeEntryMesh(entry, template, side));
+    spin.add(makeEntryMesh(entry, template, side));
   }
 
-  const padRecords = [];
-  for (let i = 0; i < template.pads.length; i++) {
-    const p = template.pads[i];
-    const group = new THREE.Group();
-    group.name = `${template.axle}-brake-pad-${p.sign > 0 ? 'outer' : 'inner'}-${suffix}`;
-    const metalGeo = side > 0 ? p.metal : mirrorZ(p.metal);
-    const frictionGeo = side > 0 ? p.friction : mirrorZ(p.friction);
-    group.add(
-      mesh(metalGeo, M.padMetal, `${template.axle}-pad-carrier-${i}-${suffix}`),
-      mesh(frictionGeo, M.friction, `${template.axle}-pad-friction-${i}-${suffix}`)
-    );
-    group.position.z = side * (template.discZ + p.sign * (0.0135 + 0.0015));
-    carrier.add(group);
-    padRecords.push({ group, sign: p.sign });
-  }
-
-  return {
-    outer, hub, spin, index, side,
-    pads: padRecords, heat, discZ: template.discZ
-  };
+  return { outer, hub, spin, index, side };
 }
 
 function fittedAnchor(template) {
@@ -638,15 +479,10 @@ export function buildWheels() {
       ],
       anchor: fittedAnchor(template),
       update(S, dt) {
-        const gap = Math.max(0.0001, S.padGap - S.brake * 0.0004);
         for (const w of wheels) {
           w.hub.matrix.copy(S.hub[w.index]);
           w.hub.matrixWorldNeedsUpdate = true;
           w.spin.rotation.z = -S.wheelRoll[w.index];
-          for (const p of w.pads) {
-            p.group.position.z = w.side * (w.discZ + p.sign * (0.0135 + gap));
-          }
-          w.heat.visible = S.brakeTemp[w.index] > 600;
         }
       }
     });
