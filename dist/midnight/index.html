@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midnight rain</title>
+<meta name="description" content="A 45-second photorealistic real-time 3D film of a rain-soaked Japanese cyberpunk street at midnight.">
+<link rel="canonical" href="https://damianonyx.dev/midnight">
+<meta property="og:title" content="Midnight rain">
+<meta property="og:description" content="A 45-second photorealistic real-time 3D film of a rain-soaked Japanese cyberpunk street at midnight.">
+<meta property="og:image" content="https://damianonyx.dev/midnight/assets/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:type" content="video.other">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Midnight rain">
+<meta name="twitter:description" content="A 45-second photorealistic real-time 3D film of a rain-soaked Japanese cyberpunk street at midnight.">
+<meta name="twitter:image" content="https://damianonyx.dev/midnight/assets/preview.jpg">
+<meta name="theme-color" content="#000000">
+<script>
+if (location.pathname.endsWith('/midnight')) {
+  history.replaceState(null, '', location.pathname + '/' + location.search + location.hash);
+}
+</script>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; height: 100%; overflow: hidden; }
+  body { cursor: none; display: flex; align-items: center; justify-content: center; }
+  #film {
+    width: min(100vw, 177.7778vh);
+    height: min(100vh, 56.25vw);
+    display: block;
+    background: #000;
+  }
+  body.still #film { display: none; }
+  body.still { background: #000 url('assets/preview.jpg') center / contain no-repeat; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../universe/vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="film" width="1920" height="1080" aria-label="Midnight rain: a 45-second real-time 3D film of a rain-soaked Japanese cyberpunk street at midnight, with neon signs, a ramen shop, a canal and koi."></canvas>
+<script type="module">import './src/main.js';</script>
+</body>
+</html>
