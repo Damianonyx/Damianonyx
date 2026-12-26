@@ -15,7 +15,8 @@ and of the fonts in `fonts/`.
 ## Use it
 
 The page is `/engine`. Locally it uses ES modules, so it needs a web server
-rather than a double-click: `npm run dev`, then open `/engine/`.
+rather than a double-click: `npm run dev`, then open `/engine/`. It is linked from
+the AI Model Tests section of the portfolio.
 
 | Control | What it does |
 | --- | --- |
