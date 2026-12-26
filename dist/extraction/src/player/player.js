@@ -539,7 +539,11 @@ export class Player {
     this.rig.setLod(dist);
     const c = this.G.camCtl;
     const near = c && c.near === true ? 1 : num(c && c.near, 0);
-    this.anim.setBodyHidden(near > 0.72);
+    /* Demo and cine shots never hide the body; normal play only hides it when
+       the camera is genuinely inside the soldier (0.55 m). */
+    const cine = !!(this.G.demo && this.G.demo.active) || (c && c.mode === 'cine');
+    this.anim.keepVisible = cine;
+    this.anim.setBodyHidden(!cine && near > 0.55);
   }
 
   _updateActions(dt, intent) {

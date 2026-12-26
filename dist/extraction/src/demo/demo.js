@@ -83,12 +83,30 @@ export class Demo {
     this._holdAim = false;
     this._camChoice = 0;
     this._camChoiceT = 0;
-    this._camCand = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    // Eight candidates: wanted, mirrored, raised, lowered and the four
+    // 45-degree diagonals. _camCandFree/_camPickCandidate index 0..7.
+    this._camCand = [];
+    for (let i = 0; i < 8; i++) this._camCand.push(new THREE.Vector3());
+    this._camPick = new THREE.Vector3();
+    this._camMinD = 1.8;
     this._subjects = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
     this._lookAdj = new THREE.Vector3();
     this._cineShake = 0;
     this._clusterPt = new THREE.Vector3();
     this._offDemo = [];
+    // Module-level scratch is shared with every Demo instance (tests create
+    // several), so per-instance scratch for anything _updateCamera touches.
+    this._v1 = new THREE.Vector3();
+    this._v2 = new THREE.Vector3();
+    this._v3 = new THREE.Vector3();
+    this._subject = new THREE.Vector3();
+    this._chest = new THREE.Vector3();
+    this._bossC = new THREE.Vector3();
+    this._mayaC = new THREE.Vector3();
+    this._mid = new THREE.Vector3();
+    // Per-instance boss position scratch: _updateCamera must never alias or
+    // mutate G.boss.pos (look.copy(bp); look.y += ... used to).
+    this._bossPos = new THREE.Vector3();
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
@@ -573,19 +591,50 @@ export class Demo {
   }
 
   _setCheckpointLights(on) {
-    const ents = this.G.props && this.G.props.ents;
-    if (!ents) return;
-    for (let i = 0; i < ents.length; i++) {
-      const e = ents[i];
-      if (!e || e.kind !== 'light') continue;
-      if (!(e.y > 4 && e.z > -30 && e.z < -10 && Math.abs(e.x) < 15)) continue;
-      if (e._demoCol === undefined) {
-        e._demoCol = e.mat && e.mat.emissive ? e.mat.emissive.getHex() : 0xffb066;
-        e._demoInt = e.handle ? (e.handle.intensity || 12) : 12;
+    const G = this.G;
+    const ents = G.props && G.props.ents;
+    if (ents) {
+      for (let i = 0; i < ents.length; i++) {
+        const e = ents[i];
+        if (!e || e.kind !== 'light') continue;
+        if (!(e.y > 4 && e.z > -30 && e.z < -10 && Math.abs(e.x) < 15)) continue;
+        if (e._demoCol === undefined) {
+          e._demoCol = e.mat && e.mat.emissive ? e.mat.emissive.getHex() : 0xffb066;
+          e._demoInt = e.handle ? (e.handle.intensity || 12) : 12;
+        }
+        e.on = on;
+        if (e.handle) e.handle.on = on;
+        if (e.mat && e.mat.emissive) e.mat.emissive.setHex(on ? e._demoCol : 0x000000);
       }
-      e.on = on;
-      if (e.handle) e.handle.on = on;
-      if (e.mat && e.mat.emissive) e.mat.emissive.setHex(on ? e._demoCol : 0x000000);
+    }
+    /* Two strong cold-white spot lights that actually light the generator
+       bay. The old code only flipped the emissive on the lamp props, which
+       left the whole bay at ambient. */
+    if (!this._genFloods) {
+      this._genFloods = [];
+      const mk = (x, y, z) => {
+        const s = new THREE.SpotLight(0xdfe8ff, 0, 26, Math.PI / 3.4, 0.55, 1.4);
+        s.position.set(x, y, z);
+        s.target = new THREE.Object3D();
+        s.target.position.set(-9, 0.8, -19.5);
+        s.castShadow = false;
+        s.visible = false;
+        if (G.scene) { G.scene.add(s); G.scene.add(s.target); }
+        this._genFloods.push(s);
+      };
+      mk(-6.2, 4.6, -16.2);
+      mk(-11.8, 4.6, -22.8);
+    }
+    for (let i = 0; i < this._genFloods.length; i++) {
+      const f = this._genFloods[i];
+      f.visible = on;
+      f.intensity = on ? 260 : 0;
+    }
+    if (on) {
+      const gen = this._generatorEntity();
+      const gx = gen ? gen.x : -9, gy = gen ? gen.y + 1.0 : 1.0, gz = gen ? gen.z : -19.5;
+      this._sparks(gx, gy, gz, 26);
+      if (G.audio) G.audio.play('generator', { x: gx, y: gy, z: gz, vol: 0.7 });
     }
   }
 
@@ -691,6 +740,12 @@ export class Demo {
     this._setCheckpointLights(false);
     const gen = this._generatorEntity();
     if (gen) gen.on = false;
+    /* The generator bay at dusk is otherwise too dark to read: a cold ambient
+       lift over the bay so the soldier and the machine are visible before the
+       floods come on. */
+    if (this.G.gfx && this.G.gfx.hemi) {
+      this.G.gfx.hemi.intensity = Math.max(this.G.gfx.hemi.intensity, 1.1);
+    }
   }
 
   _setupBoss() {
@@ -1037,12 +1092,75 @@ export class Demo {
     const G = this.G, phys = G.physics;
     const dx = c.x - chest.x, dy = c.y - chest.y, dz = c.z - chest.z;
     const d = Math.hypot(dx, dy, dz);
-    if (d < 1.29) return false;
+    /* Cine shots: 1.8 m minimum. Over-shoulder shots (the caller passes a
+       chest that is already offset) get 1.5 m. */
+    const minD = this._camMinD !== undefined ? this._camMinD : 1.8;
+    if (d < minD) return false;
     if (phys && typeof phys.ground === 'function') {
       const gy = phys.ground(c.x, c.z);
       if (c.y < gy + 0.2) return false;
     }
     return this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.25);
+  }
+
+  /* Eight candidate positions around the wanted one: the wanted position,
+     mirrored across the subject, raised, lowered, and the four 45-degree
+     diagonals. The first candidate with a free line to chest, head and feet
+     of the primary subject and to the second subject (enemy / civilian /
+     boss chest) wins. This is what keeps the camera out of the planter at
+     t=34.5 and out of the lantern at t=23.5. */
+  _camCandFree(c, chest, second) {
+    const G = this.G;
+    if (!this._camCandClear(c, chest)) return false;
+    /* Free line to chest, head and feet of the primary subject. */
+    if (!this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.22)) return false;
+    if (!this._sphereClear(chest.x, chest.y + 0.62, chest.z, c.x, c.y, c.z, 0.22)) return false;
+    if (!this._sphereClear(chest.x, chest.y - 0.62, chest.z, c.x, c.y, c.z, 0.22)) return false;
+    if (second) {
+      if (!this._sphereClear(second.x, second.y, second.z, c.x, c.y, c.z, 0.22)) return false;
+    }
+    /* Hanging props (lanterns, signs, wires) sit between the camera and the
+       subject at head height; a second ray from the camera to the subject's
+       head catches them. */
+    if (G.physics && typeof G.physics.raycast === 'function') {
+      const hx = chest.x, hy = chest.y + 0.62, hz = chest.z;
+      const dx = hx - c.x, dy = hy - c.y, dz = hz - c.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len > 0.1) {
+        const hit = G.physics.raycast(c.x, c.y, c.z, dx / len, dy / len, dz / len, len, { sight: true });
+        if (hit && hit.t < len - 0.15) return false;
+      }
+    }
+    return true;
+  }
+
+  _camPickCandidate(wantPos, chest, second, out) {
+    const G = this.G;
+    if (!out) out = this._camPick;
+    const yaw = G.player ? G.player.aimYaw : 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const dx = wantPos.x - chest.x, dz = wantPos.z - chest.z;
+    const lat = dx * rx + dz * rz;
+    const fwd = dx * fx + dz * fz;
+    const C = this._camCand;
+    /* 0 wanted, 1 mirrored, 2 raised, 3 lowered, 4-7 diagonals. */
+    C[0].set(wantPos.x, wantPos.y, wantPos.z);
+    C[1].set(chest.x + fx * fwd - rx * lat, wantPos.y, chest.z + fz * fwd - rz * lat);
+    C[2].set(wantPos.x, wantPos.y + 0.6, wantPos.z);
+    C[3].set(wantPos.x, wantPos.y - 0.35, wantPos.z);
+    const d = Math.hypot(dx, dz) || 1;
+    const ux = dx / d, uz = dz / d;
+    const px = -uz, pz = ux;
+    C[4].set(wantPos.x + px * 0.9, wantPos.y, wantPos.z + pz * 0.9);
+    C[5].set(wantPos.x - px * 0.9, wantPos.y, wantPos.z - pz * 0.9);
+    C[6].set(wantPos.x + ux * 0.9, wantPos.y, wantPos.z + uz * 0.9);
+    C[7].set(wantPos.x - ux * 0.9, wantPos.y, wantPos.z - uz * 0.9);
+    for (let i = 0; i < 8; i++) {
+      if (this._camCandFree(C[i], chest, second)) { out.copy(C[i]); return true; }
+    }
+    out.copy(C[0]);
+    return false;
   }
 
   // Keep every named subject inside 62 % of the half-frame. Returns the
@@ -1096,6 +1214,7 @@ export class Demo {
   _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap) {
     const G = this.G;
     const chest = subjects[0];
+    const second = n > 1 ? subjects[1] : null;
     const dx = wantPos.x - chest.x, dy = wantPos.y - chest.y, dz = wantPos.z - chest.z;
     const dist = Math.hypot(dx, dy, dz) || 0.001;
     const yaw = G.player ? G.player.aimYaw : 0;
@@ -1104,23 +1223,39 @@ export class Demo {
     const lat = dx * rx + dz * rz;
     const fwd = dx * fx + dz * fz;
     const C = this._camCand;
+    /* Over-shoulder shots (blend < 0.5) get a 1.5 m floor and a 0.62 m side
+       offset so the soldier sits in the left third; full cine shots get 1.8 m. */
+    const ots = blend < 0.5;
+    this._camMinD = ots ? 1.5 : 1.8;
     C[0].set(wantPos.x, wantPos.y, wantPos.z);
     C[1].set(chest.x + fx * fwd - rx * lat, wantPos.y, chest.z + fz * fwd - rz * lat);
     C[2].set(wantPos.x, wantPos.y + 0.6, wantPos.z);
+    C[3].set(wantPos.x, wantPos.y - 0.35, wantPos.z);
     const shortD = Math.max(1.3, dist * 0.62);
     const inv = shortD / dist;
-    C[3].set(chest.x + dx * inv, chest.y + dy * inv, chest.z + dz * inv);
+    C[4].set(chest.x + dx * inv, chest.y + dy * inv, chest.z + dz * inv);
+    const d = Math.hypot(dx, dz) || 1;
+    const ux = dx / d, uz = dz / d;
+    const px = -uz, pz = ux;
+    C[5].set(wantPos.x + px * 0.9, wantPos.y, wantPos.z + pz * 0.9);
+    C[6].set(wantPos.x - px * 0.9, wantPos.y, wantPos.z - pz * 0.9);
+    C[7].set(wantPos.x + ux * 0.9, wantPos.y, wantPos.z + uz * 0.9);
 
     if (snap) this._camChoiceT = 99; else this._camChoiceT += dt;
     let choice = this._camChoice;
-    if (choice < 0 || choice > 3) choice = 0;
-    const curClear = this._camCandClear(C[choice], chest);
+    if (choice < 0 || choice > 4) choice = 0;
+    const curClear = this._camCandFree(C[choice], chest, second);
     if (snap || !curClear || this._camChoiceT > 1.2) {
       let found = -1;
-      for (let i = 0; i < 4; i++) {
-        if (this._camCandClear(C[i], chest)) { found = i; break; }
+      for (let i = 0; i < 5; i++) {
+        if (this._camCandFree(C[i], chest, second)) { found = i; break; }
       }
-      if (found < 0) found = 3;
+      if (found < 0) {
+        /* Fall back to the 8-candidate sweep around the wanted position. */
+        const picked = this._camPickCandidate(wantPos, chest, second, this._camPick);
+        if (picked) { C[0].copy(this._camPick); found = 0; }
+        else found = 4;
+      }
       if (found !== this._camChoice || snap) { this._camChoice = found; this._camChoiceT = 0; }
     }
     const target = C[this._camChoice];
@@ -1175,7 +1310,7 @@ export class Demo {
     let blend = 0, fov = 55, key = id;
 
     if (id === 'arrival') {
-      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
+      addSubj(this._chest.set(p.x, p.y + 1.35, p.z));
       if (t < 2.2) {
         key = 'arrival:low';
         blend = 1; fov = 52;
@@ -1189,7 +1324,7 @@ export class Demo {
         look.set(p.x + Math.sin(pl.yaw) * 3.5, p.y + 1.25, p.z + Math.cos(pl.yaw) * 3.5);
       }
     } else if (id === 'supermarket') {
-      addSubj(_chest.set(p.x, p.y + 1.30, p.z));
+      addSubj(this._chest.set(p.x, p.y + 1.30, p.z));
       const z = this._marketZombie;
       if (t < 3.0) {
         // Tracking side-front at chest height down the aisle; the gondola
@@ -1202,10 +1337,10 @@ export class Demo {
         key = 'market:ots'; blend = 1; fov = 52;
         pos.set(p.x + 1.95, p.y + 1.62, p.z + 0.52);
         look.set(p.x - 7.0, p.y + 1.30, p.z - 0.10);
-        if (z && !z.dead) addSubj(_mid.set(z.pos.x, z.pos.y + 1.1, z.pos.z));
+        if (z && !z.dead && z.pos) addSubj(this._mid.set(z.pos.x, z.pos.y + 1.1, z.pos.z));
       }
     } else if (id === 'street_fight') {
-      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
+      addSubj(this._chest.set(p.x, p.y + 1.35, p.z));
       const yaw = pl.aimYaw;
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
@@ -1232,28 +1367,33 @@ export class Demo {
       if (t < 3.0) {
         // Slow circle from the front at 2.2 m around the kneeling pair.
         key = 'rescue:kneel'; blend = 1; fov = 48;
-        const cx = (p.x + (m ? m.pos.x : p.x - 1.2)) * 0.5;
-        const cz = (p.z + (m ? m.pos.z : p.z)) * 0.5;
+        const cx = (p.x + ((m && m.pos) ? m.pos.x : p.x - 1.2)) * 0.5;
+        const cz = (p.z + ((m && m.pos) ? m.pos.z : p.z)) * 0.5;
         const a = Math.PI + (t / 3.0 - 0.5) * 1.1;
         const R = 2.2;
         pos.set(cx + Math.cos(a) * R, p.y + 1.22, cz + Math.sin(a) * R);
         look.set(cx, p.y + 1.05, cz);
-        addSubj(_chest.set(p.x, p.y + 1.15, p.z));
-        if (m) addSubj(_mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
+        addSubj(this._chest.set(p.x, p.y + 1.15, p.z));
+        if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
       } else {
         // Behind the soldier, moving backwards: tent and sign stay in frame.
         key = 'rescue:carry'; blend = 1; fov = 55;
         const yaw = pl.yaw;
         const fx = Math.sin(yaw), fz = Math.cos(yaw);
         pos.set(p.x - fx * 3.2 + Math.cos(yaw) * 1.6, p.y + 1.6, p.z - fz * 3.2 - Math.sin(yaw) * 1.6);
-        look.set(p.x + fx * 4, p.y + 1.2, p.z + fz * 4);
-        addSubj(_chest.set(p.x, p.y + 1.2, p.z));
-        if (m) addSubj(_mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
+        /* Look at the pair, not past them: the old look point was 4 m ahead
+           of the soldier, which put the tent sign in frame and the soldier
+           and Maya out of it. */
+        const lx = (m && m.pos) ? (p.x + m.pos.x) * 0.5 : p.x;
+        const lz = (m && m.pos) ? (p.z + m.pos.z) * 0.5 : p.z;
+        look.set(lx, p.y + 1.15, lz);
+        addSubj(this._chest.set(p.x, p.y + 1.2, p.z));
+        if (m && m.pos) addSubj(this._mayaC.set(m.pos.x, m.pos.y + 1.0, m.pos.z));
       }
     } else if (id === 'interaction') {
-      addSubj(_chest.set(p.x, p.y + 1.30, p.z));
+      addSubj(this._chest.set(p.x, p.y + 1.30, p.z));
       const gen = this._generatorEntity();
-      if (gen) addSubj(_mid.set(gen.x, gen.y + 0.9, gen.z));
+      if (gen) addSubj(this._mid.set(gen.x, gen.y + 0.9, gen.z));
       if (t < 2.7) {
         // 2.6 m side-on: soldier on the right, machine on the left.
         key = 'gen:close'; blend = 1; fov = 50;
@@ -1266,9 +1406,13 @@ export class Demo {
       }
     } else if (id === 'boss') {
       const b = G.boss;
-      const bp = b ? b.pos : _v2.set(0, 0, -58);
-      addSubj(_chest.set(p.x, p.y + 1.35, p.z));
-      if (b) addSubj(_bossC.set(bp.x, bp.y + 2.6, bp.z));
+      // Never alias the boss's live position vector: look.copy(bp) followed by
+      // look.y += ... would mutate b.pos and corrupt the simulation.
+      const bp = this._bossPos;
+      if (b && b.pos) bp.copy(b.pos);
+      else bp.set(0, 0, -58);
+      addSubj(this._chest.set(p.x, p.y + 1.35, p.z));
+      if (b) addSubj(this._bossC.set(bp.x, bp.y + 2.6, bp.z));
       const yaw = pl.aimYaw;
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const act = b ? b.action : null;
@@ -1277,20 +1421,20 @@ export class Demo {
         // Low behind the soldier: small soldier, huge boss, both in frame.
         key = 'boss:dive'; blend = 1; fov = 62;
         pos.set(p.x - fx * 3.6, p.y + 0.55, p.z - fz * 3.6);
-        look.copy(bp); look.y += 2.6;
+        look.set(bp.x, bp.y + 2.6, bp.z);
       } else if (t < 10.5) {
         if (b && b.actionPhase === 'windup' && /wing|sweep|slam/i.test(kind)) {
           key = 'boss:sweep'; blend = 1; fov = 58;
-          _mid.set((p.x + bp.x) * 0.5, (p.y + bp.y) * 0.5 + 1.5, (p.z + bp.z) * 0.5);
+          this._mid.set((p.x + bp.x) * 0.5, (p.y + bp.y) * 0.5 + 1.5, (p.z + bp.z) * 0.5);
           const dx = bp.x - p.x, dz = bp.z - p.z;
           const dl = Math.hypot(dx, dz) || 1;
-          pos.set(_mid.x - dz / dl * 9, _mid.y + 1.5, _mid.z + dx / dl * 9);
-          look.copy(_mid);
+          pos.set(this._mid.x - dz / dl * 9, this._mid.y + 1.5, this._mid.z + dx / dl * 9);
+          look.copy(this._mid);
         } else {
           // Medium-wide, 6 m behind the player: the whole boss is visible.
           key = 'boss:fight'; blend = 0.3; fov = 55;
           pos.set(p.x - fx * 6.0, p.y + 2.1, p.z - fz * 6.0);
-          look.copy(bp); look.y += 2.4;
+          look.set(bp.x, bp.y + 2.4, bp.z);
         }
       } else {
         // Slow orbit while it screams.
@@ -1336,10 +1480,13 @@ export class Demo {
       const cine = G.gfx.cinema;
       cine.motionBlur = (id === 'street_fight' || id === 'boss') ? 1 : 0;
       cine.dof = (this._cine.blend > 0.5 && (id === 'supermarket' || id === 'rescue' || id === 'interaction')) ? 1 : 0;
-      if (G.boss && G.boss.active && id === 'boss') _subject.copy(G.boss.pos);
-      else _subject.copy(p);
-      cine.focus = G.camera ? G.camera.position.distanceTo(_subject) : 4;
+      if (G.boss && G.boss.active && G.boss.pos && id === 'boss') this._subject.copy(G.boss.pos);
+      else this._subject.copy(p);
+      cine.focus = G.camera ? G.camera.position.distanceTo(this._subject) : 4;
     }
+    /* The demo owns the camera: make sure the soldier body is never hidden by
+       the follow-camera near test while a shot is running. */
+    if (G.player && G.player.anim) G.player.anim.keepVisible = true;
   }
 
   // -------------------------------------------------------------------------

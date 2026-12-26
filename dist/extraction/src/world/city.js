@@ -114,6 +114,16 @@ const SIGN_ALIAS = {
   SIGN_CHECKPOINT: 'MILITARY', SIGN_EVAC: 'EVAC'
 };
 
+/* Kinds built by interiors.js buildFurniture(). Kept in one place so city.js can
+   never emit a fallback box (or a second collider) for an interior item. */
+const INTERIOR_KINDS = {
+  shelf: 1, freezer: 1, checkout: 1, counter: 1, chairs: 1, stretcher: 1,
+  iv: 1, monitor: 1, cabinet: 1, locker: 1, curtain: 1, desk: 1,
+  tent: 1, tentsmall: 1, watchtower: 1, floodlight: 1, hesco: 1, fence: 1,
+  jersey: 1, bench: 1, rubble: 1, container: 1, scaffold: 1, ladder: 1,
+  pallet: 1, antenna: 1, collapsed_overpass: 1, barricade: 1, boxes: 1
+};
+
 /* ============================================================================ */
 export function buildCity (G, group) {
   const rng = new Rng(0x5EEDC17);
@@ -515,6 +525,10 @@ export function buildCity (G, group) {
   function furniture (f) {
     /* breakable street furniture is owned by props.js (single drawer + collider) */
     if (f.kind === 'barricade' || f.kind === 'jersey' || f.kind === 'hesco' || f.kind === 'fence') return;
+    /* Every kind interiors.js constructs is built there with its real geometry
+       and its own collider. Nothing may be drawn or collided here, otherwise the
+       detailed item ends up sealed inside a plain concrete block. */
+    if (INTERIOR_KINDS[f.kind] === 1) return;
     const x = f.x, z = f.z, yaw = f.yaw || 0;
     const w = f.w || 1, d = f.d || 1, h = f.h || 1;
     const cs = Math.cos(yaw), sn = Math.sin(yaw);

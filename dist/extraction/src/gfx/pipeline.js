@@ -443,8 +443,10 @@ void main(){
      60 m column by a near-sun phase and turned the frame orange-white. */
   float phase = mix(1.0 / 12.56637, hg(cosT, 0.6), 0.5);
   /* In-scattered sun is scaled right down: a glow around the disc and visible
-     shafts are wanted, not a 3.0 additive wash. */
-  vec3 sunIn = uSunColor * phase * 0.35;
+     shafts are wanted, not a 3.0 additive wash. The extra 0.5 keeps the
+     forward-scatter lobe from stacking with the ambient inscatter term when
+     the camera looks straight down the sun axis. */
+  vec3 sunIn = uSunColor * phase * 0.35 * 0.5;
   /* Ambient inscatter is the keyframe fog colour at 0.6, not the full sky
      radiance: the sky term alone was enough to lift shaded geometry to grey
      and it double-counted the horizon glow. */
@@ -1639,7 +1641,17 @@ export class Gfx {
       this._ready = true;
     }
 
-    this.flash = Math.max(0, this.flash - dt * 2.0);
+    /* Lightning decay is driven by simulated time, not by the render rate:
+       the demo ticks at 30 Hz and a per-frame constant made a 0.1 s sheet
+       linger for a second. G.time is stamped by the demo clock, so the delta
+       is the simulated time since the previous render (clamped so a pause or
+       a seek cannot zero the flash in one step). */
+    if (this._lastSimT === undefined) this._lastSimT = G.time;
+    let simDt = G.time - this._lastSimT;
+    this._lastSimT = G.time;
+    if (!(simDt > 0)) simDt = 0;
+    else if (simDt > 0.25) simDt = 0.25;
+    this.flash *= Math.exp(-9.0 * simDt);
 
     cam.updateMatrixWorld();
 

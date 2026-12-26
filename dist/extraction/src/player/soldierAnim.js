@@ -155,6 +155,9 @@ export class SoldierAnim {
     this.weaponRoot = new THREE.Object3D();
     this.weaponRoot.name = 'soldier_weapon';
     rig.root.add(this.weaponRoot);
+    /* Set by the demo / cine camera: the body and the held weapon are never
+       hidden while a cinematic shot is running, even if the camera is close. */
+    this.keepVisible = false;
     this.slungRoot = new THREE.Object3D();
     this.slungRoot.name = 'soldier_slung_weapons';
     rig.root.add(this.slungRoot);
@@ -705,7 +708,7 @@ export class SoldierAnim {
     this.weaponRoot.updateMatrix();
     this._weaponMatrix.compose(this.weaponRoot.position, this.weaponRoot.quaternion, _one);
     const slungMode = p.mode === 'climb';
-    this.weaponRoot.visible = !slungMode;
+    this.weaponRoot.visible = !slungMode && !this.bodyHidden;
     for (let i = 0; i < WEAPON_IDS.length; i++) {
       const id = WEAPON_IDS[i];
       const g = this.weaponGroups[id];
@@ -926,9 +929,16 @@ export class SoldierAnim {
   }
 
   setBodyHidden(hidden) {
+    /* Demo and cine shots: never hide the body. The old threshold hid the
+       soldier whenever the camera came within ~0.7 m, which in a cine shot
+       left only the rifle floating in the air. */
+    if (this.keepVisible) hidden = false;
     this.bodyHidden = !!hidden;
     for (let i = 0; i < this.rig.meshes.length; i++) this.rig.meshes[i].visible = !hidden && i === this.rig.lod;
     this.slungRoot.visible = !hidden;
+    /* The held weapon is hidden together with the body: a floating rifle with
+       no soldier behind it is the single worst read in the game. */
+    this.weaponRoot.visible = !hidden && this.weaponRoot.visible;
   }
   flashlightWorld(out) {
     const m = this.weaponModel;

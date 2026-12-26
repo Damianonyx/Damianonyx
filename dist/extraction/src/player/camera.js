@@ -175,8 +175,10 @@ export class CameraCtl {
     else if (p.sprinting) targetFov = 66;
     this.fov = damp(this.fov, targetFov, 8, dt);
 
-    let shoulderX = 0.46, shoulderY = 0.12;
-    if (p.aiming) { shoulderX = 0.42; shoulderY = 0.10; }
+    /* Over-shoulder framing: 0.62 m of side offset puts the soldier in the
+       left third and leaves the centre of the frame free for the target. */
+    let shoulderX = 0.62, shoulderY = 0.12;
+    if (p.aiming) { shoulderX = 0.62; shoulderY = 0.10; }
 
     const phys = G.physics;
     _v5.copy(_v2).multiplyScalar(shoulderX).addScaledVector(_v3, shoulderY);
@@ -279,6 +281,10 @@ export class CameraCtl {
       this.camQuat.multiply(_q1).multiply(_q2);
     }
     this.near = clamp((0.9 - this.dist) / 0.55, 0, 1);
+    /* Cine shots are allowed to come closer than the follow camera's 0.25 m
+       floor: the demo solver already keeps 1.3 m of clearance, and the old
+       floor was fighting it and pushing the camera into walls. */
+    if (this.mode === 'cine') this.dist = Math.max(this.dist, 0.35);
   }
 
   _updateMenu(dt) {

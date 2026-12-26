@@ -152,6 +152,13 @@ export function buildInteriors (G, batch, group) {
     for (let i = 0; i < LEVEL.furniture.length; i++) buildFurniture(ctx, LEVEL.furniture[i]);
     buildAisleSigns(ctx);
     buildHospitalDressing(ctx);
+    /* The hospital beds are baked props (props.js draws the frame); the linen,
+       rails and pillow above them are dressing only, so the solid half of the
+       bed gets exactly one collider here. */
+    for (let i = 0; i < LEVEL.props.length; i++) {
+        const p = LEVEL.props[i];
+        if (p.model === 'p_bed') lcol(G, p.x, p.z, p.yaw || 0, 0, (p.y || 0) + 0.35, 0, 0.45, 0.35, 1.02, 'metal', true);
+    }
 
     /* exterior glass panes */
     for (let i = 0; i < LEVEL.panes.length; i++) buildPane(ctx, LEVEL.panes[i]);
@@ -1238,6 +1245,8 @@ function buildHospitalDressing (ctx) {
             batch.cyl('metal_paint', [a[0], gy + 0.92, a[1]], [b[0], gy + 0.92, b[1]], 0.015, 0.015, 6, { color: [0.58, 0.60, 0.62] });
         }
         lb('cloth', 0, 0.88, 0.92, 0.12, 0.08, 0.015, { color: [0.88, 0.88, 0.82] });
+        /* p_bed is a baked prop: props.js owns its collider, so the linen built
+           here must not add a second one. */
     }
 
     for (let i = 0; i < LEVEL.furniture.length; i++) {
@@ -1367,6 +1376,9 @@ function buildHospitalHallDressing (ctx) {
 function buildFurniture (ctx, item) {
     const kind = item.kind;
     switch (kind) {
+        /* 'shelf' is the detailed double-sided gondola (populated, stocked,
+           end caps). The legacy shelf() builder is not used: it would emit a
+           second, differently sized collider for the same footprint. */
         case 'shelf': return gondola(ctx, item);
         case 'freezer': return freezerCabinet(ctx, item);
         case 'checkout': return checkoutDesk(ctx, item);
@@ -1680,7 +1692,12 @@ function tent (ctx, item) {
     lbox(batch, 'fabric', x, z, yaw, 0, h * 0.4, -d / 2, w / 2, h * 0.4, 0.02, { color: [0.80, 0.81, 0.79] });
     lbox(batch, 'fabric', x, z, yaw, -w / 2, h * 0.4, 0, 0.02, h * 0.4, d / 2, { color: [0.80, 0.81, 0.79] });
     lbox(batch, 'fabric', x, z, yaw, w / 2, h * 0.4, 0, 0.02, h * 0.4, d / 2, { color: [0.80, 0.81, 0.79] });
-    lcol(G, x, z, yaw, 0, h * 0.4, 0, w / 2, h * 0.4, d / 2, 'fabric', true);
+    /* The shelter is open on the +z side: a full-footprint block would seal the
+       two stretchers inside it and stop the player from lying down in it. Only
+       the three closed walls collide. */
+    lcol(G, x, z, yaw, 0, h * 0.4, -d / 2, w / 2, h * 0.4, 0.06, 'fabric', true);
+    lcol(G, x, z, yaw, -w / 2, h * 0.4, 0, 0.06, h * 0.4, d / 2, 'fabric', true);
+    lcol(G, x, z, yaw, w / 2, h * 0.4, 0, 0.06, h * 0.4, d / 2, 'fabric', true);
 }
 
 function watchtower (ctx, item) {
@@ -1734,6 +1751,7 @@ function hesco (ctx, item) {
     lbox(batch, 'fabric', x, z, yaw, 0, h / 2, 0, w / 2, h / 2, d / 2, { color: [0.62, 0.58, 0.46] });
     /* fill top */
     lbox(batch, 'soil', x, z, yaw, 0, h - 0.05, 0, w / 2 - 0.05, 0.05, d / 2 - 0.05, { color: [0.35, 0.30, 0.22] });
+    /* The wire cage is filled with sand: the whole bin is solid, not a shell. */
     /* frame */
     for (let sx = -1; sx <= 1; sx += 2) {
         for (let sz = -1; sz <= 1; sz += 2) {
@@ -1942,6 +1960,8 @@ function boxes (ctx, item) {
     lcol(G, x, z, yaw, 0, h / 2, 0, w / 2, h / 2, d / 2, 'wood', true);
 }
 
+/* Only reached for a kind that neither this file nor city.js knows. It still
+   registers a real-size collider so an unknown item can never be walked through. */
 function fallback (ctx, item) {
     const batch = ctx.batch, G = ctx.G;
     const x = item.x, z = item.z, yaw = item.yaw || 0;

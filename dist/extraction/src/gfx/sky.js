@@ -34,14 +34,17 @@ export const TOD_KEYS = [
        ambient pair is scaled by 0.68 and the sky term is nearly neutral. */
     hemiSky: lc(0xb8babd), hemiGround: lc(0x8a7c68), hemiIntensity: 0.8211,
     envIntensity: 0.87584, exposure: 0.95, lampLevel: 0.0, windowLevel: 0.0 },
-  { t: 0.5, sunAz: 14, sunEl: 11, sunColor: lc(0xff9a55), sunIntensity: 4.0,
+  { t: 0.5, sunAz: 14, sunEl: 11, sunColor: lc(0xffb070), sunIntensity: 4.0,
     moonAz: 200, moonEl: 42, moonColor: lc(0xa8c4ff), moonIntensity: 0.0,
-    lightColor: lc(0xff9a55), lightIntensity: 4.0,
-    zenith: lc(0x3a4a7a), horizon: lc(0xff9a5a), glow: lc(0xff6a3a),
+    lightColor: lc(0xffb070), lightIntensity: 4.0,
+    zenith: lc(0x3a4a7a), horizon: lc(0xff9a5a), glow: lc(0x7a3a22),
     cloudLit: lc(0xffb070), cloudBelly: lc(0x4a3a5a), cover: 0.55, stars: 0.05, moon: 0.0,
     fogColor: lc(0x8a6a7a), fogDensity: 0.0022,
-    /* Sunset shade gets the same treatment at 1.7x, warm bounce included. */
-    hemiSky: lc(0x6a5a8a), hemiGround: lc(0x7e685a), hemiIntensity: 0.8925,
+    /* Sunset shade: the old 0.89 hemi with a warm violet sky crushed every
+       unlit face to a red-black silhouette at 4 m. 1.6x the previous 1.428
+       with a cool violet-blue sky and a warm ground bounce keeps the shadow
+       side readable while the sun key still owns the lit side. */
+    hemiSky: lc(0x8d93b8), hemiGround: lc(0x7a5a48), hemiIntensity: 2.2848,
     envIntensity: 1.088, exposure: 1.05, lampLevel: 0.35, windowLevel: 0.40 },
   { t: 0.75, sunAz: 100, sunEl: -6, sunColor: lc(0xff6a3a), sunIntensity: 0.0,
     moonAz: 200, moonEl: 42, moonColor: lc(0xa8c4ff), moonIntensity: 0.0,
@@ -49,7 +52,9 @@ export const TOD_KEYS = [
     zenith: lc(0x1a1f4a), horizon: lc(0x4a3a6a), glow: lc(0x6a3a5a),
     cloudLit: lc(0x6a4a6a), cloudBelly: lc(0x1a1a2e), cover: 0.60, stars: 0.30, moon: 0.10,
     fogColor: lc(0x2a2a4a), fogDensity: 0.0030,
-    hemiSky: lc(0x3a3a6a), hemiGround: lc(0x1a1620), hemiIntensity: 0.34,
+    /* Dusk shade: 1.5x the old 0.34 so the last blue hour still separates a
+       soldier from the background before the lamps take over. */
+    hemiSky: lc(0x3a3a6a), hemiGround: lc(0x1a1620), hemiIntensity: 0.51,
     envIntensity: 0.41, exposure: 1.3, lampLevel: 0.85, windowLevel: 0.80 },
   { t: 1.0, sunAz: 110, sunEl: -20, sunColor: lc(0x9ab8ff), sunIntensity: 0.0,
     moonAz: 200, moonEl: 42, moonColor: lc(0xa8c4ff), moonIntensity: 1.10,
@@ -334,12 +339,14 @@ vec3 skyColor(vec3 d){
       float tw = 0.6 + 0.4 * sin(uSkyTime * 2.0 + sh * 100.0);
       col += vec3(0.8, 0.88, 1.0) * star * tw * uStars * smoothstep(0.0, 0.25, y) * (1.0 - cover);
     }
-    if (uFlash > 0.001){
-      /* The only thing that is allowed to make a night sky bright: a
-         0.1-0.2 s sheet inside the deck, not a global lift. */
-      float cell = sk_vnoise(cp * 1.3 + 3.0);
-      col += vec3(0.72, 0.82, 1.0) * uFlash * (0.25 + 2.2 * cell) * (0.35 + cover);
-    }
+      if (uFlash > 0.001){
+        /* The only thing that is allowed to make a night sky bright: a
+           0.1-0.2 s sheet inside the deck, not a global lift. The whole term
+           is scaled by 0.35 so a full flash reads as a brightening of the
+           deck rather than a white dome. */
+        float cell = sk_vnoise(cp * 1.3 + 3.0);
+        col += vec3(0.72, 0.82, 1.0) * uFlash * (0.25 + 2.2 * cell) * (0.35 + cover) * 0.35;
+      }
   }
   col = mix(col, skyFog(d), smoothstep(0.0, 0.05, -y));
   return max(col, vec3(0.0));

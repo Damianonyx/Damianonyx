@@ -330,6 +330,11 @@ async function boot() {
   G.gfx.aoEnabled = preset.ao;
   G.gfx._setupScene(G);
   G.gfx._ready = true;
+  /* The demo and the cine camera need a real light pool for the generator
+     floods; make sure the pool exists before the first frame. */
+  if (G.gfx.lights && typeof G.gfx.lights.set === 'function') {
+    try { G.gfx.lights.set(0, 0, 0, 0, 0, 0, 0, 0); } catch (e) { /* optional */ }
+  }
 
   // 5. Textures + materials ----------------------------------------------
   stage('textures');
@@ -679,6 +684,9 @@ function step(rawDt) {
 
 function render() {
   if (!G || !G.gfx || !G.hud) return;
+  /* Lightning decay lives in Gfx.render(): it is driven by the simulated
+     clock (G.time) so the demo's 30 Hz tick and a paused/seeking clock both
+     decay at the same rate. Nothing to do here but draw. */
   G.gfx.render(G);
   G.hud.draw();
 }
