@@ -94,11 +94,11 @@ export class Input {
       case 'Space': this.pending.jump = true; break;
       case 'KeyC': case 'ControlLeft': case 'ControlRight': this.pending.crouch = true; break;
       case 'KeyR': this.pending.reload = true; break;
-      case 'KeyE': case 'KeyF': this.pending.interact = true; break;
+      case 'KeyE': this.pending.interact = true; break;
       case 'KeyV': this.pending.melee = true; break;
       case 'KeyG': this.pending.grenade = true; break;
       case 'KeyH': this.pending.heal = true; break;
-      case 'KeyL': this.pending.light = true; break;
+      case 'KeyF': case 'KeyL': this.pending.light = true; break;
       case 'Escape': case 'KeyP': this.pending.pause = true; break;
       case 'Digit1': case 'Numpad1': this.pending.slot = 0; break;
       case 'Digit2': case 'Numpad2': this.pending.slot = 1; break;
@@ -283,7 +283,7 @@ export class Input {
     if (k.has('KeyD') || k.has('ArrowRight')) it.mx += 1;
     if (k.has('KeyA') || k.has('ArrowLeft')) it.mx -= 1;
     if (k.has('ShiftLeft') || k.has('ShiftRight')) it.sprint = true;
-    if (k.has('KeyE') || k.has('KeyF')) it.interact = true;
+    if (k.has('KeyE')) it.interact = true;
 
     this._pollGamepad(dt, it);
 

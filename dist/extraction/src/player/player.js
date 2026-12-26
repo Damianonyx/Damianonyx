@@ -27,6 +27,15 @@ function pressed(intent, name, previous) {
   if (intent[explicit] !== undefined) return !!intent[explicit];
   return down(intent, name) && !previous[name];
 }
+// One-shot toggle: fires on an explicit edge (crouchTogglePressed /
+// crouchToggle level) or on the alternate one-frame edge flag the input layer
+// already publishes (`crouchPressed`, `light`).  Those alt fields are edges in
+// their own right, so they are consumed directly and never re-tested as level
+// fields -- otherwise a held key would re-fire every frame.
+function toggleEdge(intent, name, altName, previous) {
+  if (!intent) return false;
+  return pressed(intent, name, previous) || !!(altName && intent[altName]);
+}
 
 export class Player {
   constructor(G) {
@@ -224,8 +233,8 @@ export class Player {
     this.lookVelPitch = damp(this.lookVelPitch, dt > 0 ? -ly / dt : 0, 12, dt);
     const W = this.G.weapons;
     const canAim = this._canAim();
-    this.aiming = down(intent, 'aim') && canAim;
-    this.firing = down(intent, 'fire') && canAim && !(W && W.reloading);
+    this.aiming = (down(intent, 'aim') || !!intent.aim) && canAim;
+    this.firing = (down(intent, 'fire') || !!intent.fire || !!intent.firePressed) && canAim && !(W && W.reloading);
     if (this.carrying && this._currentWeaponId() !== 'pistol') this.firing = false;
     if (this.firing) this.combatTimer = Math.max(this.combatTimer, 1.5);
     const Z = this.G.zombies;
@@ -242,8 +251,21 @@ export class Player {
   }
 
   _readMoveInput(intent) {
-    let mx = num(intent.moveX, num(intent.strafe, 0));
-    let mz = num(intent.moveZ, num(intent.forward, 0));
+    // Two spellings reach us: the camera-relative moveX/moveZ (or
+    // strafe/forward) pair used by the bot and the older mx/my pair written
+    // by Input.  Prefer the explicit pair when it is present so a caller can
+    // override, otherwise fall back through strafe/forward to mx/my.
+    let mx, mz;
+    if (intent.moveX !== undefined || intent.moveZ !== undefined) {
+      mx = num(intent.moveX, 0);
+      mz = num(intent.moveZ, 0);
+    } else if (intent.strafe !== undefined || intent.forward !== undefined) {
+      mx = num(intent.strafe, 0);
+      mz = num(intent.forward, 0);
+    } else {
+      mx = num(intent.mx, 0);
+      mz = num(intent.my, 0);
+    }
     const m = intent.move;
     if (m) {
       if (Array.isArray(m)) { mx = num(m[0], 0); mz = num(m[1], 0); }
@@ -256,9 +278,13 @@ export class Player {
       if (l > 1) this.inputDir.multiplyScalar(1 / l);
       if (l > 1e-6) this.moveYaw = Math.atan2(this.inputDir.x, this.inputDir.z);
     } else {
+      // Camera-relative basis.  +mz is forward along the view direction
+      // (sin(yaw), 0, cos(yaw)); +mx is to the RIGHT of the view, which is
+      // (-cos(yaw), 0, sin(yaw)).  At yaw = PI the view is -z and right is
+      // +x, so strafe right must increase world x.
       const cy = this._cameraYaw();
       const fx = Math.sin(cy), fz = Math.cos(cy);
-      const rx = Math.cos(cy), rz = -Math.sin(cy);
+      const rx = -Math.cos(cy), rz = Math.sin(cy);
       this.inputDir.set(rx * mx + fx * mz, 0, rz * mx + fz * mz);
       const l = this.inputDir.length();
       if (l > 1) this.inputDir.multiplyScalar(1 / l);
@@ -271,7 +297,7 @@ export class Player {
     this.inputAmount = amount;
     if (amount > 1e-5 && !world) {
       const cy = this._cameraYaw();
-      const fx = Math.sin(cy), fz = Math.cos(cy), rx = Math.cos(cy), rz = -Math.sin(cy);
+      const fx = Math.sin(cy), fz = Math.cos(cy), rx = -Math.cos(cy), rz = Math.sin(cy);
       this.inputDir.set(rx * mx + fx * mz, 0, rz * mx + fz * mz).normalize();
       this.moveYaw = Math.atan2(this.inputDir.x, this.inputDir.z);
     }
@@ -304,10 +330,16 @@ export class Player {
     if (reloading) this.sprintLock = Math.max(this.sprintLock, 0.15);
 
     const wasCrouch = this.crouch;
-    if (pressed(intent, 'crouchToggle', this._prevButtons)) this.crouch = !this.crouch;
+    // Crouch is a toggle.  Accept either the level field (crouchToggle /
+    // crouch) or the one-shot edge flags (crouchTogglePressed /
+    // crouchPressed) -- but only ever flip once per frame.
+    if (toggleEdge(intent, 'crouchToggle', 'crouchPressed', this._prevButtons)) this.crouch = !this.crouch;
     else if (intent.crouch !== undefined) this.crouch = down(intent, 'crouch');
     if (wasCrouch && !this.crouch && this.G.physics && typeof this.G.physics.overlapCapsule === 'function') {
-      if (this.G.physics.overlapCapsule(this.pos.x, this.pos.y, this.pos.z, this.radius, this.standHeight)) this.crouch = true;
+      // Only the band of space that standing up would newly occupy needs to be
+      // free.  Testing from the feet always hits the ground slab under us and
+      // would lock the crouch on forever.
+      if (this.G.physics.overlapCapsule(this.pos.x, this.pos.y + this.crouchHeight, this.pos.z, this.radius * 0.8, this.standHeight - this.crouchHeight)) this.crouch = true;
     }
     // The lift begins from a kneel.  The flag is derived from carryT so the
     // soldier rises by itself while the civilian is being blended onto his
@@ -318,7 +350,7 @@ export class Player {
     const canSprint = !this.crouch && !this.carrying && !this.aiming && !this.firing && !reloading &&
       !this.healing && !this.meleeActive && !this.grabbedBy && this.grounded && this.sprintLock <= 0 &&
       this.stamina > 0.5 && !down(intent, 'walk') && intent.run !== false &&
-      down(intent, 'sprint') && this.inputAmount > 0.2 && this.inputForward > 0.25 &&
+      (down(intent, 'sprint') || !!intent.sprint) && this.inputAmount > 0.2 && this.inputForward > 0.25 &&
       Math.abs(this.inputX) < Math.max(0.8, this.inputForward * 1.5);
     this.sprinting = !!canSprint;
     if (this.sprinting) {
@@ -364,7 +396,7 @@ export class Player {
     this._forward.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     this.accelForward = damp(this.accelForward, this.targetVel.dot(this._forward) - this.speed, 8, dt);
 
-    const jumpPressed = pressed(intent, 'jump', this._prevButtons);
+    const jumpPressed = pressed(intent, 'jump', this._prevButtons) || !!intent.jumpPressed;
     if (jumpPressed && this.grounded && this.G.physics && typeof this.G.physics.ledge === 'function') {
       const facing = upper ? this.aimYaw : this.yaw;
       const ledge = this.G.physics.ledge(this.pos.x, this.pos.y, this.pos.z, facing, 1.0, 2.3);
@@ -496,14 +528,14 @@ export class Player {
     this.yaw = l.yaw;
     this.pos.x = l.x;
     this.pos.z = l.z;
-    if (pressed(intent, 'jump', this._prevButtons)) {
+    if (pressed(intent, 'jump', this._prevButtons) || !!intent.jumpPressed) {
       this.ladder = null;
       this.mode = 'air';
       this.grounded = false;
       this.vel.set(Math.sin(l.yaw) * 1.1, 2.1, Math.cos(l.yaw) * 1.1);
       return;
     }
-    if ((up > 0.2 && this.pos.y >= l.y1 - 0.001) || (up > 0.2 && pressed(intent, 'interact', this._prevButtons) && this.pos.y >= l.y1 - 0.08)) {
+    if ((up > 0.2 && this.pos.y >= l.y1 - 0.001) || (up > 0.2 && (pressed(intent, 'interact', this._prevButtons) || !!intent.interactPressed) && this.pos.y >= l.y1 - 0.08)) {
       this.pos.y = l.y1;
       this.pos.x += Math.sin(l.yaw) * 0.48;
       this.pos.z += Math.cos(l.yaw) * 0.48;
@@ -551,11 +583,20 @@ export class Player {
   }
 
   _updateActions(dt, intent) {
-    if (pressed(intent, 'flashlight', this._prevButtons)) this.light = !this.light;
+    // Flashlight toggles on either the level field (flashlight) or the
+    // one-shot edge flag (light).  Both are published by different input
+    // layers; only flip once per press.
+    if (toggleEdge(intent, 'flashlight', 'light', this._prevButtons)) this.light = !this.light;
     if (!this.grabbedBy) {
       if (pressed(intent, 'melee', this._prevButtons)) this._startMelee();
       if (pressed(intent, 'heal', this._prevButtons)) this._startHeal();
+      // Grenade: the weapons system cooks on the level field, but the
+      // keyboard/touch layer publishes a one-shot `grenade` edge.  Forward
+      // the edge so a tap always throws even if the level was never seen.
       if (pressed(intent, 'grenade', this._prevButtons)) this._startGrenade();
+      else if (intent.grenade && this.G.weapons && typeof this.G.weapons.grenadeEdge === 'function') {
+        this.G.weapons.grenadeEdge();
+      }
     }
     if (this.grabbedBy) {
       if (this._grabOwner !== this.grabbedBy) {
@@ -568,9 +609,12 @@ export class Player {
       this.grabPressT = Math.max(0, this.grabPressT - dt);
       if (this.grabPressT <= 0) this.grabPresses = 0;
       // Melee breaks the grab at once; three quick interact/jump presses too.
-      if (pressed(intent, 'melee', this._prevButtons)) {
+      const meleeEdge = pressed(intent, 'melee', this._prevButtons);
+      const interactEdge = pressed(intent, 'interact', this._prevButtons) || !!intent.interactPressed;
+      const jumpEdge = pressed(intent, 'jump', this._prevButtons) || !!intent.jumpPressed;
+      if (meleeEdge) {
         this._endGrab(false);
-      } else if (pressed(intent, 'interact', this._prevButtons) || pressed(intent, 'jump', this._prevButtons)) {
+      } else if (interactEdge || jumpEdge) {
         this.grabPresses++;
         this.grabPressT = 0.9;
         if (this.grabPresses >= 3) this._endGrab(false);
@@ -578,7 +622,8 @@ export class Player {
       // A grab lasts at most 1.3 s and then deals 8 damage.
       if (this.grabbedBy && this.grabT >= 1.3) this._endGrab(true);
       this.struggle = Math.max(0, this.struggle - dt * 0.055);
-      if (pressed(intent, 'interact', this._prevButtons) || pressed(intent, 'melee', this._prevButtons)) {
+      if (pressed(intent, 'interact', this._prevButtons) || !!intent.interactPressed ||
+          pressed(intent, 'melee', this._prevButtons)) {
         this.struggle = clamp(this.struggle + 0.25, 0, 1);
         this.combatTimer = 1.5;
       }
@@ -895,13 +940,13 @@ export class Player {
     I.available = true;
     I.label = typeof o.label === 'string' ? o.label : (kind === 'civ' ? 'Carry ' + (o.name || 'civilian') : (kind === 'drop' ? 'Put down' : (kind === 'pickup' ? 'Pick up' : 'Interact')));
     if (hold > 0) {
-      if (down(intent, 'interact')) I.progress += dt / hold;
+      if (down(intent, 'interact') || !!intent.interactPressed) I.progress += dt / hold;
       else I.progress = Math.max(0, I.progress - dt * 2);
       if (I.progress >= 1) {
         I.progress = 0;
         this._completeInteract(o, kind);
       }
-    } else if (pressed(intent, 'interact', this._prevButtons)) {
+    } else if (pressed(intent, 'interact', this._prevButtons) || !!intent.interactPressed) {
       this._completeInteract(o, kind);
     }
     I.progress = clamp(I.progress, 0, 1);

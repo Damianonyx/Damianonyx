@@ -82,21 +82,23 @@ const TPL = `
     <h2 id="controls-title">Controls</h2>
     <div class="ctrl-cols">
       <div>
-        <h3>Keyboard</h3>
+        <h3>Keyboard &amp; mouse</h3>
         <table><tbody>
-          <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Move</td></tr>
+          <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / <kbd>&uarr;</kbd><kbd>&larr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></td><td>Move</td></tr>
           <tr><td><kbd>Shift</kbd></td><td>Sprint</td></tr>
-          <tr><td><kbd>Ctrl</kbd></td><td>Crouch</td></tr>
-          <tr><td><kbd>Space</kbd></td><td>Jump / vault</td></tr>
+          <tr><td><kbd>C</kbd> / <kbd>Ctrl</kbd></td><td>Crouch</td></tr>
+          <tr><td><kbd>Space</kbd></td><td>Jump / climb</td></tr>
           <tr><td><kbd>Mouse</kbd></td><td>Look</td></tr>
           <tr><td><kbd>LMB</kbd></td><td>Fire</td></tr>
           <tr><td><kbd>RMB</kbd></td><td>Aim</td></tr>
           <tr><td><kbd>R</kbd></td><td>Reload</td></tr>
-          <tr><td><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></td><td>Weapons</td></tr>
+          <tr><td><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> / <kbd>Wheel</kbd></td><td>Weapons</td></tr>
           <tr><td><kbd>G</kbd></td><td>Grenade</td></tr>
-          <tr><td><kbd>F</kbd></td><td>Toggle light</td></tr>
-          <tr><td><kbd>E</kbd></td><td>Interact / carry</td></tr>
-          <tr><td><kbd>Esc</kbd></td><td>Pause</td></tr>
+          <tr><td><kbd>V</kbd></td><td>Melee</td></tr>
+          <tr><td><kbd>H</kbd></td><td>Medkit</td></tr>
+          <tr><td><kbd>F</kbd> / <kbd>L</kbd></td><td>Toggle light</td></tr>
+          <tr><td><kbd>E</kbd> (hold)</td><td>Interact / carry / put down</td></tr>
+          <tr><td><kbd>Esc</kbd> / <kbd>P</kbd></td><td>Pause</td></tr>
         </tbody></table>
       </div>
       <div>
@@ -105,24 +107,36 @@ const TPL = `
           <tr><td>Left stick</td><td>Move</td></tr>
           <tr><td>Right stick</td><td>Look</td></tr>
           <tr><td>LT / RT</td><td>Aim / fire</td></tr>
-          <tr><td>A</td><td>Jump / vault</td></tr>
-          <tr><td>B</td><td>Crouch</td></tr>
+          <tr><td>A</td><td>Jump / climb</td></tr>
+          <tr><td>B</td><td>Melee</td></tr>
           <tr><td>X</td><td>Reload</td></tr>
           <tr><td>Y</td><td>Interact</td></tr>
           <tr><td>LB / RB</td><td>Weapons</td></tr>
-          <tr><td>Start</td><td>Pause</td></tr>
+          <tr><td>LS click</td><td>Sprint</td></tr>
+          <tr><td>RS click</td><td>Crouch</td></tr>
+          <tr><td>D-pad &uarr;</td><td>Interact</td></tr>
+          <tr><td>D-pad &larr; / &rarr;</td><td>Weapons</td></tr>
+          <tr><td>D-pad &darr;</td><td>Medkit</td></tr>
+          <tr><td>View button</td><td>Toggle light</td></tr>
+          <tr><td>Menu button</td><td>Pause</td></tr>
         </tbody></table>
       </div>
       <div>
         <h3>Touch</h3>
         <table><tbody>
-          <tr><td>Left half</td><td>Move stick</td></tr>
-          <tr><td>Right half</td><td>Look</td></tr>
-          <tr><td>FIRE button</td><td>Fire</td></tr>
-          <tr><td>AIM button</td><td>Aim</td></tr>
-          <tr><td>E button</td><td>Interact</td></tr>
-          <tr><td>R button</td><td>Reload</td></tr>
-          <tr><td>Jump button</td><td>Jump / vault</td></tr>
+          <tr><td>Left zone drag</td><td>Move stick</td></tr>
+          <tr><td>Right zone drag</td><td>Look</td></tr>
+          <tr><td>FIRE (hold / drag)</td><td>Fire / look</td></tr>
+          <tr><td>AIM (tap)</td><td>Aim toggle</td></tr>
+          <tr><td>E (hold)</td><td>Interact</td></tr>
+          <tr><td>R</td><td>Reload</td></tr>
+          <tr><td>&uarr; button</td><td>Jump / climb</td></tr>
+          <tr><td>&darr; button</td><td>Crouch</td></tr>
+          <tr><td>Weapon icon</td><td>Next weapon</td></tr>
+          <tr><td>Grenade icon</td><td>Grenade</td></tr>
+          <tr><td>+ icon</td><td>Medkit</td></tr>
+          <tr><td>Bolt icon</td><td>Toggle light</td></tr>
+          <tr><td>Pause icon</td><td>Pause</td></tr>
         </tbody></table>
       </div>
     </div>

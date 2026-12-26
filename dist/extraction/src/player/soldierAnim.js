@@ -3,7 +3,7 @@ import { clamp, lerp, damp, smoothstep, angDiff, easeInOut, TAU } from '../core/
 import { posOf, aimQuat, lookQuat, frameQuat, ik2, Spring, SpringV3 } from '../actors/ik.js';
 
 const D2R = Math.PI / 180;
-const POSE_NAMES = ['ready', 'hip', 'aim', 'sprint', 'reload', 'switch', 'carry', 'grenade', 'melee', 'climb', 'heal'];
+const POSE_NAMES = ['ready', 'hip', 'aim', 'sprint', 'reload', 'switch', 'carry', 'grenade', 'melee', 'climb', 'heal', 'use'];
 const WEAPON_IDS = ['rifle', 'shotgun', 'pistol'];
 const _one = new THREE.Vector3(1, 1, 1);
 const _axisX = new THREE.Vector3(1, 0, 0), _axisY = new THREE.Vector3(0, 1, 0), _axisZ = new THREE.Vector3(0, 0, 1);
@@ -214,6 +214,11 @@ export class SoldierAnim {
     this._spVec3 = new THREE.Vector3();
     this._leftOverride = false;
     this._rightOverride = false;
+    /* Set by the demo while the soldier works a machine: both hands reach
+       forward to the panel instead of the right hand holding the rifle. */
+    this.useTarget = null;
+    this.useBlend = 0;
+    this._useAim = new THREE.Vector3(0, 0, 1);
     this._breath = 0;
     this._chestPitch = 0;
     this._headRoll = 0;
@@ -354,6 +359,7 @@ export class SoldierAnim {
     else if (p.meleeActive) primary = 'melee';
     else if (p.grenadeActive) primary = 'grenade';
     else if (p.carrying) primary = 'carry';
+    else if (this.useTarget) primary = 'use';
     else if (W && W.reloading) primary = 'reload';
     else if (W && num(W.switchT, 0) > 0 && num(W.switchT, 0) < 1) primary = 'switch';
     else if (p.sprinting && !p.aiming) primary = 'sprint';
@@ -444,11 +450,14 @@ export class SoldierAnim {
     const torsoYaw = clamp(num(p.torsoTwist, 0), -80 * D2R, 80 * D2R);
     const aimW = clamp(this.poseW.aim + this.poseW.hip + this.poseW.reload * 0.7 + this.poseW.switch * 0.5, 0, 1);
     const pitch = num(p.aimPitch, 0) * aimW;
+    /* Working a machine: lean the whole spine chain over the panel. */
+    const useK = this.poseW.use || 0;
+    const usePitch = -13 * D2R * useK;
     const breath = Math.sin(this.time * 1.7) * 0.5 + 0.5;
     this._breath = breath;
-    const chestPitch = -lean * 0.72 + pitch * 0.78 + (breath - 0.5) * 1 * D2R;
+    const chestPitch = -lean * 0.72 + pitch * 0.78 + usePitch + (breath - 0.5) * 1 * D2R;
     this._chestPitch = chestPitch;
-    rig.q.spine.copy(lookQuat(torsoYaw * 0.35 - hipYaw * 0.35, -lean * 0.42 + pitch * 0.32, -hipRoll * 0.25, _q3));
+    rig.q.spine.copy(lookQuat(torsoYaw * 0.35 - hipYaw * 0.35, -lean * 0.42 + pitch * 0.32 + usePitch * 0.55, -hipRoll * 0.25, _q3));
     rig.q.chest.copy(lookQuat(torsoYaw - hipYaw * 0.08, chestPitch, -hipRoll * 0.15, _q3));
     const headYawTotal = clamp(angDiff(p.yaw, p.aimYaw), -65 * D2R, 65 * D2R);
     const resYaw = clamp(headYawTotal - torsoYaw, -65 * D2R, 65 * D2R);
@@ -657,6 +666,18 @@ export class SoldierAnim {
       this._spOffset.set(-0.20, -0.35 + Math.sin(k * Math.PI) * 0.03, 0.05);
       this._spForward.set(0.1, -0.75, 0.65).normalize();
       this._placeChest(outPos, outQuat, this._spOffset, this._spForward);
+    } else if (name === 'use') {
+      /* Both hands on a machine panel. The rifle is parked at the hip
+         (right-hand override below) and the chest faces the work point. */
+      const u = this.useTarget;
+      if (u && isFinite(u.x + u.y + u.z)) {
+        this._useAim.set(u.x - this._chestPos.x, u.y - this._chestPos.y, u.z - this._chestPos.z);
+        if (this._useAim.lengthSq() < 1e-8) this._useAim.set(0, -0.2, 1);
+        else this._useAim.normalize();
+      } else this._useAim.set(0, -0.2, 1);
+      quatFromForwardUp(this._useAim, this._chestUp, outQuat);
+      this._spOffset.set(-0.02, -0.24, 0.14);
+      outPos.copy(this._spOffset).applyQuaternion(outQuat).add(this._chestPos);
     } else {
       outPos.copy(this._chestPos); outQuat.identity();
     }
@@ -862,6 +883,21 @@ export class SoldierAnim {
   _prepareHandOverrides() {
     const p = this.player, W = this.G.weapons;
     this._leftOverride = false; this._rightOverride = false;
+    if (this.useTarget && this.poseW.use > 0.02) {
+      /* Panel work: both palms on the machine 0.45 m forward of the chest at
+         0.95 m, right hand 0.13 m right of the left. The rifle stays at the
+         hip because the right hand no longer solves to its grip. */
+      const u = this.useTarget;
+      const a = Math.atan2(this._useAim.x, this._useAim.z);
+      const fx = Math.sin(a), fz = Math.cos(a);
+      const rx = Math.cos(a), rz = -Math.sin(a);
+      const px = p.pos.x + fx * 0.45, pz = p.pos.z + fz * 0.45;
+      const py = 0.95;
+      this._leftTarget.set(px - rx * 0.065, py, pz - rz * 0.065);
+      this._rightTarget.set(px + rx * 0.065, py + 0.02, pz + rz * 0.065);
+      this._leftOverride = this._rightOverride = true;
+      return;
+    }
     if (p.mode === 'climb') {
       this._climbHandTarget('L', this._leftTarget); this._climbHandTarget('R', this._rightTarget);
       this._leftOverride = this._rightOverride = true;
@@ -917,6 +953,23 @@ export class SoldierAnim {
     _q1.setFromAxisAngle(_axisX, curl);
     this.rig.q.fingersR.copy(this._handQ.R).multiply(_q1);
     this.rig.q.fingersL.copy(this._handQ.L).multiply(_q1);
+  }
+
+  /* Demo hook: while `pt` (world space) is set the soldier faces it, leans in
+     and puts both hands on it. Pass null to release. */
+  setUseTarget(pt) {
+    if (pt && isFinite(pt.x + pt.y + pt.z)) {
+      if (!this.useTarget) this.useTarget = new THREE.Vector3();
+      this.useTarget.copy(pt);
+      const p = this.player;
+      p.aimYaw = Math.atan2(pt.x - p.pos.x, pt.z - p.pos.z);
+      p.aimPitch = clamp(Math.atan2(pt.y - (p.pos.y + 1.35), Math.hypot(pt.x - p.pos.x, pt.z - p.pos.z)), -0.6, 0.6);
+      p.aiming = false;
+      p.firing = false;
+    } else {
+      this.useTarget = null;
+    }
+    return this;
   }
 
   _finalizeBones() {

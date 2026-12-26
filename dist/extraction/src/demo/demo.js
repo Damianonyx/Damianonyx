@@ -115,6 +115,19 @@ export class Demo {
     this._genFlicker = 0;
     this._genWarm = null;
     this._carryFill = null;
+    // Street-fight framing: the bus on the west kerb must never own the shot.
+    this._bus = null;
+    this._busR = 3;
+    this._busCands = [];
+    for (let i = 0; i < 10; i++) this._busCands.push(new THREE.Vector3());
+    this._busPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    this._busSide = 1;
+    this._grenadeCueT = 6.55;
+    this._grenadeFired = false;
+    this._genOnT = 0;
+    this._usePt = new THREE.Vector3();
+    this._usePrev = false;
+    this._useRelease = 0;
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
@@ -210,8 +223,38 @@ export class Demo {
     this.intent = this.bot.update(dt);
     this._applyHoldAim();
     this._segmentUpdate(dt);
+    this._updateUsePose(dt);
     this._updateOverlay();
     return this.intent;
+  }
+
+  // Machine work: while the generator hold runs, the soldier stands on the
+  // control side of the machine, faces it, leans in and puts both hands on the
+  // panel. Released the moment the engine catches so he can step back.
+  _updateUsePose(dt) {
+    const G = this.G, p = G.player;
+    const anim = p && p.anim;
+    if (!anim || typeof anim.setUseTarget !== 'function') return;
+    const seg = SEGMENTS[this.segmentIndex];
+    const id = seg ? seg.id : '';
+    const on = id === 'interaction' && G.mission && !G.mission.generatorOn && this.segmentTime < 3.05;
+    if (on) {
+      const gen = this._generatorEntity();
+      if (gen) {
+        this._usePt.set(gen.x + 0.65, gen.y + 0.95, gen.z);
+        anim.setUseTarget(this._usePt);
+        this._usePrev = true;
+        this._useRelease = 0;
+        return;
+      }
+    }
+    if (this._usePrev) {
+      // Ease out over 0.35 s instead of snapping the arms down.
+      this._useRelease += dt || 0;
+      if (this._useRelease < 0.35) { anim.setUseTarget(this._usePt); return; }
+    }
+    this._usePrev = false;
+    anim.setUseTarget(null);
   }
 
   _applyHoldAim() {
@@ -232,6 +275,8 @@ export class Demo {
     this._rescueCut = false;
     this._survivorAnnounced = false;
     this._bossDeathAnnounced = false;
+    this._grenadeFired = false;
+    this._genOnT = 0;
     this._marketZombie = null;
     this._marketAmmo = null;
     this._marketMedkit = null;
@@ -241,6 +286,10 @@ export class Demo {
     this._camChoiceT = 0;
     this._cineShake = 0;
     this._genFlicker = 0;
+    this._grenadeFired = false;
+    this._genOnT = 0;
+    this._usePrev = false;
+    this._useRelease = 0;
 
     this._applySegmentTod(i);
     this._setupSegment(i);
@@ -360,6 +409,9 @@ export class Demo {
     this._setInventory();
     this._setCameraBase();
     this._setGenWarm(false);
+    if (G.player && G.player.anim && typeof G.player.anim.setUseTarget === 'function') G.player.anim.setUseTarget(null);
+    this._usePrev = false;
+    this._useRelease = 0;
     if (G.gfx) {
       G.gfx.flash = 0;
       G.gfx.hurt = 0;
@@ -637,7 +689,7 @@ export class Demo {
     if (!this._genFloods) {
       this._genFloods = [];
       const mk = (x, y, z) => {
-        const s = new THREE.SpotLight(0xe8f0ff, 0, 26, Math.PI / 3.4, 0.55, 1.4);
+        const s = new THREE.SpotLight(0xdfeaff, 0, 26, Math.PI / 3.4, 0.55, 1.4);
         s.position.set(x, y, z);
         s.target = new THREE.Object3D();
         s.target.position.set(-9, 0.8, -19.5);
@@ -754,7 +806,21 @@ export class Demo {
 
   _setupInteraction() {
     this._setupCommon(4);
-    this._setPlayer(-7.0, -19.5, -Math.PI / 2, { pitch: -0.05, light: true });
+    const G = this.G;
+    const gen = this._generatorEntity();
+    if (gen) {
+      // Control side is +x: the soldier works the panel 0.65 m out from the
+      // machine, facing it, leaning in with both hands on it.
+      const px = gen.x + 0.65, pz = gen.z;
+      const gy = G.physics && typeof G.physics.ground === 'function' ? G.physics.ground(px, pz) : 0;
+      this._setPlayer(px, pz, -Math.PI / 2, { pitch: -0.30, light: true });
+      if (G.player) {
+        G.player.pos.y = gy;
+        if (G.player.rig && G.player.rig.root) G.player.rig.root.position.copy(G.player.pos);
+      }
+    } else {
+      this._setPlayer(-7.0, -19.5, -Math.PI / 2, { pitch: -0.05, light: true });
+    }
     this._setEnvironment(0.6, 0.9, 0.7, 'music_tension');
     if (this.G.mission) {
       this.G.mission.generatorOn = false;
@@ -762,7 +828,6 @@ export class Demo {
       this.G.mission.progress = 0;
     }
     this._setCheckpointLights(false);
-    const gen = this._generatorEntity();
     if (gen) gen.on = false;
     // Warm lamp at the machine so hands, face and the generator are readable
     // during the hold, before the cold floods catch.
@@ -773,6 +838,8 @@ export class Demo {
     if (this.G.gfx && this.G.gfx.hemi) {
       this.G.gfx.hemi.intensity = Math.max(this.G.gfx.hemi.intensity, 1.1);
     }
+    // The first frame of the segment is already the hold, not a walk-up.
+    this._updateUsePose(0);
   }
 
   _setupBoss() {
@@ -844,10 +911,10 @@ export class Demo {
     bot.setWeapon('rifle');
     bot.setLight(false);
     yield* bot.fight({ duration: 5.8, leash: { x: 0, z: 22, r: 3 } });
-    const g = this._streetCluster();
-    if (g && this.G.inventory && this.G.inventory.grenades > 0) {
-      yield* bot.throwGrenade(() => g);
-    }
+    // The grenade is thrown on a fixed cue (segment t = 6.55) so the blast
+    // lands at t = 8.2, inside the wide shot, instead of drifting with the
+    // bot's fight timer.
+    yield* bot.waitUntil(() => this._grenadeFired, 1.6);
     // Second wave: the grenade cluster, spawned after the rifle burst so it
     // is still alive when the grenade goes off.
     const walkers2 = [
@@ -903,6 +970,111 @@ export class Demo {
     yield* bot.fight({ duration: 8, boss: true, leash: { x: 0, z: -52, r: 14 } });
   }
 
+  // Bus exclusion volume. The bus sits at the west kerb; a candidate camera
+  // inside it (or within 3 m of its axis) is never used.
+  _findBus() {
+    if (this._bus) return this._bus;
+    const ents = this.G.props && this.G.props.ents;
+    if (!ents) return null;
+    for (let i = 0; i < ents.length; i++) {
+      const e = ents[i];
+      if (!e) continue;
+      const m = e.model || e.kind || '';
+      if (!/bus|coach/i.test(m)) continue;
+      this._bus = e;
+      this._busR = Math.max(2.2, Math.min(6, e.radius || e.half || 3));
+      return e;
+    }
+    return null;
+  }
+
+  _busClear(c) {
+    const b = this._findBus();
+    if (!b) return true;
+    const dx = c.x - b.x, dz = c.z - b.z;
+    return Math.hypot(dx, dz) >= this._busR + 3.0;
+  }
+
+  // Count living enemies visible from a candidate camera: physics.raycast from
+  // the camera to each live zombie's chest, blocked by world geometry only.
+  _visibleEnemies(c, outList) {
+    const G = this.G, Z = G.zombies, phys = G.physics;
+    let n = 0;
+    if (!Z || !Z.list) return 0;
+    for (let i = 0; i < Z.list.length; i++) {
+      const z = Z.list[i];
+      if (!z || z.dead || z.hp <= 0 || !z.pos) continue;
+      const tx = z.pos.x, ty = z.pos.y + 1.0, tz = z.pos.z;
+      const dx = tx - c.x, dy = ty - c.y, dz = tz - c.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.5) continue;
+      if (phys && typeof phys.raycast === 'function') {
+        const h = phys.raycast(c.x, c.y, c.z, dx / len, dy / len, dz / len, len, { sight: true });
+        if (h && h.t < len - 0.35) continue;
+      }
+      if (outList && n < outList.length) outList[n].set(tx, ty, tz);
+      n++;
+    }
+    return n;
+  }
+
+  // Pick the wide-shot side: free line to the player and to >= 2 living
+  // enemies, outside the bus. Scores ten candidates around the player and
+  // keeps the best; the choice is held for the shot so it does not jitter.
+  _streetWide(pl, outPos, outLook) {
+    const p = pl.pos;
+    const yaw = pl.aimYaw;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    const C = this._busCands;
+    const R = 6.2;
+    C[0].set(p.x + rx * R, p.y + 2.2, p.z + rz * R);
+    C[1].set(p.x - rx * R, p.y + 2.2, p.z - rz * R);
+    C[2].set(p.x + rx * R * 0.7 + fx * R * 0.7, p.y + 2.2, p.z + rz * R * 0.7 + fz * R * 0.7);
+    C[3].set(p.x - rx * R * 0.7 + fx * R * 0.7, p.y + 2.2, p.z - rz * R * 0.7 + fz * R * 0.7);
+    C[4].set(p.x + rx * R * 0.7 - fx * R * 0.7, p.y + 2.2, p.z + rz * R * 0.7 - fz * R * 0.7);
+    C[5].set(p.x - rx * R * 0.7 - fx * R * 0.7, p.y + 2.2, p.z - rz * R * 0.7 - fz * R * 0.7);
+    C[6].set(p.x + fx * R, p.y + 2.4, p.z + fz * R);
+    C[7].set(p.x - fx * R, p.y + 2.4, p.z - fz * R);
+    C[8].set(p.x + rx * R * 0.45 + fx * R * 0.9, p.y + 2.3, p.z + rz * R * 0.45 + fz * R * 0.9);
+    C[9].set(p.x - rx * R * 0.45 + fx * R * 0.9, p.y + 2.3, p.z - rz * R * 0.45 + fz * R * 0.9);
+    const chest = this._busPts[0].set(p.x, p.y + 1.35, p.z);
+    let best = -1, bestScore = -1;
+    for (let i = 0; i < 10; i++) {
+      const c = C[i];
+      if (!this._busClear(c)) continue;
+      if (!this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.25)) continue;
+      const n = this._visibleEnemies(c, null);
+      if (n < 2) continue;
+      const dx = c.x - p.x, dz = c.z - p.z;
+      const side = Math.abs(dx * rx + dz * rz) / (Math.hypot(dx, dz) || 1);
+      const score = n * 10 + side * 4;
+      if (score > bestScore) { bestScore = score; best = i; }
+    }
+    if (best < 0) {
+      // Fallback: the pure right side, pushed out of the bus if needed.
+      best = this._busClear(C[0]) ? 0 : 1;
+    }
+    this._busSide = (best === 0 || best === 2 || best === 4 || best === 8) ? 1 : -1;
+    outPos.copy(C[best]);
+    // Look at the centroid of the visible group so the blast lands in the
+    // middle third of the frame.
+    const n = this._visibleEnemies(outPos, this._busPts);
+    if (n >= 1) {
+      let sx = 0, sy = 0, sz = 0, cnt = 0;
+      for (let i = 1; i < this._busPts.length; i++) {
+        const v = this._busPts[i];
+        if (!isFinite(v.x + v.y + v.z)) continue;
+        sx += v.x; sy += v.y; sz += v.z; cnt++;
+      }
+      if (cnt > 0) {
+        outLook.set(sx / cnt, sy / cnt - 0.15, sz / cnt);
+        return;
+      }
+    }
+    outLook.set(p.x + fx * 5, p.y + 1.1, p.z + fz * 5);
+  }
+
   _streetCluster() {
     const G = this.G, Z = G.zombies, p = G.player;
     const out = this._clusterPt;
@@ -955,12 +1127,24 @@ export class Demo {
         if (G.hud) G.hud.banner('SURVIVOR SECURED', 'Maya Torres is safe', 2.5);
         if (G.audio) G.audio.play('civ_thanks', { x: maya.pos.x, y: maya.pos.y + 1.2, z: maya.pos.z, vol: 0.8 });
       }
+    } else if (id === 'street_fight') {
+      // Fixed grenade cue: the throw starts at 6.55 s and the 1.65 s fuse puts
+      // the blast at 8.2 s, dead centre of the wide shot.
+      if (t >= this._grenadeCueT && !this._grenadeFired) {
+        this._grenadeFired = true;
+        const g = this._streetCluster();
+        if (g && G.inventory && G.inventory.grenades > 0 && this.bot && typeof this.bot.throwGrenade === 'function') {
+          const it = this.bot.throwGrenade(() => g);
+          if (it && typeof it.next === 'function') { try { it.next(); } catch (e) { /* bot optional */ } }
+        }
+      }
     } else if (id === 'interaction') {
       this._cue('spark1', t > 0.9, () => this._sparks(-9, 1.0, -19.5, 10));
       this._cue('spark2', t > 1.6, () => this._sparks(-9, 1.1, -19.5, 12));
       this._cue('spark3', t > 2.3, () => this._sparks(-9, 1.0, -19.5, 14));
       if (G.mission && G.mission.generatorOn && !this._cueFlags.genOn) {
         this._cueFlags.genOn = 1;
+        this._genOnT = t;
         this._setCheckpointLights(true);
         this._setGenWarm(false);
         this._genFlicker = 0.5;
@@ -1105,7 +1289,7 @@ export class Demo {
     if (this._carryFill) return this._carryFill;
     const G = this.G;
     if (!G.scene) return null;
-    const s = new THREE.SpotLight(0xffd2a0, 0, 16, Math.PI / 3.0, 0.9, 1.5);
+      const s = new THREE.SpotLight(0xffd2a0, 0, 18, Math.PI / 2.2, 1.0, 1.2);
     s.castShadow = false;
     s.visible = false;
     s.target = new THREE.Object3D();
@@ -1539,20 +1723,22 @@ export class Demo {
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
       if (t < 3.5) {
         key = 'street:ots'; blend = 0.2; fov = 55;
-        pos.set(p.x - fx * 2.3 + rx * 0.55, p.y + 1.62, p.z - fz * 2.3 + rz * 0.55);
+        // 0.5 m further back and 0.25 m further out: the pack no longer
+        // fills 40 % of the frame.
+        pos.set(p.x - fx * 2.8 + rx * 0.80, p.y + 1.62, p.z - fz * 2.8 + rz * 0.80);
         look.set(p.x + fx * 8, p.y + 1.30, p.z + fz * 8);
       } else if (t < 6.0) {
         key = 'street:aim'; blend = 0.35; fov = 45;
-        pos.set(p.x - fx * 1.5 + rx * 0.42, p.y + 1.55, p.z - fz * 1.5 + rz * 0.42);
+        pos.set(p.x - fx * 2.0 + rx * 0.67, p.y + 1.55, p.z - fz * 2.0 + rz * 0.67);
         look.set(p.x + fx * 12, p.y + 1.35, p.z + fz * 12);
       } else if (t < 8.6) {
-        // Side-wide: the grenade goes off in the middle of the group.
+        // Side-wide: the side is chosen by free view to the player AND at
+        // least two living enemies, and never from inside the bus.
         key = 'street:wide'; blend = 1; fov = 58;
-        pos.set(p.x + rx * 5.5 - fx * 1.0, p.y + 2.2, p.z + rz * 5.5 - fz * 1.0);
-        look.set(p.x + fx * 5, p.y + 1.1, p.z + fz * 5);
+        this._streetWide(pl, pos, look);
       } else {
         key = 'street:ots2'; blend = 0.25; fov = 55;
-        pos.set(p.x - fx * 2.4 + rx * 0.6, p.y + 1.65, p.z - fz * 2.4 + rz * 0.6);
+        pos.set(p.x - fx * 2.9 + rx * 0.85, p.y + 1.65, p.z - fz * 2.9 + rz * 0.85);
         look.set(p.x + fx * 9, p.y + 1.30, p.z + fz * 9);
       }
     } else if (id === 'rescue') {
@@ -1603,6 +1789,16 @@ export class Demo {
       key = 'gen'; blend = 1; fov = lerp(50, 56, u);
       pos.set(lerp(-9.6, -6.2, u), lerp(1.45, 2.1, u), lerp(-17.0, -14.6, u));
       look.set(lerp(-8.0, -9.0, u), lerp(1.1, 1.2, u), -19.5);
+      // After the generator catches he steps back off the panel and looks up
+      // at the floods.
+      if (G.mission && G.mission.generatorOn) {
+        const k = smoothstep(0.0, 0.7, t - this._genOnT);
+        if (k > 0) {
+          pos.x = lerp(pos.x, -5.4, k * 0.8);
+          pos.y = lerp(pos.y, 2.3, k * 0.8);
+          look.set(lerp(look.x, -9.0, k), lerp(look.y, 3.4, k), -19.5);
+        }
+      }
     } else if (id === 'boss') {
       const b = G.boss;
       // Never alias the boss's live position vector: look.copy(bp) followed by
@@ -1647,6 +1843,9 @@ export class Demo {
       }
     }
 
+    // The wide shot is re-solved after the world has moved so the enemy count
+    // and the bus exclusion use this frame's positions.
+    if (id === 'street_fight' && t >= 6.0 && t < 8.6) this._streetWide(pl, pos, look);
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
     this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0);
@@ -1677,10 +1876,11 @@ export class Demo {
       if (cf) {
         cf.visible = true;
         cf.position.copy(this._cine.pos);
-        cf.position.y += 0.4;
+        cf.position.y += 0.9;
         const mp = this._maya && this._maya.pos ? this._maya.pos : p;
         cf.target.position.set((p.x + mp.x) * 0.5, p.y + 1.0, (p.z + mp.z) * 0.5);
-        cf.intensity = 55;
+        // 30 % of the old 55: the sunset key already carries the pair.
+        cf.intensity = 16.5;
       }
     } else if (this._carryFill) {
       this._carryFill.visible = false;

@@ -29,7 +29,7 @@ const _tmpV = new THREE.Vector3();
 const DEFS = {
   rifle: {
     id: 'rifle', name: 'Rifle', auto: true, rpm: 750, dmg: 34, magSize: 30,
-    reserveStart: 120, reserveMax: 240, spreadHip: 2.6, spreadAim: 0.35,
+    reserveStart: 180, reserveMax: 240, spreadHip: 2.6, spreadAim: 0.35,
     reloadTactical: 2.3, reloadEmpty: 2.9, range: 220, falloffStart: 45, falloffMin: 0.6,
     recoilPitch: 0.9, recoilYaw: 0.25, bloomPerShot: 0.10, bloomPerShotAim: 0.10,
     bloomMax: 2.4, bloomMaxAim: 0.65, bloomRecover: 6.0, bloomRecoverAim: 6.0,
@@ -171,6 +171,16 @@ export class Weapons {
     }
   }
 
+  // Player asked for a slot that has no weapon yet.  Dry click + a short
+  // message so the UI can show "No shotgun yet" etc.
+  _denySlot(i) {
+    const G = this.G, p = G.player;
+    const s = this.slots[i];
+    const name = s && s.name ? s.name : 'weapon';
+    G.audio.play('empty', { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z, vol: 0.4 });
+    G.events.emit('message', { text: 'No ' + name.toLowerCase() + ' yet', sub: '', time: 1.6 });
+  }
+
   addAmmo(type, n) {
     n = n | 0;
     if (n <= 0) return 0;
@@ -261,15 +271,29 @@ export class Weapons {
       if (this._wheelCd <= 0) { this.wheel(intent.wheel); this._wheelCd = 0.18; }
     } else this._wheelCd = 0;
 
-    const sw = intent.switch;
+    // Direct slot selection.  `intent.switch` (number or boolean) is the
+    // legacy spelling; `intent.slot` is the one Input publishes (-1 when
+    // nothing was pressed, 0..2 for a digit key).  Both go through the same
+    // edge check so holding the key does not re-trigger.
+    let sw = intent.switch;
+    if ((sw === undefined || sw === null) && typeof intent.slot === 'number' && intent.slot >= 0) {
+      sw = intent.slot | 0;
+    }
     if (sw !== undefined && sw !== null) {
       if (typeof sw === 'number') {
-        if (sw !== this._switchPrev) { this.switchTo(sw | 0); this._switchPrev = sw; }
+        const idx = sw | 0;
+        if (idx !== this._switchPrev) {
+          this._switchPrev = idx;
+          if (idx >= 0 && idx < this.slots.length) {
+            if (this.slots[idx].owned) this.switchTo(idx);
+            else this._denySlot(idx);
+          }
+        }
       } else if (sw && !this._switchPrev) this.wheel(1);
-      this._switchPrev = sw;
+      else if (!sw) this._switchPrev = null;
     } else this._switchPrev = null;
 
-    // reload
+    // reload — level field, edge-triggered internally.
     const rl = !!intent.reload;
     if (rl && !this._reloadPrev) this.startReload();
     this._reloadPrev = rl;
@@ -277,9 +301,10 @@ export class Weapons {
     // grenade cook / throw
     this._updateGrenade(dt, intent);
 
-    // fire
-    const wantFire = !!intent.fire;
-    const edge = wantFire && !this._firePrev;
+    // fire — `fire` is the level, `firePressed` is the one-shot edge.  The
+    // semi-auto weapons need the edge; the rifle only needs the level.
+    const wantFire = !!intent.fire || !!intent.firePressed;
+    const edge = !!intent.firePressed || (wantFire && !this._firePrev);
     this._firePrev = wantFire;
     if (wantFire) this._tryFire(edge);
 
@@ -620,6 +645,10 @@ export class Weapons {
       if (this.grenadeCook >= 0.7 || release) this._throwGrenade();
     }
   }
+
+  // Exposed so the player can forward the one-shot `grenade` edge flag
+  // without double-cooking when the level field is also held.
+  grenadeEdge() { this.grenade(); }
 
   _throwGrenade() {
     const G = this.G, inv = G.inventory, p = G.player;

@@ -84,6 +84,12 @@ let frameTimes = [];
 let adaptT = 0;
 let hadLock = false;
 let demoStarting = null;
+// Real time (ms) at which the play/pause state last flipped.  Esc leaves
+// pointer lock, which pauses through pointerlockchange; the very same key
+// press must not immediately resume, so pausePressed is ignored for a short
+// window after any state change.
+let stateChangeMs = -1e9;
+const PAUSE_GUARD_MS = 250;
 const _logged = new Set();
 
 // ---------------------------------------------------------------------------
@@ -94,6 +100,12 @@ let _stageName = '';
 let _stageStart = 0;
 function nowMs() {
   return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+}
+function markStateChange() {
+  stateChangeMs = nowMs();
+}
+function pauseGuardElapsed() {
+  return (nowMs() - stateChangeMs) >= PAUSE_GUARD_MS;
 }
 function stage(name) {
   const t = nowMs();
@@ -504,11 +516,11 @@ async function boot() {
   });
   G.events.on('playerDeath', function () {
     G._deathT = 0; G._deathMenuShown = false; G._deathCause = 'Killed in action';
-    if (G.state !== 'dead') G.state = 'dead';
+    if (G.state !== 'dead') { G.state = 'dead'; markStateChange(); }
   });
   G.events.on('win', function () {
     G._winT = 0; G._winMenuShown = false; G._victoryStats = computeVictoryStats();
-    if (G.state !== 'won') G.state = 'won';
+    if (G.state !== 'won') { G.state = 'won'; markStateChange(); }
   });
   G.events.on('bossDeath', function () { G.timeScale = 0.25; G._slowT = 3.0; });
 
@@ -620,6 +632,17 @@ function step(rawDt) {
   else intent = G.input.sample(dt);
   G.intent = intent;
   const st = G.state;
+  /* Pause is a UI-level action, so it is handled here -- after the intent has
+     been sampled from the real input layer (never from the bot or the demo)
+     and before any system is ticked.  While paused the world is not stepped,
+     but the input is still sampled every frame so Esc / P can resume. */
+  if (st === 'play' || st === 'paused') {
+    if (intent && intent.pausePressed && pauseGuardElapsed()) {
+      if (st === 'play') pauseGame();
+      else resumeFromPause();
+      return;
+    }
+  }
   if (st === 'play') {
     G.player.update(dt, intent);
     G.weapons.update(dt, intent);
@@ -678,8 +701,13 @@ function step(rawDt) {
       try { G.menus.showVictory(G._victoryStats || {}); } catch (e) { /* ignore */ }
       G.input.exitLock();
     }
+  } else if (st === 'paused') {
+    /* Nothing in the world advances while paused, but the input must keep
+       being sampled (it is, above) and the pause screen needs its own tick so
+       its buttons / settings stay live. */
+    safe('hud', function () { G.hud.update(dt); });
+    if (G.menus && typeof G.menus.update === 'function') safe('menus', function () { G.menus.update(dt); });
   }
-  // paused: nothing advances
 }
 
 function render() {
@@ -761,6 +789,7 @@ function revivePlayer() {
 function startMission() {
   if (!G) return;
   G.state = 'play';
+  markStateChange();
   G._deathT = 0; G._deathMenuShown = false; G._winT = 0; G._winMenuShown = false;
   G.timeScale = 1;
   if (G.menus) G.menus.hide();
@@ -774,14 +803,30 @@ function startMission() {
 function resumeGame() {
   if (!G || G.state !== 'paused') return;
   G.state = 'play';
+  markStateChange();
   if (G.menus) G.menus.hide();
   if (G.audio) G.audio.resume();
   if (!manual && G.input) G.input.requestLock();
 }
 
+// Esc / P while the pause screen (or one of its sub-screens) is up.  On a
+// sub-screen the press goes back to the pause screen instead of resuming.
+function resumeFromPause() {
+  if (!G || G.state !== 'paused') return;
+  const m = G.menus;
+  if (m && m.isSubScreen && m.isSubScreen()) {
+    if (typeof m.closeSubScreen === 'function') m.closeSubScreen();
+    else if (typeof m.showPause === 'function') m.showPause();
+    markStateChange();
+    return;
+  }
+  resumeGame();
+}
+
 function pauseGame() {
   if (!G || G.state !== 'play') return;
   G.state = 'paused';
+  markStateChange();
   if (G.menus) G.menus.showPause();
   if (G.input) G.input.exitLock();
 }
@@ -791,6 +836,7 @@ function restartCheckpoint() {
   if (G.mission) G.mission.restart();
   revivePlayer();
   G.state = 'play';
+  markStateChange();
   G._deathT = 0; G._deathMenuShown = false; G._winT = 0; G._winMenuShown = false;
   G.timeScale = 1;
   if (G.menus) G.menus.hide();
@@ -804,6 +850,7 @@ function restartFull() {
   if (G.mission) G.mission.stageJump(0);
   revivePlayer();
   G.state = 'play';
+  markStateChange();
   G._deathT = 0; G._deathMenuShown = false; G._winT = 0; G._winMenuShown = false;
   G.timeScale = 1;
   if (G.menus) G.menus.hide();
@@ -815,6 +862,7 @@ function restartFull() {
 function quitToTitle() {
   if (!G) return;
   G.state = 'menu';
+  markStateChange();
   G.timeScale = 1;
   if (G.camCtl) G.camCtl.setMode('menu');
   if (G.menus) G.menus.showTitle();
@@ -853,6 +901,7 @@ async function startDemo() {
         if (G.camCtl) G.camCtl.setMode('follow');
         const d = new Demo(G);
         G.demo = d;
+        markStateChange();
         if (typeof d.start === 'function') d.start();
         if (!manual) startLoop();
         return d;
@@ -951,4 +1000,10 @@ boot().catch(fail);
       (revivePlayer) on checkpoint restart instead of relying on restore.
    6. gfx/materials.js WorldMaterials has no .metal; dressing.js already falls
       back to .cable, so no alias is required.
+   7. Pause is a UI action, not a world action: step() handles intent.pausePressed
+      after sampling the real input (never the bot / demo intent) and before any
+      system is ticked.  While paused the world is skipped but the input is still
+      sampled, so Esc / P resumes.  pauseGuardElapsed() (250 ms of real time after
+      any state change) stops the Esc that leaves pointer lock -- which pauses via
+      pointerlockchange -- from instantly resuming on the same press.
 */

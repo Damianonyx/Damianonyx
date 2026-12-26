@@ -161,16 +161,22 @@ export class Pickups {
     const x = z.pos.x, zz = z.pos.z;
     const y = G.physics.ground(x, zz);
     const w = G.weapons;
+    // The rifle is the default weapon: its reserve is what the run lives on,
+    // so it is the one that must never dry up.  Below 90 reserve rounds a
+    // magazine lands 30 % of the time; below 30 it lands every time.
+    const rifleReserve = w ? w.slots[0].reserve : 999;
     const rifleAmmo = w ? (w.slots[0].mag + w.slots[0].reserve) : 999;
     const shellAmmo = w ? (w.slots[1].mag + w.slots[1].reserve) : 999;
     const lowHp = p && p.hp < 45;
     const r = G.rng.next();
     let type = null, n = 0;
     if (lowHp && r < 0.14) { type = 'medkit'; n = 1; }
-    else if (w && w.slots[1].owned && shellAmmo < 14 && r < 0.30) { type = 'ammo_shell'; n = 6; }
-    else if (rifleAmmo < 70 && r < 0.55) { type = 'ammo_rifle'; n = 30; }
-    else if (r < 0.68) { type = 'ammo_pistol'; n = 24; }
-    else if (r < 0.72) { type = 'grenade'; n = 1; }
+    else if (rifleReserve < 30) { type = 'ammo_rifle'; n = 30; }
+    else if (rifleReserve < 90 && r < 0.30) { type = 'ammo_rifle'; n = 30; }
+    else if (w && w.slots[1].owned && shellAmmo < 14 && r < 0.45) { type = 'ammo_shell'; n = 6; }
+    else if (rifleAmmo < 70 && r < 0.62) { type = 'ammo_rifle'; n = 30; }
+    else if (r < 0.74) { type = 'ammo_pistol'; n = 24; }
+    else if (r < 0.78) { type = 'grenade'; n = 1; }
     if (!type) return;
     this._spawn(type,
       x + G.rng.range(-0.4, 0.4), y,

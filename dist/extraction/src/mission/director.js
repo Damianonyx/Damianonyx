@@ -24,6 +24,18 @@ const BOSS_ADD_FIRST = 8;      // s after the intro ends
 const BOSS_ADD_RESPAWN = 9;    // s after an add dies
 const BOSS_ADD_MIN_DIST = 18;  // m from the player
 
+// Stage changes are a hard reset of the field: everything farther than this
+// from the player is culled so a stage's alive cap counts what is actually
+// around the player, not the whole map.
+const STAGE_CULL_DIST = 45;
+// The first wave of a stage never lands before this, so the player gets a
+// beat to read the new area.
+const STAGE_FIRST_WAVE = 8;
+// A wave may not start unless the alive cap has room for the whole wave.
+const WAVE_CAP_SLACK = 1.0;
+// Absolute ceiling on living infected, independent of the stage plan.
+const HARD_ALIVE_CAP = 16;
+
 // ---------------------------------------------------------------------------
 // Wave pacing.  Each stage is a finite budget of infected, delivered in
 // waves, with 10-14 s of quiet between them.  When the budget is spent the
@@ -106,7 +118,7 @@ export class Director {
     // Wave pacing state.
     this.waveIndex = 0;        // next wave of STAGE_PLAN[stage] to deliver
     this.stageSpawned = 0;     // infected delivered this stage
-    this.waveT = 0;            // time until the next wave
+    this.waveT = STAGE_FIRST_WAVE; // time until the next wave
     this.stragglerT = 0;       // time until the next lone straggler
     this.plan = null;          // cached STAGE_PLAN[stage]
     // Boss-arena add clock.
@@ -120,16 +132,32 @@ export class Director {
     this._off.push(G.events.on('zombieDeath', (d) => this._onZombieDeath(d)));
     this._off.push(G.events.on('playerHurt', (d) => { this.recentDamage = Math.min(3, this.recentDamage + (d.dmg || 0) * 0.02); }));
     this._off.push(G.events.on('shot', () => { this.recentDamage = Math.min(3, this.recentDamage + 0.05); }));
+    this._off.push(G.events.on('stage', (d) => this._onStageEvent(d)));
     this._applyPlan(0);
   }
 
   setStage(stage) {
+    const G = this.G, p = G.player;
     this.stage = stage;
     this.difficulty = clamp(stage * 0.18, 0, 1);
-    this._applyPlan(stage);
-    this.phaseT = 8;
+    // A stage change is a new fight: drop every wave already in flight, every
+    // goal the old stage was driving, and the damage windows.
+    this.waves.length = 0;
     this.dmgLog.length = 0;
     this.bossDmgLog.length = 0;
+    this.bossAdds.length = 0;
+    this.bossIntro = true;
+    this.bossAddT = 0;
+    this._applyPlan(stage);
+    this.phase = 'build';
+    this.phaseT = 8;
+    // The first wave of a stage never lands before STAGE_FIRST_WAVE seconds.
+    this.waveT = STAGE_FIRST_WAVE;
+    this.stragglerT = 0;
+    // Cull everything that is not part of this stage's fight.  The alive cap
+    // is a cap on the whole field, so leftovers from the previous stage would
+    // otherwise eat it before the first wave is even delivered.
+    if (p) this._cullFar(p.pos.x, p.pos.z, STAGE_CULL_DIST);
     if (stage === 5) {
       // Boss arena: two small adds at most, and nothing before the intro ends.
       this.aliveBudget = BOSS_ADD_MAX;
@@ -140,12 +168,50 @@ export class Director {
     }
   }
 
+  // Remove every infected farther than r from (x, z).  Called on a stage
+  // change so the new stage's alive budget is not spent on corpses of the
+  // old one.
+  _cullFar(x, z, r) {
+    const G = this.G, Z = G.zombies;
+    if (!Z || !Z.list || !Array.isArray(Z.list)) return 0;
+    const r2 = r * r;
+    let n = 0;
+    for (let i = Z.list.length - 1; i >= 0; i--) {
+      const zz = Z.list[i];
+      if (!zz || !zz.pos) { Z.list.splice(i, 1); continue; }
+      const dx = zz.pos.x - x, dz = zz.pos.z - z;
+      if (dx * dx + dz * dz <= r2) continue;
+      if (zz.rig && typeof Z._releaseRig === 'function') Z._releaseRig(zz.rig);
+      else if (zz.rig && typeof zz.rig.dispose === 'function') zz.rig.dispose();
+      Z.list.splice(i, 1);
+      n++;
+    }
+    if (Z.ragdolls && Z.ragdolls.length) {
+      for (let i = 0; i < Z.ragdolls.length; i++) {
+        const rr = Z.ragdolls[i];
+        if (rr && rr.rig && typeof Z._releaseRig === 'function') Z._releaseRig(rr.rig);
+      }
+      Z.ragdolls.length = 0;
+    }
+    if (Z.acid) Z.acid.length = 0;
+    if (Z.acidPools) Z.acidPools.length = 0;
+    return n;
+  }
+
+  // mission.js emits 'stage' when it changes stage; keep the field in sync
+  // even when the change does not go through setStage() directly.
+  _onStageEvent(d) {
+    const id = d && typeof d.id === 'number' ? d.id : (d && typeof d.stage === 'number' ? d.stage : -1);
+    if (id < 0 || id === this.stage) return;
+    this.setStage(id);
+  }
+
   // Bind the pacing table for a stage and reset its delivery counters.
   _applyPlan(stage) {
     this.plan = STAGE_PLAN[clamp(stage, 0, STAGE_PLAN.length - 1)] || null;
     this.waveIndex = 0;
     this.stageSpawned = 0;
-    this.waveT = 0;
+    this.waveT = STAGE_FIRST_WAVE;
     this.stragglerT = 0;
     if (!this.plan) {
       // Boss arena: the add clock owns everything.
@@ -180,27 +246,28 @@ export class Director {
     if (this.waveT > 0) return false;
     const wave = plan.waves[this.waveIndex];
     if (!wave) return false;
-    // Never start a wave that would blow the alive cap; wait for the field
-    // to thin out instead.
-    if (this._countAdds() >= plan.alive) { this.waveT = 1.0; return false; }
-    const comp = [];
+    // The alive cap counts every living infected in the area, including the
+    // pre-placed dormant ones and anything left over from the previous stage.
+    const alive = this._countAlive();
+    if (alive >= plan.alive) { this.waveT = WAVE_CAP_SLACK; return false; }
     let n = 0;
-    for (let i = 0; i < wave.length; i++) {
-      const t = wave[i][0], c = wave[i][1];
-      comp.push({ type: t, n: c });
-      n += c;
-    }
+    for (let i = 0; i < wave.length; i++) n += wave[i][1];
+    // Never start a wave the field cannot hold: wait for it to thin out.
+    if (alive + n > plan.alive) { this.waveT = WAVE_CAP_SLACK; return false; }
     // Trim the wave to the remaining budget.
     let left = this._budgetLeft();
+    let comp = [];
     if (left < n) {
-      let trimmed = [];
-      for (let i = 0; i < comp.length && left > 0; i++) {
-        const take = Math.min(comp[i].n, left);
-        if (take > 0) { trimmed.push({ type: comp[i].type, n: take }); left -= take; }
+      const trimmed = [];
+      for (let i = 0; i < wave.length && left > 0; i++) {
+        const take = Math.min(wave[i][1], left);
+        if (take > 0) { trimmed.push({ type: wave[i][0], n: take }); left -= take; }
       }
       comp = trimmed;
       n = 0;
       for (let i = 0; i < comp.length; i++) n += comp[i].n;
+    } else {
+      for (let i = 0; i < wave.length; i++) comp.push({ type: wave[i][0], n: wave[i][1] });
     }
     if (n <= 0) { this.waveIndex++; return false; }
     this.spawnWave('stage' + this.stage + 'w' + this.waveIndex, comp, this._waveZones(), 1.2);
@@ -229,7 +296,7 @@ export class Director {
     this.stragglerT -= dt;
     if (this.stragglerT > 0) return;
     this.stragglerT = STRAGGLER_EVERY;
-    if (this._countAdds() >= STRAGGLER_MAX_ALIVE) return;
+    if (this._countAlive() >= STRAGGLER_MAX_ALIVE) return;
     this.trySpawn();
   }
 
@@ -297,7 +364,7 @@ export class Director {
     if (this.bossIntro) return;
     this.bossAddT -= dt;
     if (this.bossAddT > 0) return;
-    if (this._countAdds() >= BOSS_ADD_MAX) { this.bossAddT = 1.0; return; }
+    if (this._countAlive() >= BOSS_ADD_MAX) { this.bossAddT = 1.0; return; }
     if (this._spawnBossAdd()) this.bossAddT = BOSS_ADD_RESPAWN;
     else this.bossAddT = 1.5;
   }
@@ -361,11 +428,10 @@ export class Director {
       this.phase = 'build'; this.phaseT = 14 + G.rng.range(0, 14);
     }
 
-    let attackers = 0, alive = 0;
+    let attackers = 0;
     for (let i = 0; i < list.length; i++) {
       const z = list[i];
       if (!z || z.state === 'dead' || z.state === 'dormant') continue;
-      alive++;
       if (z.state === 'chase' || z.state === 'attack' || z.state === 'stagger') {
         const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
         if (dx * dx + dz * dz < 1600) attackers++;
@@ -375,6 +441,10 @@ export class Director {
     // Attacker cap per stage: 2 in stages 0-2, 3 later.
     this.maxTokens = MAX_ATTACKERS[clamp(this.stage, 0, MAX_ATTACKERS.length - 1)] || 2;
     if (this.stage === 5) this.aliveBudget = Math.min(this.aliveBudget, BOSS_ADD_MAX);
+    // The alive cap is global: it counts dormant and idle infected too, and
+    // it is never allowed to exceed the hard ceiling.
+    const alive = this._countAlive();
+    const cap = Math.min(this.aliveBudget, HARD_ALIVE_CAP);
 
     this.updateWaves(dt);
     this._tickWaves(dt);
@@ -392,7 +462,7 @@ export class Director {
       if (this.stage !== 5) {
         // Waves own the field: the generic timer only tops up the endless
         // stage 6, and only while the alive cap has room.
-        if (this.stage === 6 && alive < this.aliveBudget && attackers < this.maxTokens) this.trySpawn();
+        if (this.stage === 6 && alive < cap && attackers < this.maxTokens) this.trySpawn();
       }
     }
 
@@ -479,6 +549,7 @@ export class Director {
 
   trySpawn() {
     const G = this.G;
+    if (this._countAlive() >= Math.min(this.aliveBudget, HARD_ALIVE_CAP)) return;
     const zones = this.pickZones();
     for (let attempt = 0; attempt < 6; attempt++) {
       if (!zones.length) return;
@@ -495,6 +566,7 @@ export class Director {
   spawnAtZones(type, zones) {
     const G = this.G;
     if (!zones || !zones.length) return null;
+    if (this._countAlive() >= Math.min(this.aliveBudget, HARD_ALIVE_CAP)) return null;
     for (let attempt = 0; attempt < 8; attempt++) {
       const zone = zones[G.rng.int(0, zones.length - 1)];
       const pts = G.level.spawns[zone];
@@ -561,11 +633,17 @@ export class Director {
     const G = this.G;
     const z = d && d.z;
     if (!z) return;
+    // Need-based drops: the rifle is the default weapon, so it is the one
+    // that must never dry up.  Below 90 reserve rounds a magazine lands 30 %
+    // of the time; below 30 it lands every time.
+    const w = G.weapons;
+    const rifleReserve = w && w.slots && w.slots[0] ? w.slots[0].reserve : 999;
     const r = G.rng.next();
     let type = null;
-    if (r < 0.06) type = 'medkit';
-    else if (r < 0.16) type = 'ammo_rifle';
-    else if (r < 0.22) type = 'ammo_shell';
+    if (rifleReserve < 30) type = 'ammo_rifle';
+    else if (rifleReserve < 90 && r < 0.30) type = 'ammo_rifle';
+    else if (r < 0.36) type = 'medkit';
+    else if (r < 0.46) type = 'ammo_shell';
     if (type) this.drop(type, z.pos.x, z.pos.z);
   }
 
@@ -615,6 +693,8 @@ export class Director {
 
   restore(s) {
     if (!s) return;
+    this.waves.length = 0;
+    this.bossAdds.length = 0;
     this.intensity = s.intensity; this.phase = s.phase; this.phaseT = s.phaseT;
     this.tokens = s.tokens; this.maxTokens = s.maxTokens; this.aliveBudget = s.aliveBudget;
     this.spawnTimer = s.spawnTimer; this.recentDamage = s.recentDamage; this.recentKills = s.recentKills;
@@ -622,10 +702,6 @@ export class Director {
     this.dormantSpawned = s.dormantSpawned;
     this.waves = s.waves.map((w) => ({ id: w.id, comp: w.comp.map((c) => [c.type, c.n]), zones: w.zones.slice(), over: w.over, t: w.t, spawned: w.spawned, total: w.total, list: w.list.slice() }));
     this.stats.kills = s.stats.kills; this.stats.spawned = s.stats.spawned; this.stats.waves = s.stats.waves;
-    this.waveIndex = s.waveIndex || 0;
-    this.stageSpawned = s.stageSpawned || 0;
-    this.waveT = s.waveT || 0;
-    this.stragglerT = s.stragglerT || 0;
     this._applyPlan(this.stage);
     this.waveIndex = s.waveIndex || 0;
     this.stageSpawned = s.stageSpawned || 0;
@@ -642,5 +718,7 @@ export class Director {
     this.stats.kills = 0; this.stats.spawned = 0; this.stats.waves = 0;
     this.bossIntro = true; this.bossAddT = 0; this.bossAdds.length = 0;
     this._applyPlan(this.stage);
+    this.waveT = STAGE_FIRST_WAVE;
+    this.stragglerT = 0;
   }
 }

@@ -158,9 +158,14 @@ export class Bot {
     this._bossActive = null;
     this._bossActiveT = 0;
     this._bossDodgeCd = 0;
+    // Boarding the extraction helicopter: latched when the heli lands so the
+    // bot stops fighting and walks straight to the door.
+    this._boardGoal = null;
+    this._boardHeli = false;
     this._offBoss = [];
     this._offBoss.push(G.events.on('bossWindup', (d) => this._onBossWindup(d)));
     this._offBoss.push(G.events.on('bossPhase', (d) => this._onBossPhase(d)));
+    this._offBoss.push(G.events.on('playerHurt', () => { this._interactHurt = true; }));
     this.reset();
   }
 
@@ -237,6 +242,13 @@ export class Bot {
     this._bossActive = null;
     this._bossActiveT = 0;
     this._bossDodgeCd = 0;
+    this._boardGoal = null;
+    this._boardHeli = false;
+    this._interactHurt = false;
+    this._watchT = 0;
+    this._watchLastTrigger = -100;
+    if (!this._watchPos) this._watchPos = new THREE.Vector3();
+    if (this.G.player) this._watchPos.copy(this.G.player.pos);
     const p = this.G.player;
     if (p) {
       this._prevTargetYaw = p.aimYaw;
@@ -299,6 +311,7 @@ export class Bot {
     }
     this._updateLook(dt);
     this._buildIntent();
+    this._updateWatchdog(dt);
     return this.intent;
   }
 
@@ -365,6 +378,7 @@ export class Bot {
     this._supplyCd = Math.max(0, this._supplyCd - dt);
     this._bossDodgeCd = Math.max(0, this._bossDodgeCd - dt);
     this._medCd = Math.max(0, this._medCd - dt);
+    this._updateBoarding();
     this._updateSafety(dt);
     if (this._bossWindupT > 0) {
       this._bossWindupT -= dt;
@@ -380,6 +394,61 @@ export class Bot {
   }
 
   // -----------------------------------------------------------------------
+  // extraction boarding
+  // -----------------------------------------------------------------------
+  // The helicopter is a scripted interaction, not a fight: once it is on the
+  // ground the bot walks to the door and holds the interact key until the
+  // mission takes it.  Enemies farther than 3 m are ignored while boarding.
+  _updateBoarding() {
+    const G = this.G, m = G.mission, h = G.heli;
+    if (!m || !h || m.stage !== 6 || h.state !== 'ground') {
+      if (this._boardHeli) { this._boardHeli = false; this._boardGoal = null; }
+      return;
+    }
+    if (this._boardHeli) return;
+    this._boardHeli = true;
+    this._boardGoal = this._heliDoor();
+    this.path = null;
+    this.repath = 0;
+    this._goalKey = '';
+    this._setStatus('boarding');
+  }
+
+  _heliDoor() {
+    const G = this.G, h = G.heli, m = G.mission;
+    if (h && typeof h.doorPos === 'function') {
+      try {
+        const v = h.doorPos();
+        if (v && isFinite(v.x) && isFinite(v.z)) return { x: v.x, z: v.z };
+      } catch (e) { /* fall through */ }
+    }
+    if (m && m._heliInteract && isFinite(m._heliInteract.x) && isFinite(m._heliInteract.z)) {
+      return { x: m._heliInteract.x, z: m._heliInteract.z };
+    }
+    return { x: 0, z: -60 };
+  }
+
+  // True while the boarding script owns movement this frame.
+  _boardingStep() {
+    const G = this.G, p = G.player, m = G.mission, h = G.heli;
+    if (!this._boardHeli || !p || !m || !h) return false;
+    if (m.stage !== 6 || h.state !== 'ground') return false;
+    const goal = this._boardGoal || (this._boardGoal = this._heliDoor());
+    const dx = goal.x - p.pos.x, dz = goal.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    this.lookAt(goal.x, p.pos.y + 1.2, goal.z);
+    if (d > 1.5) {
+      this.intent.interact = false;
+      this._setMoveWorld(dx, dz, 1, true);
+      return true;
+    }
+    this._stopMove();
+    this.intent.interact = true;
+    this.intent.interactPressed = true;
+    return true;
+  }
+
+  // -----------------------------------------------------------------------
   // goal focus + low-health retreat
   // -----------------------------------------------------------------------
   // A fight is *required* when the mission is explicitly in one: the boss
@@ -391,6 +460,13 @@ export class Bot {
     if (this._forceCombat) return true;
     if (m && (m.defend || m.defendGenerator)) return true;
     return false;
+  }
+
+  // While boarding, only what is inside 3 m is a threat: the helicopter is
+  // the objective and everything else can wait.
+  _combatRange(maxDist) {
+    if (this._boardHeli) return Math.min(maxDist, 3);
+    return maxDist;
   }
 
   // Nearest live infected, used for the "am I actually in trouble" test.
@@ -418,7 +494,9 @@ export class Bot {
       const z = G.zombies.list[i];
       if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
       const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
-      if (dx * dx + dz * dz <= r2) n++;
+      if (dx * dx + dz * dz <= r2) {
+        if (this._losVisible(z) || this._losRecent(z)) n++;
+      }
     }
     return n;
   }
@@ -583,6 +661,76 @@ export class Bot {
     if (this._jumpRequested) {
       this.intent.jumpPressed = true;
       this._jumpRequested = false;
+    }
+  }
+
+  // Watchdog: if we have been trying to move for 6 s without shooting or
+  // interacting and have covered less than 1.5 m, repath through a different
+  // approach point.  If that fails after another 6 s, take the next waypoint.
+  _updateWatchdog(dt) {
+    const G = this.G, p = G.player;
+    if (!p || !this._moving) {
+      this._watchT = 0;
+      if (p) this._watchPos.copy(p.pos);
+      return;
+    }
+    const it = this.intent;
+    if (it.fire || it.firePressed || it.interact || it.interactPressed) {
+      this._watchT = 0;
+      this._watchPos.copy(p.pos);
+      return;
+    }
+    this._watchT += dt;
+    if (this._watchT < 6) return;
+    const moved = horiz(p.pos.x, p.pos.z, this._watchPos.x, this._watchPos.z);
+    this._watchPos.copy(p.pos);
+    this._watchT = 0;
+    if (moved >= 1.5) return;
+    const now = this.time;
+    if (now - this._watchLastTrigger > 12) {
+      this._watchLastTrigger = now;
+      this._watchRepath();
+    } else {
+      this._watchLastTrigger = now;
+      this._watchSkipWaypoint();
+    }
+  }
+
+  _watchRepath() {
+    const G = this.G, p = G.player;
+    if (!p) return;
+    this.path = null;
+    this.repath = 0;
+    this._goalKey = '';
+    let gx = this.moveGoal ? this.moveGoal.x - p.pos.x : Math.sin(p.aimYaw);
+    let gz = this.moveGoal ? this.moveGoal.z - p.pos.z : Math.cos(p.aimYaw);
+    let gl = Math.hypot(gx, gz) || 1;
+    gx /= gl; gz /= gl;
+    const side = G.rng.chance(0.5) ? 1 : -1;
+    const sx = -gz * side, sz = gx * side;
+    let ax = p.pos.x + sx * 4, az = p.pos.z + sz * 4;
+    const nav = G.nav;
+    if (nav && typeof nav.walkable === 'function' && !nav.walkable(ax, az)) {
+      ax = p.pos.x - sx * 4;
+      az = p.pos.z - sz * 4;
+    }
+    this._unstick = { x: ax, z: az };
+    this._stuckAction = 0.4;
+  }
+
+  _watchSkipWaypoint() {
+    const G = this.G, p = G.player;
+    if (!p) return;
+    if (this.path && this.path.length > 1 && this.pathIndex < this.path.length - 1) {
+      this.pathIndex++;
+      this.repath = 0.5;
+      return;
+    }
+    if (this.moveGoal) {
+      this.path = null;
+      this.repath = 0;
+      this._goalKey = '';
+      this._unstick = { x: this.moveGoal.x, z: this.moveGoal.z };
     }
   }
 
@@ -1041,6 +1189,8 @@ export class Bot {
   *use(target, opts) {
     opts = opts || {};
     if (!target) return;
+    // A generic interaction must never put a carried civilian down.
+    if (target.state === 'carried' && !opts.putDown) return;
     const G = this.G, p = G.player;
     const pos = this._targetPos(target, _point);
     const r = finite(target.r, 1.6);
@@ -1052,9 +1202,22 @@ export class Bot {
     const hold = finite(opts.hold, finite(target.hold, 0.25));
     const timeout = finite(opts.timeout, hold + 3);
     let t = 0;
+    let total = 0;
     let started = false;
     this._setStatus('interacting');
-    while (t < timeout) {
+    while (true) {
+      total += this.dt;
+      if (total > timeout + 12) break;
+      // An enemy inside 3.5 m, or any damage, breaks the hold immediately:
+      // fight first, then start the interaction again from zero.
+      if (this._interactionThreat()) {
+        this.intent.interact = false;
+        this._stopMove();
+        yield* this._clearNearbyThreat(3.5);
+        t = 0;
+        started = false;
+        continue;
+      }
       this._targetPos(target, pos);
       this.lookAt(pos.x, pos.y + (opts.lookY !== undefined ? opts.lookY : 0.35), pos.z);
       this.intent.interact = true;
@@ -1068,10 +1231,71 @@ export class Bot {
       if (hold <= 0 && t >= this.dt * 1.5) break;
       if (t >= hold && hold > 0 && opts.release !== false && target.kind !== 'generator') break;
       t += this.dt;
+      if (t >= timeout) break;
       yield;
     }
     this.intent.interact = false;
     this._stopMove();
+  }
+
+  // Real delivery zone: mission.js auto-delivers a carried survivor inside
+  // 5 m of (-16, -40); civilians.js parks them under the evac tent.
+  _deliveryZone() {
+    const G = this.G;
+    let x = -16, z = -40, r = 5;
+    if (G.level && G.level.evac) {
+      x = G.level.evac.x; z = G.level.evac.z;
+      r = Math.max(5, G.level.evac.r || 5);
+    }
+    return { x: x, z: z, r: r };
+  }
+
+  _inDeliveryZone(pos) {
+    if (!pos) return false;
+    const zone = this._deliveryZone();
+    return Math.hypot(pos.x - zone.x, pos.z - zone.z) <= zone.r;
+  }
+
+  _deliveryReady(civ) {
+    const G = this.G, p = G.player;
+    if (!p || !civ || p.carrying !== civ) return false;
+    if (civ.state === 'saved' || civ.state === 'dead') return false;
+    const zone = this._deliveryZone();
+    const d = Math.hypot(p.pos.x - zone.x, p.pos.z - zone.z);
+    if (d > zone.r) return false;
+    if (G.mission && G.mission.stage !== undefined) {
+      if (G.mission.stage !== 2 && G.mission.stage !== 3) return false;
+    }
+    return true;
+  }
+
+  *_waitClearForPickup(radius) {
+    let t = 0;
+    while (t < 12) {
+      if (!this._nearestThreat(radius)) return;
+      this._combatStep(this.dt, { duration: 0.2, range: 18, force: true });
+      t += this.dt;
+      yield;
+    }
+  }
+
+  *_clearNearbyThreat(radius) {
+    let t = 0;
+    while (t < 8) {
+      if (!this._nearestThreat(radius)) return;
+      this._combatStep(this.dt, { duration: 0.2, range: 18, force: true });
+      t += this.dt;
+      yield;
+    }
+  }
+
+  _interactionThreat() {
+    const G = this.G, p = G.player;
+    if (!p) return false;
+    if (this._interactHurt) { this._interactHurt = false; return true; }
+    if (p.hurt > 0) return true;
+    if (this._nearestThreat(3.5)) return true;
+    return false;
   }
 
   *drop(seconds = 1.5) {
@@ -1091,16 +1315,52 @@ export class Bot {
   *carry(civ, x, z, opts) {
     opts = opts || {};
     if (!civ) return;
-    const p = this.G.player;
+    const G = this.G, p = G.player;
+    if (!p) return;
     this._setStatus('rescuing ' + (civ.name || 'civilian'));
-    yield* this.moveTo(civ.pos.x, civ.pos.z, { stop: 0.85, timeout: finite(opts.approachTimeout, 25), fight: true });
-    if (civ.state !== 'carried') yield* this.use(civ, { hold: 0.55, timeout: 2.5, approach: false });
-    yield* this.waitUntil(() => p.carrying === civ, 1.8);
+    // Pick her up first if we are not already carrying her.
+    if (p.carrying !== civ) {
+      if (civ.state === 'dead' || civ.state === 'saved') return;
+      // If she was dropped outside the delivery zone, wait until no enemy is
+      // within 6 m before going back for her.
+      if (civ.state === 'dropped' && !this._inDeliveryZone(civ.pos)) {
+        yield* this._waitClearForPickup(6);
+      }
+      yield* this.moveTo(civ.pos.x, civ.pos.z, { stop: 0.85, timeout: finite(opts.approachTimeout, 25), fight: true });
+      yield* this.use(civ, { hold: 0.55, timeout: 2.5, approach: false, fight: true });
+      yield* this.waitUntil(() => p.carrying === civ, 1.8);
+    }
     if (p.carrying !== civ) return;
     this.setWeapon('pistol');
-    yield* this.moveTo(x, z, { stop: finite(opts.stop, 1.3), run: false, timeout: finite(opts.timeout, 0) || this._travelTime(x, z), fight: true });
+    // Deliver to the real zone centre, not to a nearby approximation.
+    const zone = this._deliveryZone();
+    const gx = zone.x, gz = zone.z;
+    yield* this.moveTo(gx, gz, { stop: 0.35, run: false, timeout: finite(opts.timeout, 0) || this._travelTime(gx, gz), fight: true });
+    // Check the real delivery condition before touching the put-down key.
+    let ready = this._deliveryReady(civ);
+    let t = 0;
+    while (!ready && t < 2.5) {
+      t += this.dt;
+      ready = this._deliveryReady(civ);
+      if (p.carrying !== civ || civ.state === 'saved') break;
+      yield;
+    }
+    if (p.carrying === civ && civ.state !== 'saved' && this._deliveryReady(civ)) {
+      let h = 0;
+      while (h < 1.2 && p.carrying === civ && civ.state !== 'saved') {
+        this.intent.interact = true;
+        if (h === 0) this.intent.interactPressed = true;
+        h += this.dt;
+        yield;
+      }
+      this.intent.interact = false;
+    }
     yield* this.waitUntil(() => civ.state === 'saved' || p.carrying !== civ, 2.5);
-    if (p.carrying === civ) yield* this.drop(1.5);
+    if (p.carrying === civ && this._deliveryReady(civ)) {
+      this.intent.interact = true;
+      yield;
+      this.intent.interact = false;
+    }
     this._setStatus('civilian delivered');
   }
 
@@ -1232,8 +1492,19 @@ export class Bot {
       try { ok = !!G.physics.clear(ox, oy, oz, z.pos.x, ty, z.pos.z); }
       catch (err) { ok = true; }
     }
-    this._losCache.set(z, { t: now, ok });
+    const vis = ok ? now : (e && e.vis !== undefined ? e.vis : (e && e.ok ? e.t : -Infinity));
+    this._losCache.set(z, { t: now, ok, vis });
     return ok;
+  }
+
+  // An enemy is a valid fight target if it is visible now, or was visible
+  // within the last 3 s.  Anything else is ignored so the bot keeps moving.
+  _losRecent(z) {
+    const e = this._losCache.get(z);
+    if (!e) return false;
+    const now = this.G.time || 0;
+    const vis = e.vis !== undefined ? e.vis : (e.ok ? e.t : -Infinity);
+    return now - vis < 3;
   }
 
   _targetRadius(t) {
@@ -1249,6 +1520,9 @@ export class Bot {
   _selectTarget(maxDist = 42) {
     const G = this.G, p = G.player;
     if (!G.zombies || !G.zombies.list || !p) return null;
+    // Boarding: the helicopter is the objective, only point-blank threats
+    // are worth a shot.
+    maxDist = this._combatRange(maxDist);
     // Goal focus: outside a required fight, only engage what is within 9 m.
     // The path-blocker case is handled by moveTo()'s stuck combat step, which
     // calls _combatStep() with a tight range of its own.
@@ -1273,7 +1547,8 @@ export class Bot {
       const d = Math.hypot(dx, dz);
       if (d > maxDist) continue;
       if ((z.state === 'dormant' || z.alert < 0.2) && d > 4.5) continue;
-      if (!this._losVisible(z)) continue;
+      const vis = this._losVisible(z);
+      if (!vis && !this._losRecent(z)) continue;
       // Immediate danger: anything inside 3.5 m, or inside 6 m and already
       // attacking / pouncing / closing, outranks whatever we were shooting.
       if (d < 3.5 || (d < 6.0 && (z.state === 'attack' || z.state === 'pounce' || z.state === 'charge' || z.state === 'chase'))) {
@@ -1553,13 +1828,16 @@ export class Bot {
   _combatStep(dt, opts) {
     opts = opts || {};
     const G = this.G, p = G.player;
+    // Boarding owns the frame: walk to the door, hold interact, shoot only
+    // what is inside 3 m.
+    if (this._boardingStep()) { this._combatFrame = true; return; }
     this._combatFrame = true;
     this._burstMove = false;
     this._forceCombat = !!opts.force;
     if (!p || p.mode === 'dead') { this._stopMove(); return; }
     const bossStage = this._bossStage();
     const boss = opts.boss ? this._bossTarget() : null;
-    let target = this._barrelOpportunity();
+    let target = p.carrying ? null : this._barrelOpportunity();
     if (!target && boss) target = boss;
     if (!target && !opts.boss) target = this._selectTarget(finite(opts.range, 42));
     // Boss stage: any add inside 7 m is shot first, then the boss.
@@ -1633,7 +1911,7 @@ export class Bot {
     if (dist > 6 && this._burstLeft > 0) this._burstMove = true;
 
     // Grenade groups of four or more within 6 m of the aim point.
-    if (this._grenadeHold <= 0 && this._grenadeCd <= 0 && G.inventory && G.inventory.grenades > 0 && !boss) {
+    if (this._grenadeHold <= 0 && this._grenadeCd <= 0 && G.inventory && G.inventory.grenades > 0 && !boss && !p.carrying) {
       const n = this._groupCount(aim.x, aim.z, 6.0);
       if (n >= 4) {
         this._computeGrenadeAim(_v1.set(aim.x, aim.y, aim.z));
@@ -1684,6 +1962,25 @@ export class Bot {
       // step back and sideways away from the nearest group while shooting
       dx = this._evadeDir.x; dz = this._evadeDir.z;
       amount = this._evadeAmount; run = this._evadeRun;
+    }
+    // While carrying we never plant the feet for a burst and never stop to
+    // fight: keep moving toward the objective and shoot the pistol on the
+    // way.  This is the only safe way to move a survivor through the horde.
+    if (carrying) {
+      this._burstMove = false;
+      if (this.moveGoal) {
+        const gx = this.moveGoal.x - p.pos.x, gz = this.moveGoal.z - p.pos.z;
+        const gl = Math.hypot(gx, gz);
+        if (gl > 0.5) {
+          dx = gx / gl; dz = gz / gl;
+          amount = Math.max(amount, 0.75); run = false;
+        }
+      } else if (target) {
+        const ax = p.pos.x - tp.x, az = p.pos.z - tp.z;
+        const al = Math.hypot(ax, az) || 1;
+        dx = ax / al; dz = az / al;
+        amount = Math.max(amount, 0.6); run = false;
+      }
     }
     if (opts.noMove) this._stopMove();
     else if (amount > 0) this._moveDir(dx, dz, amount, run);
@@ -1895,6 +2192,22 @@ export class Bot {
       const m = G.mission;
       if (!m) { yield* this.idle(1); continue; }
       const stage = m.stage;
+      // A new stage is a new objective: drop every goal, path and fight the
+      // previous stage was driving, or the bot keeps walking to the old one.
+      if (this._autoStage !== stage) {
+        this._autoStage = stage;
+        this.moveGoal = null;
+        this.path = null;
+        this.pathIndex = 0;
+        this.repath = 0;
+        this._goalKey = '';
+        this._fightOpts = null;
+        this._unstick = null;
+        this._boardGoal = null;
+        this._boardHeli = false;
+        this._forceCombat = false;
+        this._setStatus('stage ' + stage);
+      }
       if (stage === 0) yield* this._autoStage0();
       else if (stage === 1) yield* this._autoStage1();
       else if (stage === 2) yield* this._autoStage2();
@@ -1922,8 +2235,11 @@ export class Bot {
 
   *_autoStage1() {
     const maya = this._findCiv('Maya Torres');
-    if (!maya || maya.state === 'dead') { yield* this.idle(0.5); return; }
+    if (!maya || maya.state === 'dead' || maya.state === 'saved') { yield* this.idle(0.5); return; }
     if (maya.state === 'waiting' || maya.state === 'dropped') {
+      if (maya.state === 'dropped' && !this._inDeliveryZone(maya.pos)) {
+        yield* this._waitClearForPickup(6);
+      }
       yield* this.moveTo(maya.pos.x, maya.pos.z, { fight: true, stop: 0.8, timeout: this._travelTime(maya.pos.x, maya.pos.z) });
       yield* this.use(maya, { hold: 0.55, timeout: 3, approach: false, fight: true });
     } else yield* this.idle(0.4);
@@ -1933,35 +2249,36 @@ export class Bot {
     const G = this.G;
     const maya = this._findCiv('Maya Torres');
     if (!maya) { yield* this.idle(0.5); return; }
-    if (maya.state === 'waiting' || maya.state === 'dropped') {
-      // she was put down (or never picked up): go back, lift her, keep going
-      if (G.player.carrying) yield* this.drop(1.2);
-      yield* this.moveTo(maya.pos.x, maya.pos.z, { fight: true, stop: 0.8, timeout: this._travelTime(maya.pos.x, maya.pos.z) });
-      yield* this.use(maya, { hold: 0.55, timeout: 3, approach: false, fight: true });
-    } else if (maya.state === 'carried') {
-      yield* this.carry(maya, -16, -40, { timeout: this._travelTime(-16, -40) });
-    } else yield* this.idle(0.5);
+    if (maya.state === 'saved' || maya.state === 'dead') { yield* this.idle(0.5); return; }
+    yield* this.carry(maya, -16, -40, { timeout: this._travelTime(-16, -40) });
   }
 
   *_autoStage3() {
     const G = this.G, m = G.mission;
-    // Move on to the hospital immediately after the evac hand-off: standing at
-    // the tent while the horde closes in is how the autopilot used to die.
-    if (G.player.carrying) yield* this.drop(1.2);
-    yield* this.moveTo(8.5, -10, { run: true, fight: true, stop: 1.2, timeout: this._travelTime(8.5, -10) });
+    // If we are already carrying a survivor, deliver them first.
+    if (G.player.carrying) {
+      const c = G.player.carrying;
+      yield* this.carry(c, -16, -40, { timeout: this._travelTime(-16, -40) });
+      return;
+    }
+    // Grab medical supplies on the way, but never at the cost of a rescue.
+    if (G.inventory && G.inventory.medkits < 2) yield* this.collectNearby('medkit', 14);
+    let target = null;
     const civs = G.civilians.list;
     for (let i = 0; i < civs.length; i++) {
       const c = civs[i];
-      if (!c || c.state === 'dead' || c.state === 'saved') continue;
-      if (m.stage !== 3) break;
-      if (c.state === 'waiting' || c.state === 'dropped') {
-        yield* this.moveTo(c.pos.x, c.pos.z, { fight: true, stop: 0.85, timeout: this._travelTime(c.pos.x, c.pos.z) });
-        yield* this.use(c, { hold: 0.55, timeout: 3, approach: false, fight: true });
-      }
-      if (c.state === 'carried') yield* this.carry(c, -16, -40, { timeout: this._travelTime(-16, -40) });
-      else yield* this.fight({ duration: 0.4, leash: { x: 8.5, z: -10, r: 10 } });
+      if (!c || c.state === 'saved' || c.state === 'dead' || c.state === 'carried') continue;
+      if (c.name === 'Maya Torres') continue;
+      target = c;
+      break;
     }
-    if (m.stage === 3) yield* this.fight({ duration: 0.5, leash: { x: 8.5, z: -10, r: 10 } });
+    if (!target) {
+      yield* this.fight({ duration: 0.5, leash: { x: 8.5, z: -10, r: 12 } });
+      return;
+    }
+    // carry() picks up, waits for a clear moment if she was dropped, and
+    // delivers to the real evac zone centre.
+    yield* this.carry(target, -16, -40, { timeout: this._travelTime(-16, -40) });
   }
 
   *_autoStage4() {
@@ -1970,16 +2287,16 @@ export class Bot {
       const target = this._generatorTarget();
       if (target) {
         // press it as soon as it is reachable, and keep fighting on the way
-        yield* this.use(target, { hold: 3.1, timeout: 14, fight: true, approachTimeout: this._travelTime(target.x, target.z) });
+        yield* this.use(target, { hold: 3.1, timeout: 18, fight: true, approachTimeout: this._travelTime(target.x, target.z) });
       } else {
         yield* this.moveTo(-9, -19.5, { fight: true, stop: 1.4, timeout: this._travelTime(-9, -19.5) });
       }
     } else {
       // defend the checkpoint: fight, grab medkits, do not stand still
       yield* this.fight({ duration: 0.55, leash: { x: -9, z: -19.5, r: 9 } });
-      yield* this.collectNearby('medkit', 9);
-      yield* this.collectNearby('ammo_rifle', 9);
-      yield* this.collectNearby('ammo_shell', 9);
+      if (G.inventory && G.inventory.medkits < 2) yield* this.collectNearby('medkit', 10);
+      yield* this.collectNearby('ammo_rifle', 10);
+      yield* this.collectNearby('ammo_shell', 10);
     }
   }
 
@@ -2031,14 +2348,26 @@ export class Bot {
   }
 
   *_autoStage6() {
-    const G = this.G;
-    if (G.heli && G.heli.state !== 'ground') {
+    const G = this.G, h = G.heli;
+    if (!h) { yield* this.idle(0.5); return; }
+    if (h.state !== 'ground') {
+      // The helicopter is still inbound: hold the pad and fight off what
+      // comes, but never walk away from it.
       yield* this.fight({ duration: 0.5, leash: { x: 0, z: -60, r: 9 } });
       return;
     }
-    const target = this._heliTarget();
-    if (target) yield* this.use(target, { hold: 1.6, timeout: 8, fight: true, approachTimeout: this._travelTime(target.x, target.z) });
-    else yield* this.moveTo(0, -60, { fight: true, stop: 1.5, timeout: this._travelTime(0, -60) });
+    // On the ground: run to the door and hold interact until the mission
+    // takes us.  _boardingStep() owns movement and ignores everything past
+    // 3 m, so this loop only has to wait for the stage to advance.
+    this._updateBoarding();
+    let t = 0;
+    while (t < 20 && G.mission && G.mission.stage === 6) {
+      this._boardingStep();
+      t += this.dt;
+      yield;
+    }
+    this.intent.interact = false;
+    this._stopMove();
   }
 
   _findCiv(name) {
@@ -2130,6 +2459,9 @@ export class Bot {
   startAutoplay() {
     this._retries = 0;
     this._deadT = 0;
+    this._autoStage = -1;
+    this._boardHeli = false;
+    this._boardGoal = null;
     this.script(this.autoplay);
     return this;
   }

@@ -9,7 +9,9 @@ import { BossAnim } from './bossAnim.js';
 // ---------------------------------------------------------------------------
 
 const ARENA = { x: 0, z: -58, r: 24 };
-const BOSS_HP = 4200;
+// 6500 hp: the demo overrides this with its own value, but the shipped fight
+// is the long one.  4200 died in 40 s.
+const BOSS_HP = 6500;
 const PHASE_AT = [0.66, 0.33];
 
 const ATK = {
