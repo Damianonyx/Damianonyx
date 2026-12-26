@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The engineering behind a BMW M4</title>
+<meta name="description" content="A single-page interactive 3D engineering drawing of the BMW M4 Competition, built entirely in code with Three.js.">
+<meta name="theme-color" content="#fbfbf8">
+<link rel="canonical" href="https://damianonyx.dev/m4">
+<meta property="og:title" content="The engineering behind a BMW M4">
+<meta property="og:description" content="Take a BMW M4 Competition apart along a timeline, isolate its systems and watch power, heat and air move. An interactive 3D drawing in Three.js.">
+<meta property="og:url" content="https://damianonyx.dev/m4">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://damianonyx.dev/m4/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Exploded view of a blue BMW M4 on a white drawing sheet">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20fill='%23fbfbf8'/%3E%3Ccircle%20cx='15'%20cy='14'%20r='10.5'%20fill='none'%20stroke='%231b1a17'%20stroke-width='2'/%3E%3Cpath%20d='M22.4%2021.4L27%2027'%20stroke='%231b1a17'%20stroke-width='2'/%3E%3Ctext%20x='15'%20y='19.5'%20text-anchor='middle'%20font-family='Helvetica,Arial,sans-serif'%20font-size='15'%20font-weight='700'%20fill='%231b1a17'%3E4%3C/text%3E%3C/svg%3E">
+<script>if (location.pathname.endsWith('/m4')) history.replaceState(null, '', location.pathname + '/' + location.search + location.hash);</script>
+<link rel="stylesheet" href="./style.css">
+<link rel="modulepreload" href="./vendor/three.module.js">
+<link rel="modulepreload" href="./vendor/three.core.js">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script>
+</head>
+<body>
+<main class="sheet" id="sheet">
+  <div class="zones z-top" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i></div>
+  <div class="zones z-bottom" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i></div>
+  <div class="zones z-left" aria-hidden="true"><i>A</i><i>B</i><i>C</i><i>D</i><i>E</i><i>F</i></div>
+  <div class="zones z-right" aria-hidden="true"><i>A</i><i>B</i><i>C</i><i>D</i><i>E</i><i>F</i></div>
+  <div class="field">
+    <section id="stage" aria-label="Interactive 3D model of the car">
+      <canvas id="view"></canvas>
+      <svg id="leaders" aria-hidden="true"></svg>
+      <div id="balloons"></div>
+      <p id="loading"><span id="loading-text">Drawing the car</span><i id="loading-bar"></i></p>
+      <p id="hint"><span class="mouse">Drag to turn, scroll to zoom, click a part to inspect it</span><span class="touch">Drag to turn, pinch to zoom, tap a part to inspect it</span></p>
+    </section>
+    <header class="top">
+      <h1>The engineering behind a <em>BMW M4</em></h1>
+      <div class="transport" role="group" aria-label="Assembly playback">
+        <button type="button" id="b-reverse" aria-label="Take the car apart"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 3L2 8l6 5V3zM15 3l-6 5 6 5V3z"/></svg><span>Reverse</span></button>
+        <button type="button" id="b-play" aria-label="Assemble the car"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.5v11l9.5-5.5z"/></svg><span>Play</span></button>
+        <button type="button" id="b-pause"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg><span>Pause</span></button>
+        <button type="button" id="b-reset"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/><path d="M8 4.466V.534a.25.25 0 0 0-.41-.192L5.23 2.308a.25.25 0 0 0 0 .384l2.36 1.966A.25.25 0 0 0 8 4.466z"/></svg><span>Reset</span></button>
+      </div>
+      <div class="toggles" role="group" aria-label="View">
+        <button type="button" id="t-body" aria-pressed="true">Bodywork</button>
+        <button type="button" id="t-xray" aria-pressed="false">X-Ray</button>
+        <button type="button" id="t-power" aria-pressed="false">Power flow</button>
+        <button type="button" id="t-air" aria-pressed="false">Airflow</button>
+        <button type="button" id="t-heat" aria-pressed="false">Heat</button>
+        <button type="button" id="t-labels" aria-pressed="true">Labels</button>
+        <button type="button" id="t-orbit" aria-pressed="false">Orbit</button>
+      </div>
+      <div class="extra">
+        <button type="button" id="b-sound" aria-pressed="false"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.5 2.3v11.4a.4.4 0 0 1-.66.3L4.5 11.4H1.8A1.3 1.3 0 0 1 .5 10.1V5.9A1.3 1.3 0 0 1 1.8 4.6h2.7l3.34-2.6a.4.4 0 0 1 .66.3z"/><path d="M10.7 5.2a4.4 4.4 0 0 1 0 5.6l-.75-.75a3.3 3.3 0 0 0 0-4.1l.75-.75z"/><path d="M12.6 3.3a7 7 0 0 1 0 9.4l-.75-.75a5.9 5.9 0 0 0 0-7.9l.75-.75z"/></svg><span>Sound</span></button>
+        <button type="button" id="b-film"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M1 3h14v10H1zM3 5v6h10V5H3zM6.5 5.8v4.4L11 8z"/></svg><span>Watch the film</span></button>
+      </div>
+    </header>
+    <nav class="left" aria-label="Engineering sections">
+      <h2>Systems</h2>
+      <ol id="sections"></ol>
+      <article id="section-info" hidden>
+        <h3 id="si-title"></h3>
+        <p id="si-text"></p>
+        <ul id="si-points"></ul>
+        <p id="si-demo"><i></i><span></span></p>
+        <button type="button" id="si-close">Show the whole car</button>
+      </article>
+      <article id="car-info">
+        <h3>Six cylinders, eight gears, <em>one drawing</em></h3>
+        <p>Pick a system to see it work on its own, drag the timeline to take the car apart, or click any part.</p>
+      </article>
+    </nav>
+    <aside class="right" aria-label="Controls and readings">
+      <section id="controls">
+        <h2>Controls</h2>
+        <div class="ctl">
+          <label for="c-spread">Explosion distance</label>
+          <output id="o-spread" for="c-spread"></output>
+          <input type="range" id="c-spread" min="0" max="100" step="1" value="0">
+        </div>
+        <div class="ctl">
+          <label for="c-speed">Assembly speed</label>
+          <output id="o-speed" for="c-speed"></output>
+          <input type="range" id="c-speed" min="25" max="300" step="5" value="100">
+        </div>
+        <div class="ctl">
+          <label for="c-rpm">Engine speed</label>
+          <output id="o-rpm" for="c-rpm"></output>
+          <input type="range" id="c-rpm" min="750" max="7200" step="10" value="750">
+        </div>
+        <div class="ctl gear">
+          <span id="gear-label">Gear</span>
+          <output id="o-gear"></output>
+          <div id="gears" role="radiogroup" aria-labelledby="gear-label"></div>
+        </div>
+        <div class="ctl">
+          <label for="c-steer">Steering angle</label>
+          <output id="o-steer" for="c-steer"></output>
+          <input type="range" id="c-steer" min="-100" max="100" step="1" value="0">
+        </div>
+        <div class="ctl">
+          <label for="c-susp">Suspension</label>
+          <output id="o-susp" for="c-susp"></output>
+          <input type="range" id="c-susp" min="-100" max="100" step="1" value="0">
+        </div>
+        <div class="ctl">
+          <label for="c-brake">Braking force</label>
+          <output id="o-brake" for="c-brake"></output>
+          <input type="range" id="c-brake" min="0" max="100" step="1" value="0">
+        </div>
+      </section>
+      <section id="readings">
+        <h2>Live readings</h2>
+        <dl>
+          <div class="read">
+            <dt>Torque</dt>
+            <dd><span id="r-torque"></span><small>Nm</small></dd>
+            <span class="bar"><i id="bar-torque"></i></span>
+          </div>
+          <div class="read">
+            <dt>Power</dt>
+            <dd><span id="r-power"></span><small>kW</small><span id="r-ps"></span></dd>
+            <span class="bar"><i id="bar-power"></i></span>
+          </div>
+          <div class="read">
+            <dt>Wheel speed</dt>
+            <dd><span id="r-wheel"></span><small>rpm</small><span id="r-kmh"></span></dd>
+            <span class="bar"><i id="bar-wheel"></i></span>
+          </div>
+          <div class="read">
+            <dt>Brake temperature</dt>
+            <dd><span id="r-brake"></span><small>°C</small><span id="r-brake2"></span></dd>
+            <span class="bar"><i id="bar-brake"></i></span>
+          </div>
+        </dl>
+        <svg id="curve" viewBox="0 0 264 104" role="img" aria-label="Torque and power against engine speed"></svg>
+      </section>
+      <section id="legend" hidden>
+        <h2 id="legend-title"></h2>
+        <div id="legend-body"></div>
+      </section>
+    </aside>
+    <section id="part" hidden aria-live="polite">
+      <button type="button" id="part-close" aria-label="Close">×</button>
+      <span id="part-no"></span>
+      <h3 id="part-name"></h3>
+      <p id="part-text"></p>
+      <dl id="part-facts"></dl>
+      <button type="button" id="part-focus">Look closer</button>
+    </section>
+    <footer class="bottom">
+      <section id="timeline">
+        <div class="tl-head"><b id="tl-stage"></b><span id="tl-note"></span><output id="tl-pct"></output></div>
+        <div id="tl-track" role="slider" tabindex="0" aria-label="Assembly progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <i id="tl-fill"></i><div id="tl-ticks"></div><i id="tl-handle"></i>
+        </div>
+      </section>
+      <aside id="titleblock" aria-label="Title block">
+        <div class="cell wide"><span class="k">Title</span><span class="v">M4 Competition, G82 type<svg class="proj" viewBox="0 0 36 16" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"><path d="M2 3l12 3v4L2 13z"/><circle cx="27" cy="8" r="5"/><circle cx="27" cy="8" r="2"/></svg></span></div>
+        <div class="cell"><span class="k">Drawn in</span><span class="v">Three.js</span></div>
+        <div class="cell"><span class="k">Scale</span><span class="v" id="tb-scale"></span></div>
+        <div class="cell"><span class="k">Units</span><span class="v">mm</span></div>
+        <div class="cell"><span class="k">State</span><span class="v" id="tb-state"></span></div>
+        <div class="cell"><span class="k">Wheelbase</span><span class="v">2,857</span></div>
+        <div class="cell"><span class="k">Sheet</span><span class="v">1 of 1</span></div>
+        <div class="cell wide note">Independent study. Not affiliated with BMW AG.</div>
+      </aside>
+    </footer>
+    <div class="tabs" role="tablist" aria-label="Panels">
+      <button type="button" role="tab" data-tab="left">Systems</button>
+      <button type="button" role="tab" data-tab="right">Controls</button>
+      <button type="button" role="tab" data-tab="block">Sheet</button>
+    </div>
+    <div id="film" hidden aria-hidden="true">
+      <div id="film-box">
+        <p id="film-no"></p>
+        <h2 id="film-title"></h2>
+        <p id="film-text"></p>
+      </div>
+      <div id="film-bar"><i></i></div>
+    </div>
+  </div>
+</main>
+<noscript><p>This interactive drawing needs JavaScript to build the car. Enable it, then reload the page.</p></noscript>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
