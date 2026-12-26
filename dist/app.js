@@ -259,3 +259,112 @@ copyEmailButton.addEventListener('click', async () => {
     copyEmailReset = setTimeout(() => { copyEmailStatus.textContent = ''; }, 3000);
   }
 });
+
+// AI Model Tests as a fanned deck. `at` is the place in the deck as a running
+// number; every card's pose follows from its distance to it, so buttons, keys and
+// swipes can interrupt each other at any moment.
+{
+  const deck=$('#model-deck'),list=deck.querySelector('.model-grid'),cards=[...list.children],n=cards.length;
+  const prev=deck.querySelector('.deck-prev'),next=deck.querySelector('.deck-next');
+  const count=document.querySelector('.deck-count'),open=document.querySelector('.deck-open');
+  const mix=(a,b,t)=>a+(b-a)*t;
+  // Pose at rest for a card 0, 1, 2 and 3 places from the front.
+  const REST=[{x:0,s:1,r:0,o:1},{x:.17,s:.87,r:3,o:1},{x:.285,s:.76,r:4.6,o:.6},{x:.3,s:.68,r:4.6,o:0}];
+  let at=0,goal=0,speed=0,front=-1,frame=0,last=0,press=null,drag=null,dragged=false;
+  const tilt={x:0,y:0,on:0,tx:0,ty:0,ton:0};
+  const wrap=v=>((v%n)+n)%n;
+
+  function place(){
+    const w=cards[0].offsetWidth;
+    cards.forEach((card,i)=>{
+      let d=wrap(i-at+n/2)-n/2;
+      const a=Math.min(Math.abs(d),3),k=Math.min(Math.floor(a),2),t=a-k,side=Math.sign(d);
+      const p=REST[k],q=REST[k+1];
+      let x=side*mix(p.x,q.x,t)*w,turnY=0,turnX=0,scale=mix(p.s,q.s,t),z=100-Math.round(a*20)-(d<0?1:0);
+      // Between the front and the first place on the left a card swings out and round.
+      if(d<0&&d>-1){const swing=Math.sin(Math.PI*-d);x-=swing*.8*w;turnY=-28*swing;if(d>-.5)z=200;}
+      if(a<.5){const f=(1-a*2)*tilt.on;turnY+=tilt.x*9*f;turnX-=tilt.y*7*f;scale*=1+.035*f;card.style.setProperty('--glow',f.toFixed(3));card.style.setProperty('--gx',((tilt.x+1)*50).toFixed(1)+'%');card.style.setProperty('--gy',((tilt.y+1)*50).toFixed(1)+'%');}
+      else card.style.setProperty('--glow',0);
+      // Safari sorts tilted neighbours by depth, not z-index. Each card gets a depth of
+      // its own, and the size and place that perspective would take are given back.
+      const depth=-60*a-(d<=-.5?90:0),keep=1-depth/1300;x*=keep;scale*=keep;
+      card.style.transform=`translate3d(${x.toFixed(2)}px,0,${depth.toFixed(1)}px) rotateX(${turnX.toFixed(2)}deg) rotateY(${turnY.toFixed(2)}deg) rotate(${(side*mix(p.r,q.r,t)).toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+      card.style.opacity=mix(p.o,q.o,t).toFixed(3);
+      card.style.visibility=a>=2.99?'hidden':'';
+      card.style.zIndex=z;
+    });
+  }
+  function name(){
+    const i=wrap(Math.round(goal));
+    if(i===front)return;
+    front=i;
+    cards.forEach((card,j)=>{card.inert=j!==i;});
+    const link=cards[i].querySelector('.mini-link'),label=link.textContent;
+    count.textContent=`${i+1} of ${n}`;
+    open.textContent=label.slice(label.indexOf('. ')+2);
+    open.href=link.href;open.target=link.target;open.rel=link.rel;
+  }
+  function step(now){
+    const dt=Math.min((now-last)/1000||.016,.034);last=now;
+    if(!drag){const pull=14;speed+=(pull*pull*(goal-at)-2*pull*speed)*dt;at+=speed*dt;}
+    const ease=1-Math.exp(-dt*12);
+    tilt.x+=(tilt.tx-tilt.x)*ease;tilt.y+=(tilt.ty-tilt.y)*ease;tilt.on+=(tilt.ton-tilt.on)*ease;
+    const still=!drag&&Math.abs(goal-at)<.0008&&Math.abs(speed)<.008&&Math.abs(tilt.ton-tilt.on)<.004&&Math.abs(tilt.tx-tilt.x)+Math.abs(tilt.ty-tilt.y)<.004;
+    if(still){at=goal=wrap(goal);speed=0;tilt.on=tilt.ton;}
+    place();
+    frame=still?0:requestAnimationFrame(step);
+  }
+  const wake=()=>{if(!frame){last=performance.now();frame=requestAnimationFrame(step);}};
+  function go(by){
+    goal=Math.round(goal)+by;name();
+    if(reduced){at=goal=wrap(goal);speed=0;place();}else wake();
+  }
+
+  prev.addEventListener('click',()=>go(-1));
+  next.addEventListener('click',()=>go(1));
+  deck.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();const inCard=list.contains(document.activeElement);go(e.key==='ArrowLeft'?-1:1);if(inCard)cards[front].querySelector('.mini-link').focus({preventScroll:true});}});
+
+  // A click beside the front card brings the nearest card on that side forward.
+  list.addEventListener('click',e=>{
+    if(dragged){e.preventDefault();e.stopPropagation();dragged=false;return;}
+    if(!cards[front].contains(e.target)){const b=cards[front].getBoundingClientRect();go(e.clientX<b.left+b.width/2?-1:1);}
+  },true);
+  list.addEventListener('dragstart',e=>e.preventDefault());
+
+  list.addEventListener('pointerdown',e=>{if(e.button)return;dragged=false;drag=null;press={id:e.pointerId,x:e.clientX,y:e.clientY,at};});
+  list.addEventListener('pointermove',e=>{
+    if(press&&e.pointerId===press.id){
+      const dx=e.clientX-press.x;
+      if(!drag&&Math.abs(dx)>8&&Math.abs(dx)>Math.abs(e.clientY-press.y)){drag={x:e.clientX,t:e.timeStamp,v:0};press.x=e.clientX;press.at=at;dragged=true;tilt.ton=0;list.setPointerCapture(e.pointerId);}
+      if(drag){
+        const w=cards[0].offsetWidth*.9,dtm=Math.max(e.timeStamp-drag.t,1);
+        drag.v=mix(drag.v,-(e.clientX-drag.x)/w/dtm*1000,.4);drag.x=e.clientX;drag.t=e.timeStamp;
+        at=press.at-Math.max(-1,Math.min(1,(e.clientX-press.x)/w));wake();return;
+      }
+    }
+    if(e.pointerType==='mouse'&&!reduced){
+      const b=list.getBoundingClientRect(),w=cards[0].offsetWidth,x=(e.clientX-b.left-b.width/2)/(w/2),y=(e.clientY-b.top-b.height/2)/(b.height/2);
+      const inside=Math.abs(x)<=1.02&&Math.abs(y)<=1.02;
+      tilt.ton=inside?1:0;if(inside){tilt.tx=Math.max(-1,Math.min(1,x));tilt.ty=Math.max(-1,Math.min(1,y));}
+      wake();
+    }
+  });
+  const release=e=>{
+    if(!press||e.pointerId!==press.id)return;
+    const start=Math.round(press.at);press=null;
+    if(!drag)return;
+    const moved=at-start,v=drag.v;speed=v;drag=null;
+    goal=start+(Math.abs(v)>.6?Math.sign(v):Math.abs(moved)>.35?Math.sign(moved):0);
+    name();
+    if(reduced){at=goal=wrap(goal);speed=0;place();}else wake();
+    setTimeout(()=>{dragged=false;},0);
+  };
+  list.addEventListener('pointerup',release);
+  list.addEventListener('pointercancel',release);
+  list.addEventListener('pointerleave',()=>{if(!drag){tilt.ton=0;tilt.tx=tilt.ty=0;if(!reduced)wake();}});
+
+  deck.classList.add('is-deck');
+  for(const el of [prev,next,count,open])el.hidden=false;
+  name();place();
+  new ResizeObserver(()=>{if(!frame)place();}).observe(list);
+}

@@ -17,7 +17,7 @@ A responsive, single-page portfolio with a black and white pixel identity, reada
 - An About section with a separate personal philosophy card.
 - An animated “My content” card featuring six topics: AI models, Large language models, RWA (Real World Assets), Technical writing, Crypto/blockchain and Open-source software.
 - An archive of three folders, one per category, with work covers peeking out. Opening a folder brings out a mini folder for each work, linking to the work and to its repository where there is one.
-- An AI Model Tests section with a card for each model tried: what was tested, where it ran, and links to the write-up and its repository where there is one.
+- An AI Model Tests section with a card for each model tried: what was tested, where it ran, and links to the write-up and its repository where there is one. The cards form a fanned deck to page through with the arrows, arrow keys or a swipe; without JavaScript they are a grid.
 - Projects I’ve worked with as a wheel of cards that turns one card at a time; drag it, step it with the buttons or tab through it. Each card links to the project’s X profile. Reduced motion shows a plain grid instead.
 - An audience visualisation based on the supplied three-month impressions snapshot.
 - A Socials section with X, Medium, Substack and GitHub, followed by Get in touch with email and Telegram.
