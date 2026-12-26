@@ -512,8 +512,47 @@ export class Props {
     e.mesh.position.set(x, y, z);
     e.colSpec = { x: x, y: y + 0.55, z: z, hx: 0.9, hy: 0.55, hz: 0.6, yaw: 0, mat: 'metal', tag: e.id };
     e.colId = G.physics.addBox(e.colSpec);
-    this.interactables.push({ x: x, y: y + 1, z: z, r: 2.4, label: 'Hold to start generator', hold: 3, fn: () => this._startGenerator(e), enabled: true, entity: e });
+    // The mission owns the generator interaction (label, hold time, objective
+    // gating) and calls startGenerator() once it decides the player may pull
+    // the switch. Props only owns the machine's own state.
     this._register(e);
+  }
+
+  _findGenerator() {
+    for (let i = 0; i < this.ents.length; i++) {
+      const e = this.ents[i];
+      if (e.kind === 'generator') return e;
+    }
+    return null;
+  }
+
+  // Public: bring the checkpoint generator up. Idempotent — a second call
+  // (mission + props both firing) does nothing, so the loop never stacks.
+  startGenerator(e) {
+    const G = this.G;
+    e = e || this._findGenerator();
+    if (!e || e.on) return;
+    e.on = true;
+    e.shakeT = 1.2;
+    e.audio = G.audio.play('generator', { x: e.x, y: e.y, z: e.z, vol: 0.7, loop: true });
+    G.events.emit('noise', { x: e.x, z: e.z, r: 40 });
+    G.events.emit('generator', {});
+    if (G.gfx && G.gfx.lights) {
+      e.beacon = G.gfx.lights.add({ x: -16, y: 6, z: -40, color: 0x3388ff, intensity: 10, radius: 20, flicker: 0.2, fog: 1 });
+    }
+  }
+
+  // Public: shut the generator back down (restart / checkpoint restore before
+  // stage 4). Stops the loop and releases the beacon light so a replay does
+  // not leave a second generator drone and a stale light in the pool.
+  stopGenerator(e) {
+    e = e || this._findGenerator();
+    if (!e) return;
+    if (e.audio) { e.audio.stop(); e.audio = null; }
+    if (e.beacon) { e.beacon.remove(); e.beacon = null; }
+    e.on = false;
+    e.shakeT = 0;
+    if (e.mesh) { e.mesh.position.x = e.x; e.mesh.position.y = e.y; }
   }
 
   _addLadder(f) {
@@ -702,20 +741,6 @@ export class Props {
   }
 
   // ---------------- interactions ----------------
-  _startGenerator(e) {
-    const G = this.G;
-    if (e.on) return;
-    e.on = true;
-    e.shakeT = 1.2;
-    e.audio = G.audio.play('generator', { x: e.x, y: e.y, z: e.z, vol: 0.7, loop: true });
-    G.events.emit('message', { text: 'Generator online', sub: 'Evacuation beacon powered', time: 4 });
-    G.events.emit('noise', { x: e.x, z: e.z, r: 40 });
-    G.events.emit('generator', {});
-    if (G.gfx && G.gfx.lights) {
-      e.beacon = G.gfx.lights.add({ x: -16, y: 6, z: -40, color: 0x3388ff, intensity: 10, radius: 20, flicker: 0.2, fog: 1 });
-    }
-  }
-
   _climbLadder(e) {
     const G = this.G, p = G.player;
     this._climb = { e: e, t: 0, dur: 0.9, y0: p.pos.y, y1: e.y + e.h, x: e.x, z: e.z };
@@ -1042,6 +1067,7 @@ export class Props {
       if (e.fireHandle) e.fireHandle.remove();
       if (e.alarmHandle) e.alarmHandle.stop();
       if (e.audio) e.audio.stop();
+      if (e.kind === 'generator' && e.beacon) { e.beacon.remove(); e.beacon = null; }
     }
   }
 }

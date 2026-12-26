@@ -280,6 +280,14 @@ export class AudioSys {
     this.pannerModel = (this.G.quality === 'high') ? 'HRTF' : 'equalpower';
     this.log = (G && Array.isArray(G.audioLog)) ? G.audioLog : null;
     this._pose = null;
+    this._roomInside = null;
+    // Looped voices that were already written to the log and then stopped
+    // while the log was detached (segment warm-up) still need their 'stop'
+    // event in the soundtrack. { id, fade } entries, drained by resync().
+    this._pendingStops = [];
+    // Last ambience volume per key, so ambGain() only writes a 'vol' event
+    // when the target actually changes.
+    this._ambVol = new Map();
     this._bindEvents();
   }
 
@@ -415,6 +423,15 @@ export class AudioSys {
     rec.id = id; rec.name = name; rec.meta = meta;
     rec.vol = o.vol == null ? 1 : o.vol;
     rec.stopped = false;
+    // Everything renderLog() needs to rebuild this voice later, even when the
+    // 'play' event could not be written (log detached during a warm-up).
+    rec.loop = !!o.loop;
+    rec.x = o.x == null ? null : o.x;
+    rec.y = o.y == null ? null : o.y;
+    rec.z = o.z == null ? null : o.z;
+    rec.rate = o.rate == null ? 1 : o.rate;
+    rec.occ = occ ? 1 : 0;
+    rec.logged = false;
     this.voices.set(id, rec);
     if (this.log) {
       this.log.push({
@@ -426,19 +443,94 @@ export class AudioSys {
         rate: o.rate == null ? 1 : o.rate,
         loop: !!o.loop, occ,
       });
+      rec.logged = true;
     }
     const self = this;
-    return {
+    const handle = {
+      id,
       stop() { self.stopVoice(id); },
       setVol(v2) { const vv = self.voices.get(id); if (vv) vv.setVol(v2); },
       setPos(x, y, z) { const vv = self.voices.get(id); if (vv) vv.setPos(x, y, z); },
     };
+    // Keep the handle in sync with the record it names: ambGain() probes
+    // .stopped/.dead on the handle to notice a stopAll()/reset(), and the
+    // record is the only place those flags really live.
+    try {
+      Object.defineProperties(handle, {
+        stopped: {
+          configurable: true,
+          enumerable: false,
+          get() { const r = self.voices.get(id); return !!(r && r.stopped); },
+        },
+        dead: {
+          configurable: true,
+          enumerable: false,
+          get() { const r = self.voices.get(id); return !!(r && r.dead); },
+        },
+      });
+    } catch (e) { /* non-extensible host object: the getters above are best effort */ }
+    return handle;
   }
 
   stopVoice(id) {
     const v = this.voices.get(id);
     if (!v) return;
+    // A logged loop stopped while the log is detached would otherwise be left
+    // playing forever in the rendered soundtrack: queue the stop for resync().
+    if (!this.log && v.logged && !v.stopped) {
+      this._pendingStops.push({ id, fade: 0.06 });
+    }
     v.stop();
+  }
+
+  /* Re-attach the log after a detached warm-up: every looped voice that is
+   * still alive but was never written (or was stopped while detached) gets
+   * its event now, at the current time, so renderLog() knows the id. */
+  resync() {
+    if (!this.log) return;
+    const t = this.now();
+    for (const v of this.voices.values()) {
+      if (!v || !v.loop || v.stopped || v.logged) continue;
+      this.log.push({
+        t, op: 'play', id: v.id, name: v.name,
+        x: v.x == null ? null : v.x,
+        y: v.y == null ? null : v.y,
+        z: v.z == null ? null : v.z,
+        vol: v.vol == null ? 1 : v.vol,
+        rate: v.rate == null ? 1 : v.rate,
+        loop: true, occ: v.occ || 0,
+      });
+      v.logged = true;
+    }
+    if (this._pendingStops.length) {
+      for (let i = 0; i < this._pendingStops.length; i++) {
+        const s = this._pendingStops[i];
+        this.log.push({ t, op: 'stop', id: s.id, fade: s.fade == null ? 0.06 : s.fade });
+      }
+      this._pendingStops.length = 0;
+    }
+    if (this._roomInside != null) {
+      this.log.push({ t, op: 'room', inside: this._roomInside });
+    }
+  }
+
+  stopAll() {
+    for (const v of this.voices.values()) v.stop();
+    this.voices.clear();
+    this.ambVoices.clear();
+    for (let i = 0; i < this.musicVoices.length; i++) this.musicVoices[i].stop();
+    this.musicVoices.length = 0;
+    if (this.log) this.log.push({ t: this.now(), op: 'stopall' });
+  }
+
+  reset() {
+    this.stopAll();
+    this.musicState = 'none';
+    this._roomInside = null;
+    this.duckT = 0;
+    this.heartbeatT = 0;
+    this.breathT = 0;
+    this.eventT = 9;
   }
 
   setVolume(v) {
@@ -546,16 +638,43 @@ export class AudioSys {
       this.graph.sendStreet.gain.setTargetAtTime(target, now, 0.3);
       this.graph.sendInt.gain.setTargetAtTime(1 - target, now, 0.3);
     }
+    if (this.log && this._roomInside !== (inside ? 1 : 0)) {
+      this._roomInside = inside ? 1 : 0;
+      this.log.push({ t: this.now(), op: 'room', inside: this._roomInside });
+    }
   }
 
   ambGain(name, vol) {
     const key = 'amb_' + name;
     let v = this.ambVoices.get(key);
+    if (v) {
+      // The handle only carries its id: the authoritative flags live on the
+      // voice record. A record that is gone (stopAll()/reset() cleared the
+      // map), or that is flagged stopped, means the loop is over for good.
+      // With a live ctx a dead record (missing buffer/graph) is over too;
+      // without one — pure log mode — records are created with dead: true
+      // on purpose and must keep running.
+      const rec = this.voices.get(v.id);
+      const dead = !!(rec && rec.dead) && !!this.ctx;
+      if (!rec || rec.stopped || dead) {
+        this.ambVoices.delete(key);
+        this._ambVol.delete(key);
+        v = null;
+      }
+    }
     if (!v) {
-      if (!this.ready || !this.ctx) return;
+      if (!this.ready && !this.log) return;
+      // play() writes the 'play' event itself, or resync() picks the loop up
+      // when the log happens to be detached right now.
       v = this.play(name, { loop: true, vol });
       this.ambVoices.set(key, v);
-    } else if (Math.abs((v.vol == null ? 0 : v.vol) - vol) > 0.01) {
+      this._ambVol.set(key, vol);
+      return;
+    }
+    const last = this._ambVol.has(key) ? this._ambVol.get(key) : (v.vol == null ? 0 : v.vol);
+    if (Math.abs(last - vol) > 0.01) {
+      this._ambVol.set(key, vol);
+      // setVol() already writes the 'vol' event; never duplicate it.
       v.setVol(vol);
     }
   }
@@ -619,6 +738,14 @@ export class AudioSys {
     gain.setValueAtTime(1, when);
     gain.linearRampToValueAtTime(target, when + 0.02);
     gain.linearRampToValueAtTime(1, when + (dur == null ? 0.6 : dur));
+  }
+
+  roomAt(ctx, inside, when) {
+    const g = this.graphs.get(ctx);
+    if (!g) return;
+    const target = inside ? 0 : 1;
+    g.sendStreet.gain.setTargetAtTime(target, when, 0.3);
+    g.sendInt.gain.setTargetAtTime(1 - target, when, 0.3);
   }
 
   setVolumeAt(ctx, v, when) {
@@ -687,6 +814,7 @@ export async function renderLog(log, duration, t0, sampleRate) {
       case 'music': { sys.musicAt(ctx, e.state, when); break; }
       case 'listener': { sys.listenerAt(ctx, e, when); break; }
       case 'duck': { sys.duckAt(ctx, e.db, e.dur, when); break; }
+      case 'room': { sys.roomAt(ctx, e.inside, when); break; }
       case 'setvol': { sys.setVolumeAt(ctx, e.v, when); break; }
       case 'mute': { sys.setMuteAt(ctx, e.v, when); break; }
       default: break;

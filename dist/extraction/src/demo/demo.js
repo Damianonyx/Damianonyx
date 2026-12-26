@@ -31,6 +31,9 @@ const _bossC = new THREE.Vector3();
 const _mayaC = new THREE.Vector3();
 const _mid = new THREE.Vector3();
 const _axisOff = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+// Intensity of the two cold-white generator bay floods. 260 blew the frame
+// out to white; 62 keeps the bay readable without clipping the soldier.
+const GEN_FLOOD = 62;
 
 function finite(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
 function horiz(ax, az, bx, bz) { return Math.hypot(bx - ax, bz - az); }
@@ -131,6 +134,19 @@ export class Demo {
     this._usePt = new THREE.Vector3();
     this._usePrev = false;
     this._useRelease = 0;
+    // Shot-local smoothed framing yaws and stored world offsets. These never
+    // feed back into the simulation: player.aimYaw / the bot are untouched.
+    this._stYaw = null;
+    this._wideOff = new THREE.Vector3();
+    this._wideValid = false;
+    this._wideOrbit = 0;
+    this._bossLook = new THREE.Vector3();
+    this._bossLookInit = false;
+    // boss:fight framing yaw: the direction from the soldier to the boss,
+    // captured at the cut and slewed at most 0.7 rad/s.
+    this._bossYaw = null;
+    this._landPt = new THREE.Vector3(0, 0, -58);
+    this._stabCfg = { maxDeg: 48, maxMove: 4.8 };
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
@@ -148,6 +164,7 @@ export class Demo {
     this.segmentIndex = -1;
     this.G.state = 'play';
     this.G._demoActive = true;
+    if (this.G.camCtl) this.G.camCtl.aimFromPlayer = true;
     if (this.G.input && typeof this.G.input.setBot === 'function') this.G.input.setBot(this._botFn);
     this._installHudOverlay();
     this._enterSegment(0, true);
@@ -163,6 +180,9 @@ export class Demo {
     this.intent = null;
     if (this.G.camCtl) {
       this.G.camCtl.setCine(null);
+      this.G.camCtl.stab = null;
+      this.G.camCtl.stabCut = true;
+      this.G.camCtl.aimFromPlayer = false;
       this.G.camCtl.setMode(this._saved && this._saved.camMode ? this._saved.camMode : 'follow');
     }
     if (this.G.hud) { this.G.hud.visible = true; this.G.hud.opacity = 1; }
@@ -185,6 +205,7 @@ export class Demo {
       this.done = false;
       this.G.state = 'play';
       this.G._demoActive = true;
+      if (this.G.camCtl) this.G.camCtl.aimFromPlayer = true;
       if (this.G.input && typeof this.G.input.setBot === 'function') this.G.input.setBot(this._botFn);
       this._installHudOverlay();
     }
@@ -216,8 +237,11 @@ export class Demo {
       this._updateOverlay();
       // In manual mode (record.mjs / tests) freeze at the end instead of
       // restoring the pre-demo state: the audio log must stay at t=45.
-      if (this.G.manual) { this.active = false; this.done = true; }
-      else this.stop();
+      if (this.G.manual) {
+        this.active = false;
+        this.done = true;
+        if (this.G.camCtl) { this.G.camCtl.stab = null; this.G.camCtl.aimFromPlayer = false; }
+      } else this.stop();
       return out;
     }
     const idx = segmentAt(this.time);
@@ -294,9 +318,15 @@ export class Demo {
     this._usePrev = false;
     this._useRelease = 0;
     this._ots2Yaw = null;
+    this._stYaw = null;
+    this._wideValid = false;
+    this._wideOrbit = 0;
+    this._bossLookInit = false;
+    this._bossYaw = null;
 
     this._applySegmentTod(i);
     this._setupSegment(i);
+    if (this.G.camCtl) { this.G.camCtl.stab = this._stabCfg; this.G.camCtl.aimFromPlayer = true; }
     this.bot.reset();
     this.bot.lookAhead();
     this.intent = this.bot.update(0);
@@ -335,6 +365,9 @@ export class Demo {
     if (audio) audio.log = null;
     for (let s = 0; s < steps; s++) this._advance(FIXED_DT);
     if (audio) audio.log = savedLog;
+    // Looped voices (wind, rain, city, fires) that started while the log was
+    // detached are now written at the current time so renderLog() knows them.
+    if (audio && savedLog && typeof audio.resync === 'function') audio.resync();
   }
 
   _advance(dt) {
@@ -708,7 +741,7 @@ export class Demo {
     for (let i = 0; i < this._genFloods.length; i++) {
       const f = this._genFloods[i];
       f.visible = on;
-      f.intensity = on ? 260 : 0;
+      f.intensity = on ? GEN_FLOOD : 0;
     }
     if (on) {
       const gen = this._generatorEntity();
@@ -860,8 +893,8 @@ export class Demo {
     const G = this.G, b = G.boss;
     if (!b || typeof b.start !== 'function') return;
     b.start();
-    b.maxHp = 1800;
-    b.hp = 700;
+    b.maxHp = 3200;
+    b.hp = 1500;
     b.phase = 1;
     b.state = 'intro';
     b.stateT = 4.25; // landing (intro t=5.55) lands at segment t=1.30 => 33.8 s
@@ -1024,43 +1057,53 @@ export class Demo {
 
   // Pick the wide-shot side: free line to the player and to >= 2 living
   // enemies, outside the bus. Scores ten candidates around the player and
-  // keeps the best; the choice is held for the shot so it does not jitter.
+  // keeps the best. The choice is made ONCE, on the first frame of the shot,
+  // and stored as a world offset from the player; afterwards the camera only
+  // rides with the player plus a slow 0.06 rad/s orbit, so it can never race
+  // around the soldier when the bot's aimYaw turns.
   _streetWide(pl, outPos, outLook) {
     const p = pl.pos;
-    const yaw = pl.aimYaw;
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const C = this._busCands;
-    const R = 6.2;
-    C[0].set(p.x + rx * R, p.y + 2.2, p.z + rz * R);
-    C[1].set(p.x - rx * R, p.y + 2.2, p.z - rz * R);
-    C[2].set(p.x + rx * R * 0.7 + fx * R * 0.7, p.y + 2.2, p.z + rz * R * 0.7 + fz * R * 0.7);
-    C[3].set(p.x - rx * R * 0.7 + fx * R * 0.7, p.y + 2.2, p.z - rz * R * 0.7 + fz * R * 0.7);
-    C[4].set(p.x + rx * R * 0.7 - fx * R * 0.7, p.y + 2.2, p.z + rz * R * 0.7 - fz * R * 0.7);
-    C[5].set(p.x - rx * R * 0.7 - fx * R * 0.7, p.y + 2.2, p.z - rz * R * 0.7 - fz * R * 0.7);
-    C[6].set(p.x + fx * R, p.y + 2.4, p.z + fz * R);
-    C[7].set(p.x - fx * R, p.y + 2.4, p.z - fz * R);
-    C[8].set(p.x + rx * R * 0.45 + fx * R * 0.9, p.y + 2.3, p.z + rz * R * 0.45 + fz * R * 0.9);
-    C[9].set(p.x - rx * R * 0.45 + fx * R * 0.9, p.y + 2.3, p.z - rz * R * 0.45 + fz * R * 0.9);
-    const chest = this._busPts[0].set(p.x, p.y + 1.35, p.z);
-    let best = -1, bestScore = -1;
-    for (let i = 0; i < 10; i++) {
-      const c = C[i];
-      if (!this._busClear(c)) continue;
-      if (!this._sphereClear(chest.x, chest.y, chest.z, c.x, c.y, c.z, 0.25)) continue;
-      const n = this._visibleEnemies(c, null);
-      if (n < 2) continue;
-      const dx = c.x - p.x, dz = c.z - p.z;
-      const side = Math.abs(dx * rx + dz * rz) / (Math.hypot(dx, dz) || 1);
-      const score = n * 10 + side * 4;
-      if (score > bestScore) { bestScore = score; best = i; }
+    const dt = Math.max(0, Math.min(1 / 30, this.G.dt || 0));
+    if (!this._wideValid) {
+      const yaw0 = pl.aimYaw;
+      const fx0 = Math.sin(yaw0), fz0 = Math.cos(yaw0);
+      const rx0 = Math.cos(yaw0), rz0 = -Math.sin(yaw0);
+      const C0 = this._busCands;
+      const R0 = 6.2;
+      C0[0].set(p.x + rx0 * R0, p.y + 2.2, p.z + rz0 * R0);
+      C0[1].set(p.x - rx0 * R0, p.y + 2.2, p.z - rz0 * R0);
+      C0[2].set(p.x + rx0 * R0 * 0.7 + fx0 * R0 * 0.7, p.y + 2.2, p.z + rz0 * R0 * 0.7 + fz0 * R0 * 0.7);
+      C0[3].set(p.x - rx0 * R0 * 0.7 + fx0 * R0 * 0.7, p.y + 2.2, p.z - rz0 * R0 * 0.7 + fz0 * R0 * 0.7);
+      C0[4].set(p.x + rx0 * R0 * 0.7 - fx0 * R0 * 0.7, p.y + 2.2, p.z + rz0 * R0 * 0.7 - fz0 * R0 * 0.7);
+      C0[5].set(p.x - rx0 * R0 * 0.7 - fx0 * R0 * 0.7, p.y + 2.2, p.z - rz0 * R0 * 0.7 - fz0 * R0 * 0.7);
+      C0[6].set(p.x + fx0 * R0, p.y + 2.4, p.z + fz0 * R0);
+      C0[7].set(p.x - fx0 * R0, p.y + 2.4, p.z - fz0 * R0);
+      C0[8].set(p.x + rx0 * R0 * 0.45 + fx0 * R0 * 0.9, p.y + 2.3, p.z + rz0 * R0 * 0.45 + fz0 * R0 * 0.9);
+      C0[9].set(p.x - rx0 * R0 * 0.45 + fx0 * R0 * 0.9, p.y + 2.3, p.z - rz0 * R0 * 0.45 + fz0 * R0 * 0.9);
+      const chest0 = this._busPts[0].set(p.x, p.y + 1.35, p.z);
+      let best0 = -1, bestScore0 = -1;
+      for (let i = 0; i < 10; i++) {
+        const c = C0[i];
+        if (!this._busClear(c)) continue;
+        if (!this._sphereClear(chest0.x, chest0.y, chest0.z, c.x, c.y, c.z, 0.25)) continue;
+        const n = this._visibleEnemies(c, null);
+        if (n < 2) continue;
+        const dx = c.x - p.x, dz = c.z - p.z;
+        const side = Math.abs(dx * rx0 + dz * rz0) / (Math.hypot(dx, dz) || 1);
+        const score = n * 10 + side * 4;
+        if (score > bestScore0) { bestScore0 = score; best0 = i; }
+      }
+      if (best0 < 0) best0 = this._busClear(C0[0]) ? 0 : 1;
+      this._busSide = (best0 === 0 || best0 === 2 || best0 === 4 || best0 === 8) ? 1 : -1;
+      this._wideOff.copy(C0[best0]).sub(p);
+      this._wideOrbit = 0;
+      this._wideValid = true;
     }
-    if (best < 0) {
-      // Fallback: the pure right side, pushed out of the bus if needed.
-      best = this._busClear(C[0]) ? 0 : 1;
-    }
-    this._busSide = (best === 0 || best === 2 || best === 4 || best === 8) ? 1 : -1;
-    outPos.copy(C[best]);
+    this._wideOrbit += 0.06 * dt;
+    const ca = Math.cos(this._wideOrbit), sa = Math.sin(this._wideOrbit);
+    const ox = this._wideOff.x * ca + this._wideOff.z * sa;
+    const oz = -this._wideOff.x * sa + this._wideOff.z * ca;
+    outPos.set(p.x + ox, p.y + this._wideOff.y, p.z + oz);
     // Never above the soldier's head: looking down from a high camera put him
     // at the top edge of the frame with the pack filling the foreground.
     if (outPos.y > p.y + 1.9) outPos.y = p.y + 1.9;
@@ -1115,6 +1158,67 @@ export class Demo {
     }
     if (n === 0) return null;
     return Math.atan2(sx / n - p.pos.x, sz / n - p.pos.z);
+  }
+
+  // Smoothed framing yaw for the over-shoulder street shots. Captured at the
+  // cut, then moved along the shortest angle towards the soldier's aim with a
+  // 0.35 s time constant and at most 0.8 rad/s. The soldier may turn faster
+  // than the camera; that looks natural and never whips the shot around.
+  _stYawFor(dt, aimYaw) {
+    if (this._stYaw === null || this._stYaw === undefined || !isFinite(this._stYaw)) {
+      this._stYaw = aimYaw;
+      return this._stYaw;
+    }
+    const d = angDiff(this._stYaw, aimYaw);
+    const step = Math.min(Math.abs(d), 0.8 * (dt || 0), Math.abs(d) * (1 - Math.exp(-(dt || 0) / 0.35)));
+    this._stYaw += (d > 0 ? 1 : -1) * step;
+    return this._stYaw;
+  }
+
+  // boss:fight framing yaw: at the cut capture the direction from the soldier
+  // to the boss; afterwards slew towards the current direction at no more than
+  // 0.7 rad/s so the shot never whips around when the boss circles.
+  _bossYawFor(dt) {
+    const G = this.G, p = G.player, b = G.boss;
+    let want = null;
+    if (p && b && b.pos) want = Math.atan2(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
+    if (this._bossYaw === null || this._bossYaw === undefined || !isFinite(this._bossYaw)) {
+      this._bossYaw = (want !== null) ? want : (p ? p.aimYaw : 0);
+      return this._bossYaw;
+    }
+    if (want !== null) {
+      const d = angDiff(this._bossYaw, want);
+      const maxStep = 0.7 * (dt || 0);
+      if (Math.abs(d) <= maxStep) this._bossYaw = want;
+      else this._bossYaw += (d > 0 ? 1 : -1) * maxStep;
+    }
+    return this._bossYaw;
+  }
+
+  // Keep the soldier inside the frame: if the horizontal angle between the
+  // view direction and the direction to his chest is larger than 17 deg, the
+  // look point is turned towards the chest until it is exactly 17 deg.
+  _keepSubjectInFrame(pos, look, chest, limitDeg) {
+    let vx = look.x - pos.x, vz = look.z - pos.z;
+    const vl = Math.hypot(vx, vz);
+    if (vl < 1e-4) return;
+    vx /= vl; vz /= vl;
+    let cx = chest.x - pos.x, cz = chest.z - pos.z;
+    const cl = Math.hypot(cx, cz);
+    if (cl < 1e-4) return;
+    cx /= cl; cz /= cl;
+    const dot = clamp(vx * cx + vz * cz, -1, 1);
+    const ang = Math.acos(dot);
+    const LIMIT = (limitDeg === undefined ? 17 : limitDeg) * DEG;
+    if (ang <= LIMIT) return;
+    const cross = vx * cz - vz * cx;
+    const a = ang - LIMIT;
+    const s = Math.sin(a), co = Math.cos(a);
+    const sign = cross >= 0 ? 1 : -1;
+    const rx = vx * co + cz * s * sign;
+    const rz = vz * co - vx * s * sign;
+    look.x = pos.x + rx * vl;
+    look.z = pos.z + rz * vl;
   }
 
   // street:ots2 yaw: at the cut (or when the shot starts) capture the
@@ -1210,7 +1314,7 @@ export class Demo {
         const u = 1 - this._genFlicker / 0.5;
         const fl = 0.30 + 0.70 * Math.abs(Math.sin(u * 43.0) * Math.sin(u * 19.0 + 1.7));
         if (this._genFloods) {
-          for (let i = 0; i < this._genFloods.length; i++) this._genFloods[i].intensity = 260 * fl;
+          for (let i = 0; i < this._genFloods.length; i++) this._genFloods[i].intensity = GEN_FLOOD * fl;
         }
       }
     } else if (id === 'boss') {
@@ -1626,7 +1730,7 @@ export class Demo {
   // The single cine camera solver. Candidates, in priority order:
   //   0 wanted side, 1 mirrored side, 2 raised +0.6 m, 3 shortened.
   // The current choice is held for at least 1.2 s unless it is blocked.
-  _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap, viewCone) {
+  _solveCine(subjects, n, wantPos, wantLook, fov, blend, dt, snap, viewCone, ots) {
     const G = this.G;
     const chest = subjects[0];
     const second = n > 1 ? subjects[1] : null;
@@ -1640,10 +1744,12 @@ export class Demo {
     const lat = dx * rx + dz * rz;
     const fwd = dx * fx + dz * fz;
     const C = this._camCand;
-    /* Over-shoulder shots (blend < 0.5) get a 1.5 m floor and a 0.62 m side
-       offset so the soldier sits in the left third; full cine shots get 1.8 m. */
-    const ots = blend < 0.5;
-    this._camMinD = ots ? 1.5 : 1.8;
+    /* Over-shoulder shots get a 1.5 m floor and a 0.62 m side offset so the
+       soldier sits in the left third; full cine shots get 1.8 m. The caller
+       names the shot class explicitly: a full-blend OTS shot (street:ots,
+       street:aim, boss:fight) must not be treated as a cine shot. */
+    const isOts = !!ots;
+    this._camMinD = isOts ? 1.5 : 1.8;
     C[0].set(wantPos.x, wantPos.y, wantPos.z);
     C[1].set(chest.x + fx * fwd - rx * lat, wantPos.y, chest.z + fz * fwd - rz * lat);
     C[2].set(wantPos.x, wantPos.y + 0.6, wantPos.z);
@@ -1775,15 +1881,25 @@ export class Demo {
       const fx = Math.sin(yaw), fz = Math.cos(yaw);
       const rx = Math.cos(yaw), rz = -Math.sin(yaw);
       if (t < 3.5) {
-        key = 'street:ots'; blend = 0.2; fov = 55;
+        key = 'street:ots'; blend = 1; fov = 55;
+        // Smoothed framing yaw: the camera never inherits the soldier's fast
+        // aim turns, so the shot cannot jump when he snaps onto a target.
+        const sy = this._stYawFor(dt, yaw);
+        const sfx = Math.sin(sy), sfz = Math.cos(sy);
+        const srx = Math.cos(sy), srz = -Math.sin(sy);
         // 0.5 m further back and 0.25 m further out: the pack no longer
         // fills 40 % of the frame.
-        pos.set(p.x - fx * 2.8 + rx * 0.80, p.y + 1.62, p.z - fz * 2.8 + rz * 0.80);
-        look.set(p.x + fx * 8, p.y + 1.30, p.z + fz * 8);
+        pos.set(p.x - sfx * 2.8 + srx * 0.80, p.y + 1.62, p.z - sfz * 2.8 + srz * 0.80);
+        look.set(p.x + sfx * 8, p.y + 1.30, p.z + sfz * 8);
+        this._keepSubjectInFrame(pos, look, S[0]);
       } else if (t < 6.0) {
-        key = 'street:aim'; blend = 0.35; fov = 45;
-        pos.set(p.x - fx * 2.0 + rx * 0.67, p.y + 1.55, p.z - fz * 2.0 + rz * 0.67);
-        look.set(p.x + fx * 12, p.y + 1.35, p.z + fz * 12);
+        key = 'street:aim'; blend = 1; fov = 45;
+        const sy = this._stYawFor(dt, yaw);
+        const sfx = Math.sin(sy), sfz = Math.cos(sy);
+        const srx = Math.cos(sy), srz = -Math.sin(sy);
+        pos.set(p.x - sfx * 2.0 + srx * 0.67, p.y + 1.55, p.z - sfz * 2.0 + srz * 0.67);
+        look.set(p.x + sfx * 12, p.y + 1.35, p.z + sfz * 12);
+        this._keepSubjectInFrame(pos, look, S[0]);
       } else if (t < 8.6) {
         // Side-wide: the side is chosen by free view to the player AND at
         // least two living enemies, and never from inside the bus.
@@ -1799,6 +1915,7 @@ export class Demo {
         const orx = Math.cos(oy), orz = -Math.sin(oy);
         pos.set(p.x - ofx * 3.3 + orx * 0.95, p.y + 1.62, p.z - ofz * 3.3 + orz * 0.95);
         look.set(p.x + ofx * 4.5, p.y + 1.15, p.z + ofz * 4.5);
+        this._keepSubjectInFrame(pos, look, S[0]);
       }
     } else if (id === 'rescue') {
       const m = this._maya;
@@ -1843,21 +1960,21 @@ export class Demo {
       const gen = this._generatorEntity();
       if (gen) addSubj(this._mid.set(gen.x, gen.y + 0.9, gen.z));
       // Hold: 2.8 m side-on at (-9.6, 1.45, -17.0). When the engine catches
-      // (~t 1.35) pull back smoothly to (-6.2, 2.1, -14.6) so the floods and
+      // (~t 1.35) pull back smoothly to (-7.4, 1.95, -15.7) so the floods and
       // the whole bay read. Both ends are >= 1.5 m clear of the crate / fire /
-      // barrel cluster that sits south of z -18.
+      // barrel cluster that sits south of z -18, and the pull-back stops short
+      // of the lamp post and the wall behind it.
       const u = smoothstep(1.35, 2.3, t);
       key = 'gen'; blend = 1; fov = lerp(50, 56, u);
-      pos.set(lerp(-9.6, -6.2, u), lerp(1.45, 2.1, u), lerp(-17.0, -14.6, u));
+      pos.set(lerp(-9.6, -7.4, u), lerp(1.45, 1.95, u), lerp(-17.0, -15.7, u));
       look.set(lerp(-8.0, -9.0, u), lerp(1.1, 1.2, u), -19.5);
       // After the generator catches he steps back off the panel and looks up
-      // at the floods.
+      // at the floods. The camera position is left alone; only the look point
+      // rises, and only to y 2.0 so the frame still holds the machine.
       if (G.mission && G.mission.generatorOn) {
         const k = smoothstep(0.0, 0.7, t - this._genOnT);
         if (k > 0) {
-          pos.x = lerp(pos.x, -5.4, k * 0.8);
-          pos.y = lerp(pos.y, 2.3, k * 0.8);
-          look.set(lerp(look.x, -9.0, k), lerp(look.y, 3.4, k), -19.5);
+          look.set(lerp(look.x, -9.0, k), lerp(look.y, 2.0, k), -19.5);
         }
       }
     } else if (id === 'boss') {
@@ -1878,7 +1995,30 @@ export class Demo {
         key = 'boss:dive'; blend = 1; fov = 62;
         const rx = Math.cos(yaw), rz = -Math.sin(yaw);
         pos.set(p.x - fx * 3.4 + rx * 1.1, p.y + 1.1, p.z - fz * 3.4 + rz * 1.1);
-        look.set(bp.x, bp.y + 2.6, bp.z);
+        // Damped look point: the boss flies over the camera, and aiming
+        // straight at it would swing the shot up to 29 deg in one frame.
+        if (!this._bossLookInit) {
+          this._bossLook.set(bp.x, Math.max(bp.y + 2.6, 4), bp.z);
+          this._bossLookInit = true;
+        } else if (dt > 0) {
+          const k = 1 - Math.exp(-dt / 0.35);
+          this._bossLook.x += (bp.x - this._bossLook.x) * k;
+          this._bossLook.y += (Math.max(bp.y + 2.6, 4) - this._bossLook.y) * k;
+          this._bossLook.z += (bp.z - this._bossLook.z) * k;
+        }
+        look.copy(this._bossLook);
+        // Never let the look point come closer than 6 m horizontally to the
+        // camera: push it out along the camera -> landing point direction.
+        let ldx = look.x - pos.x, ldz = look.z - pos.z;
+        const lh = Math.hypot(ldx, ldz);
+        if (lh < 6) {
+          let gx = this._landPt.x - pos.x, gz = this._landPt.z - pos.z;
+          const gl = Math.hypot(gx, gz);
+          if (gl < 1e-4) { gx = 0; gz = -1; } else { gx /= gl; gz /= gl; }
+          if (lh < 1e-4) { ldx = gx; ldz = gz; } else { ldx /= lh; ldz /= lh; }
+          look.x = pos.x + ldx * 6;
+          look.z = pos.z + ldz * 6;
+        }
       } else if (t < 10.5) {
         if (b && b.actionPhase === 'windup' && /wing|sweep|slam/i.test(kind)) {
           key = 'boss:sweep'; blend = 1; fov = 58;
@@ -1887,20 +2027,40 @@ export class Demo {
           const dl = Math.hypot(dx, dz) || 1;
           pos.set(this._mid.x - dz / dl * 9, this._mid.y + 1.5, this._mid.z + dx / dl * 9);
           look.copy(this._mid);
-        } else {
-          // Medium-wide, 6 m behind the player: the whole boss is visible.
-          key = 'boss:fight'; blend = 0.3; fov = 55;
-          pos.set(p.x - fx * 6.0, p.y + 2.1, p.z - fz * 6.0);
-          look.set(bp.x, bp.y + 2.4, bp.z);
-        }
       } else {
-        // Slow orbit while it screams.
+        // Low three-quarter: the camera sits behind the soldier and to his
+        // right, so he occupies the left third and never hides the boss's
+        // legs. The side offset grows 1.7 -> 2.5 m and the distance shrinks
+        // 4.6 -> 3.9 m over 3..10 s (slow push-in). The framing yaw is the
+        // smoothed soldier->boss direction, never the raw aimYaw, so the shot
+        // holds while the boss circles.
+        key = 'boss:fight'; blend = 1; fov = 50;
+        const by = this._bossYawFor(dt);
+        const bfx = Math.sin(by), bfz = Math.cos(by);
+        const brx = Math.cos(by), brz = -Math.sin(by);
+        const u = smoothstep(3.0, 10.0, t);
+        const side = lerp(1.7, 2.5, u);
+        const back = lerp(4.6, 3.9, u);
+        pos.set(p.x - bfx * back + brx * side, p.y + 1.25, p.z - bfz * back + brz * side);
+        // Look at the boss chest, shifted 0.9 m to the camera's left: the boss
+        // lands about 10 % of the frame width right of centre at fov 50.
+        look.set(bp.x - brx * 0.9, bp.y + 2.9, bp.z - brz * 0.9);
+        this._keepSubjectInFrame(pos, look, S[0], 21);
+      }
+      } else {
+        // Slow orbit while it screams. The start angle continues on the same
+        // side as the fight shot (behind the soldier, to his right) so the cut
+        // at 10.5 s does not swing around the pair.
         key = 'boss:end'; blend = 1; fov = 55;
-        const a = (t - 10.5) * 0.32;
         const cx = (p.x + bp.x) * 0.5, cz = (p.z + bp.z) * 0.5;
-        const R = 9.5;
-        pos.set(cx + Math.sin(a) * R, p.y + 2.4, cz + Math.cos(a) * R);
-        look.set(cx, bp.y + 2.4, cz);
+        const R = 8.0;
+        const by = this._bossYawFor(dt);
+        const brx = Math.cos(by), brz = -Math.sin(by);
+        let a0 = Math.atan2(p.x - cx + brx * 2.1, p.z - cz + brz * 2.1);
+        if (!isFinite(a0)) a0 = 0;
+        const a = a0 + (t - 10.5) * 0.22;
+        pos.set(cx + Math.sin(a) * R, p.y + 1.7, cz + Math.cos(a) * R);
+        look.set(cx, bp.y + 1.6, cz);
       }
     }
 
@@ -1909,9 +2069,17 @@ export class Demo {
     if (id === 'street_fight' && t >= 6.0 && t < 8.6) this._streetWide(pl, pos, look);
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
-    this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0);
+    const otsShot = key === 'street:ots' || key === 'street:aim' || key === 'boss:fight';
+    this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0, otsShot);
     if (id === 'supermarket') this._clampMarketCam(pl);
     this._cut = false;
+    // Stabiliser: the demo owns the camera, so the final output transform is
+    // rate limited. A cut (snap) takes the new transform unchanged.
+    if (c && c.stab) {
+      if (id === 'boss' && t < 3.0) { c.stab.maxDeg = 72; c.stab.maxMove = 6; }
+      else { c.stab.maxDeg = 48; c.stab.maxMove = 4.8; }
+      if (snap) c.stabCut = true;
+    }
 
     // Light handheld noise, deterministic value noise, plus explosion shake.
     const n1 = valueNoise(G.time * 0.9 + 3.1) * 0.012;

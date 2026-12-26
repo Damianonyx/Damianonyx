@@ -3,6 +3,20 @@
  * Node 22 ESM. Records the running game's demo mode to a 1920x1080 H.264 MP4
  * with the game's own procedural audio. No dependencies except Playwright
  * (resolved via createRequire) and the ffmpeg/ffprobe CLI tools.
+ *
+ * Determinism: seekSegment() is NOT repeatable inside one page (particles,
+ * colliders and pools keep state), but a freshly loaded page with a fixed
+ * seed reproduces the exact same scene every time, independent of viewport
+ * size, quality and rendering. Therefore:
+ *   - the game URL always carries &seed=<n> (--seed, default 7);
+ *   - every video chunk runs in a freshly launched browser with a freshly
+ *     loaded page and exactly ONE seekSegment() call, then the browser is
+ *     closed (a worker boots before every chunk, and again on every retry);
+ *   - every audio segment runs in its own fresh page (own context with the
+ *     LX_AUDIO_LOG init script), one after the other;
+ *   - stills that cross a segment boundary get a fresh page too.
+ * Both passes write a state signature (sig_video.json / sig_audio.json)
+ * using the same frame numbering so the two can be compared afterwards.
  */
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
@@ -43,6 +57,12 @@ const MIME = {
 
 const TIMEOUT_MS = 1200000; // 20 minutes for every page wait
 const PROGRESS_INTERVAL_MS = 15000; // print loading progress every 15 s
+const FPS = 30; // film frame rate
+const STEPS_PER_FRAME = 2; // game steps (1/60 s each) per film frame
+const DEFAULT_SEED = 7;
+const SIG_VIDEO_FILE = 'sig_video.json';
+const SIG_AUDIO_FILE = 'sig_audio.json';
+const SEGMENTS_FILE = 'segments.json';
 
 /* ------------------------------------------------------------------ */
 /* args                                                                */
@@ -67,6 +87,7 @@ function parseArgs(argv) {
     quality: 'high',
     tex: null,
     params: null,
+    seed: DEFAULT_SEED,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -88,6 +109,7 @@ function parseArgs(argv) {
       case '--quality': args.quality = argv[++i]; break;
       case '--tex': args.tex = argv[++i]; break;
       case '--param': args.params = argv[++i]; break;
+      case '--seed': args.seed = parseInt(argv[++i], 10); break;
       default:
         if (a.startsWith('--')) {
           console.error('Unknown option: ' + a);
@@ -112,6 +134,10 @@ function parseArgs(argv) {
       process.exit(1);
     }
     args.tex = t;
+  }
+  if (!(args.seed >= 0)) {
+    console.error('Error: --seed must be a non-negative integer.');
+    process.exit(1);
   }
   return args;
 }
@@ -171,6 +197,108 @@ async function loadPlaywright() {
     }
   } catch (e) { /* ignore */ }
   throw new Error('Cannot find Playwright. Install it with: npm install playwright');
+}
+
+/* ------------------------------------------------------------------ */
+/* state signature (sync check)                                        */
+/* ------------------------------------------------------------------ */
+
+/* Evaluated inside the page. Must stay byte-identical in the video and
+ * the audio pass: same inputs, same order, same rounding. */
+const SIG_FN = `(() => {
+  const LX = window.LX;
+  const G = LX && LX.G;
+  if (!G) return 0;
+  const nums = [];
+  const push = (v) => nums.push(v);
+  const player = G.player;
+  const camera = G.camera;
+  const boss = G.boss;
+  if (player) {
+    if (player.pos) { push(player.pos.x); push(player.pos.z); }
+    push(player.hp);
+    push(player.aimYaw);
+  }
+  if (camera) {
+    if (camera.position) { push(camera.position.x); push(camera.position.y); push(camera.position.z); }
+    if (camera.quaternion) { push(camera.quaternion.x); push(camera.quaternion.y); }
+  }
+  if (boss) {
+    push(boss.hp);
+    if (boss.pos) { push(boss.pos.x); push(boss.pos.z); }
+  }
+  const list = (G.zombies && G.zombies.list) || [];
+  for (let i = 0; i < list.length; i++) {
+    const z = list[i];
+    if (!z || z.dead) continue;
+    if (z.pos) { push(z.pos.x); push(z.pos.z); }
+  }
+  let h = 7;
+  for (let i = 0; i < nums.length; i++) {
+    h = (h * 31 + Math.round((Number(nums[i]) || 0) * 1e4)) | 0;
+  }
+  return h;
+})()`;
+
+async function readJsonFile(file) {
+  try {
+    return JSON.parse(await fsp.readFile(file, 'utf8'));
+  } catch (e) {
+    return null;
+  }
+}
+
+async function writeJsonFile(file, data) {
+  const tmp = file + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify(data));
+  await fsp.rename(tmp, file);
+}
+
+/* Merge { frame: sig } maps and write atomically, so --resume keeps the
+ * signatures of the chunks that were already recorded.
+ *
+ * Several workers call this at the same time for the same file, so the
+ * read-modify-write cycles are serialised through a module-level promise
+ * chain: each call appends its own operation and returns its own result.
+ * The chain is re-seeded after every operation, so a rejection neither
+ * loses the later calls nor blocks them. */
+let sigQueue = Promise.resolve();
+
+function mergeSigFile(file, entries) {
+  const run = sigQueue.then(async () => {
+    const data = (await readJsonFile(file)) || {};
+    for (const k of Object.keys(entries)) data[k] = entries[k];
+    await writeJsonFile(file, data);
+  });
+  // Whatever happens, the next call starts from a resolved promise.
+  sigQueue = run.catch(() => {});
+  return run;
+}
+
+/* Compare the two signature files on their common frames. Differences
+ * are a warning on stderr, never an abort. */
+async function compareSignatures(framesDir) {
+  const videoFile = path.join(framesDir, SIG_VIDEO_FILE);
+  const audioFile = path.join(framesDir, SIG_AUDIO_FILE);
+  if (!fs.existsSync(videoFile) || !fs.existsSync(audioFile)) return;
+  const video = (await readJsonFile(videoFile)) || {};
+  const audio = (await readJsonFile(audioFile)) || {};
+  const common = Object.keys(video).filter((k) => Object.prototype.hasOwnProperty.call(audio, k));
+  if (common.length === 0) {
+    console.log('Sync check: no common frames');
+    return;
+  }
+  common.sort((a, b) => Number(a) - Number(b));
+  let identical = 0;
+  const diffs = [];
+  for (const k of common) {
+    if (video[k] === audio[k]) identical++;
+    else diffs.push(Number(k));
+  }
+  console.log('Sync check: ' + identical + ' of ' + common.length + ' frames identical');
+  if (diffs.length > 0) {
+    console.error('Sync check: first differing frames: ' + diffs.slice(0, 5).join(', '));
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -272,11 +400,9 @@ async function waitForGame(page, gameUrl) {
   if (err) throw new Error('Game error: ' + err);
 }
 
-async function setupPage(page, gameUrl) {
-  page.setDefaultTimeout(TIMEOUT_MS);
-  await waitForGame(page, gameUrl);
-  await page.evaluate(async () => {
-    if (window.LX && !window.LX.demo) await window.LX.startDemo();
+async function installCapture(page) {
+  await page.evaluate((sigSrc) => {
+    if (window.LX && !window.LX.demo) window.LX.startDemo();
     window.__lxCaptureFrame = async (frameIndex, W, H, doStep) => {
       const LX = window.LX;
       // The WebGL drawing buffer is cleared after compositing, so a
@@ -285,6 +411,9 @@ async function setupPage(page, gameUrl) {
       // immediately before drawImage().
       if (doStep) { LX.step(1 / 60, 2); LX.render(); }
       else { LX.render(); }
+      // Signature of the state that was just drawn: right after the
+      // step, before the next one. Identical code in the audio pass.
+      const sig = (0, eval)(sigSrc);
       const canvas = document.createElement('canvas');
       canvas.width = W; canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -295,79 +424,115 @@ async function setupPage(page, gameUrl) {
       const filename = 'f' + String(frameIndex).padStart(5, '0') + '.jpg';
       const resp = await fetch('/__upload/' + filename, { method: 'PUT', body: buf });
       if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
+      return sig;
     };
-  });
+  }, SIG_FN);
+}
+
+async function setupPage(page, gameUrl) {
+  page.setDefaultTimeout(TIMEOUT_MS);
+  await waitForGame(page, gameUrl);
+  await installCapture(page);
 }
 
 /* ------------------------------------------------------------------ */
 /* video                                                               */
 /* ------------------------------------------------------------------ */
 
+/* Split every segment into ceil(length / 90) equal parts of whole
+ * frames, then clip the lot to [--from, --to]. */
 function buildJobs(segments, args) {
-  const startFrame = Math.round(args.from * 30);
-  const endFrame = Math.round(args.to * 30);
+  const startFrame = Math.round(args.from * FPS);
+  const endFrame = Math.round(args.to * FPS);
   const jobs = [];
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
-    const segStartFrame = Math.round(seg.start * 30);
-    const segEndFrame = Math.round(seg.end * 30);
-    let chunkStart = Math.max(startFrame, segStartFrame);
-    const chunkEnd = Math.min(endFrame, segEndFrame);
-    while (chunkStart < chunkEnd) {
-      const chunkEndFrame = Math.min(chunkStart + 60, chunkEnd);
-      const frames = [];
-      for (let f = chunkStart; f < chunkEndFrame; f++) frames.push(f);
+    const segStartFrame = Math.round(seg.start * FPS);
+    const segEndFrame = Math.round(seg.end * FPS);
+    const segLen = segEndFrame - segStartFrame;
+    if (segLen <= 0) continue;
+    const parts = Math.max(1, Math.ceil(segLen / 90));
+    const bounds = [];
+    for (let p = 0; p <= parts; p++) bounds.push(segStartFrame + Math.floor((segLen * p) / parts));
+    for (let p = 0; p < parts; p++) {
+      const chunkStart = Math.max(startFrame, bounds[p]);
+      const chunkEnd = Math.min(endFrame, bounds[p + 1]);
+      if (chunkStart >= chunkEnd) continue;
       jobs.push({
         segIndex: i,
         segStart: seg.start,
         firstFrame: chunkStart,
-        frameCount: chunkEndFrame - chunkStart,
-        frames,
+        frameCount: chunkEnd - chunkStart,
       });
-      chunkStart = chunkEndFrame;
     }
   }
   return jobs;
 }
 
+/* Frame numbering, identical in the video and the audio pass:
+ * segment 0 starts at film frame 0, so its frame i is captured after i
+ * steps; every other segment starts at segStart > 0, so its frame
+ * segStart + i is captured after i + 1 steps (the first frame of the
+ * film itself is captured without any step). */
+function frameStepCount(job, i) {
+  return job.segIndex === 0 ? i : i + 1;
+}
+
+/* Run one chunk in the given fresh page: exactly ONE seekSegment() call,
+ * then step/capture every frame of the chunk. Returns { frame: sig }. */
 async function processChunk(page, job, framesDir, args) {
   const W = args.width, H = args.height;
   await page.evaluate((segIndex) => window.LX.demo.seekSegment(segIndex), job.segIndex);
-  const segStartFrame = Math.round(job.segStart * 30);
+  const segStartFrame = Math.round(job.segStart * FPS);
   const firstFrame = job.firstFrame;
   const frameCount = job.frameCount;
+  const sigs = {};
 
   if (firstFrame === 0) {
+    // Warm-up renders (shaders, textures, HUD caches) happen in their own
+    // evaluate(); the capture render must happen in the same synchronous
+    // task as drawImage() or the drawing buffer is already cleared.
     await page.evaluate(() => { for (let i = 0; i < 4; i++) window.LX.render(); });
     if (!frameExists(framesDir, 0)) {
-      await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, false), [0, W, H]);
+      sigs[0] = await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, false), [0, W, H]);
+    } else {
+      await page.evaluate(() => { window.LX.render(); });
     }
     for (let i = 1; i < frameCount; i++) {
       if (!frameExists(framesDir, i)) {
-        await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, true), [i, W, H]);
+        sigs[i] = await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, true), [i, W, H]);
       } else {
         await page.evaluate(() => { window.LX.step(1 / 60, 2); window.LX.render(); });
       }
     }
   } else {
-    const skipFrame = Math.max(segStartFrame, firstFrame - 5);
-    const skipSteps = (skipFrame - segStartFrame) * 2;
-    if (skipSteps > 0) {
-      await page.evaluate((n) => window.LX.step(1 / 60, n), skipSteps);
+    // Fast-forward to the frame before the first wanted frame. With
+    // a = firstFrame - segStartFrame the first captured frame needs
+    // frameStepCount(job, a) steps (a in segment 0, a + 1 elsewhere),
+    // so exactly frameStepCount(job, a) - 1 steps must run before the
+    // first capture step. Of those, the last min(4, total) are done one
+    // by one with a render so the state is exact; the rest is done in
+    // one step() call without rendering.
+    const a = firstFrame - segStartFrame;
+    const total = Math.max(0, frameStepCount(job, a) - 1);
+    const warmup = Math.min(4, total);
+    const bulk = total - warmup;
+    if (bulk > 0) {
+      await page.evaluate((n) => window.LX.step(1 / 60, n), bulk * STEPS_PER_FRAME);
     }
-    const warmup = firstFrame - 1 - skipFrame;
     for (let i = 0; i < warmup; i++) {
       await page.evaluate(() => { window.LX.step(1 / 60, 2); window.LX.render(); });
     }
     for (let i = 0; i < frameCount; i++) {
       const frameIndex = firstFrame + i;
       if (!frameExists(framesDir, frameIndex)) {
-        await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, true), [frameIndex, W, H]);
+        sigs[frameIndex] = await page.evaluate(([f, w, h]) => window.__lxCaptureFrame(f, w, h, true), [frameIndex, W, H]);
       } else {
         await page.evaluate(() => { window.LX.step(1 / 60, 2); window.LX.render(); });
       }
     }
   }
+  return sigs;
 }
 
 async function openWorkerPage(browser, gameUrl) {
@@ -377,79 +542,112 @@ async function openWorkerPage(browser, gameUrl) {
   return { context, page };
 }
 
-async function worker(id, pw, gameUrl, framesDir, args, state) {
-  // Each worker gets its own chromium process: the software renderer
-  // uses exactly one CPU core per browser, so sharing one browser
-  // across workers gives no parallelism.
+/* Boot a fresh browser + page for one chunk. A failed boot is retried
+ * once with a brand new browser. */
+async function bootFreshPage(pw, gameUrl) {
   let browser = await launchBrowser(pw);
   try {
-    let context = null;
-    let page = null;
-    try {
-      ({ context, page } = await openWorkerPage(browser, gameUrl));
-    } catch (err) {
-      try { await browser.close(); } catch (e) { /* ignore */ }
-      browser = await launchBrowser(pw);
-      ({ context, page } = await openWorkerPage(browser, gameUrl));
+    const handle = await openWorkerPage(browser, gameUrl);
+    return { browser, context: handle.context, page: handle.page };
+  } catch (err) {
+    try { await browser.close(); } catch (e) { /* ignore */ }
+    browser = await launchBrowser(pw);
+    const handle = await openWorkerPage(browser, gameUrl);
+    return { browser, context: handle.context, page: handle.page };
+  }
+}
+
+async function closeFreshPage(handle) {
+  if (!handle) return;
+  try { await handle.context.close(); } catch (e) { /* ignore */ }
+  try { await handle.browser.close(); } catch (e) { /* ignore */ }
+}
+
+async function worker(id, pw, gameUrl, framesDir, args, state) {
+  // Only worker 0 reads the segments, and it reads them from the first
+  // page it boots (reading SEGMENTS changes nothing, so that page may
+  // also serve its first chunk). The other workers wait for state.ready
+  // before touching state.jobs.
+  if (id === 0) {
+    let segments = null;
+    if (args.resume) {
+      // --resume: the segments may already be cached, in which case no
+      // browser has to be booted just to read them.
+      const cached = await readJsonFile(path.join(framesDir, SEGMENTS_FILE));
+      if (Array.isArray(cached)) segments = cached;
     }
-    // Only the first worker reads the segments (no extra page just for
-    // them) and builds the deterministic job list; the others wait for
-    // state.ready before touching state.jobs.
-    if (id === 0) {
+    if (!segments) {
+      let handle = null;
       try {
-        const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
+        handle = await bootFreshPage(pw, gameUrl);
+        segments = await handle.page.evaluate(() => window.LX.demo.SEGMENTS);
+        await writeJsonFile(path.join(framesDir, SEGMENTS_FILE), segments);
         state.jobs = buildJobs(segments, args);
         state.total = state.jobs.reduce((s, j) => s + j.frameCount, 0);
         state.startTime = Date.now();
-        console.log(`Recording ${state.total} video frames in ${state.jobs.length} chunks using ${args.workers} worker(s)...`);
-        state.readyResolve();
+        console.log('Recording ' + state.total + ' video frames in ' + state.jobs.length + ' chunks using ' + args.workers + ' worker(s)...');
+        // The first chunk can reuse this page: it has exactly one
+        // seekSegment() call in it, and nothing else has run yet.
+        if (state.jobs.length > 0) state.firstPage = handle;
+        else await closeFreshPage(handle);
       } catch (err) {
+        if (handle) await closeFreshPage(handle);
         state.readyReject(err);
         throw err;
       }
     } else {
-      await state.ready;
+      state.jobs = buildJobs(segments, args);
+      state.total = state.jobs.reduce((s, j) => s + j.frameCount, 0);
+      state.startTime = Date.now();
+      console.log('Recording ' + state.total + ' video frames in ' + state.jobs.length + ' chunks using ' + args.workers + ' worker(s)...');
     }
-    while (true) {
-      const jobIndex = state.nextJob++;
-      if (jobIndex >= state.jobs.length) break;
-      const job = state.jobs[jobIndex];
-      // --resume: skip chunks whose frames all exist without stepping
-      // through them in the browser. buildJobs has no frames array, so
-      // the frame range is derived from firstFrame + frameCount.
-      let allExist = true;
-      for (let f = job.firstFrame; f < job.firstFrame + job.frameCount; f++) {
-        if (!frameExists(framesDir, f)) { allExist = false; break; }
-      }
-      if (args.resume && allExist) {
-        state.framesDone += job.frameCount;
-        printProgress(id, state);
-        continue;
-      }
-      let retries = 0;
-      while (retries < 3) {
-        try {
-          await processChunk(page, job, framesDir, args);
-          break;
-        } catch (err) {
-          retries++;
-          console.error(`[worker ${id}] chunk ${jobIndex} failed (attempt ${retries}/3): ${err.message}`);
-          if (retries >= 3) throw err;
-          // The renderer may be in a bad state after a failed chunk:
-          // close and relaunch the whole browser, not just the page.
-          try { await context.close(); } catch (e) { /* ignore */ }
-          try { await browser.close(); } catch (e) { /* ignore */ }
-          browser = await launchBrowser(pw);
-          ({ context, page } = await openWorkerPage(browser, gameUrl));
-        }
-      }
+    state.readyResolve();
+  } else {
+    await state.ready;
+  }
+
+  while (true) {
+    const jobIndex = state.nextJob++;
+    if (jobIndex >= state.jobs.length) break;
+    const job = state.jobs[jobIndex];
+    // --resume: skip chunks whose frames all exist without booting a
+    // browser at all. buildJobs has no frames array, so the frame range
+    // is derived from firstFrame + frameCount.
+    let allExist = true;
+    for (let f = job.firstFrame; f < job.firstFrame + job.frameCount; f++) {
+      if (!frameExists(framesDir, f)) { allExist = false; break; }
+    }
+    if (args.resume && allExist) {
       state.framesDone += job.frameCount;
-      // Print progress after every finished chunk.
       printProgress(id, state);
+      continue;
     }
-    await context.close();
-  } finally {
-    try { await browser.close(); } catch (e) { /* ignore */ }
+    // Every chunk gets its own freshly launched browser and freshly
+    // loaded page, so the single seekSegment() call in it reproduces
+    // exactly the same scene as in any other worker.
+    let handle = (id === 0 && state.firstPage) ? state.firstPage : null;
+    if (handle) state.firstPage = null;
+    let retries = 0;
+    while (retries < 3) {
+      if (!handle) handle = await bootFreshPage(pw, gameUrl);
+      try {
+        const sigs = await processChunk(handle.page, job, framesDir, args);
+        await mergeSigFile(path.join(framesDir, SIG_VIDEO_FILE), sigs);
+        break;
+      } catch (err) {
+        retries++;
+        console.error('[worker ' + id + '] chunk ' + jobIndex + ' failed (attempt ' + retries + '/3): ' + err.message);
+        await closeFreshPage(handle);
+        handle = null;
+        if (retries >= 3) throw err;
+        // The renderer may be in a bad state after a failed chunk: the
+        // retry boots a completely new browser and page.
+      }
+    }
+    if (handle) await closeFreshPage(handle);
+    state.framesDone += job.frameCount;
+    // Print progress after every finished chunk.
+    printProgress(id, state);
   }
 }
 
@@ -458,7 +656,7 @@ function printProgress(id, state) {
   const elapsed = (now - state.startTime) / 1000;
   const spf = elapsed / Math.max(1, state.framesDone);
   const eta = (state.total - state.framesDone) * spf;
-  console.log(`[worker ${id}] ${state.framesDone}/${state.total} frames (${((state.framesDone / state.total) * 100).toFixed(1)}%), ${spf.toFixed(3)} s/frame, ETA ${formatTime(eta)}`);
+  console.log('[worker ' + id + '] ' + state.framesDone + '/' + state.total + ' frames (' + ((state.framesDone / state.total) * 100).toFixed(1) + '%), ' + spf.toFixed(3) + ' s/frame, ETA ' + formatTime(eta));
 }
 
 async function runVideo(pw, gameUrl, framesDir, args) {
@@ -481,8 +679,13 @@ async function runVideo(pw, gameUrl, framesDir, args) {
     ready,
     readyResolve,
     readyReject,
+    firstPage: null,
   };
-  await Promise.all(Array.from({ length: args.workers }, (_, i) => worker(i, pw, gameUrl, framesDir, args, state)));
+  try {
+    await Promise.all(Array.from({ length: args.workers }, (_, i) => worker(i, pw, gameUrl, framesDir, args, state)));
+  } finally {
+    if (state.firstPage) await closeFreshPage(state.firstPage);
+  }
   console.log('Video recording complete.');
 }
 
@@ -490,73 +693,162 @@ async function runVideo(pw, gameUrl, framesDir, args) {
 /* audio                                                               */
 /* ------------------------------------------------------------------ */
 
-async function runAudio(browser, gameUrl, framesDir, args) {
-  const context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
-  await context.addInitScript(() => { window.LX_AUDIO_LOG = []; });
-  const page = await context.newPage();
-  page.setDefaultTimeout(TIMEOUT_MS);
-  await waitForGame(page, gameUrl);
-  await page.evaluate(async () => { if (window.LX && !window.LX.demo) await window.LX.startDemo(); });
-  const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
-
-  console.log('Playing demo for audio capture...');
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    await page.evaluate((idx) => window.LX.demo.seekSegment(idx), i);
-    const frames = Math.round((seg.end - seg.start) * 30);
-    await page.evaluate((n) => { for (let k = 0; k < n; k++) window.LX.step(1 / 60, 2); }, frames);
-    if (i < segments.length - 1) {
-      await page.evaluate(() => {
-        const G = window.LX.G;
-        if (G.audio && G.audio.voices) {
-          for (const v of G.audio.voices.values()) {
-            if (v && v.stop) { try { v.stop(undefined, 0.05); } catch (e) { /* ignore */ } }
-          }
-        }
-      });
+/* Play one segment in its own fresh page and return its event log.
+ * The page is closed by the caller. */
+async function captureSegmentAudio(page, seg, segIndex) {
+  await page.evaluate((idx) => window.LX.demo.seekSegment(idx), segIndex);
+  const frames = Math.round((seg.end - seg.start) * FPS);
+  const sigs = await page.evaluate(async ([n, segStart, isFirst, sigSrc]) => {
+    const LX = window.LX;
+    const sigs = {};
+    // Film frame numbering, identical to the video pass: segment 0
+    // starts at film frame 0, so the state after s steps (s = 0..n-1)
+    // is film frame s; every other segment starts at segStartFrame, so
+    // the state after s steps (s = 1..n) is film frame segStartFrame+s-1.
+    // All n frames are stepped in every segment. Only segment 0 has a
+    // frame before its first step: film frame 0, the untouched state.
+    // Every other segment's first film frame is captured after one step.
+    if (isFirst) sigs[String(segStart)] = (0, eval)(sigSrc);
+    for (let s = 1; s <= n; s++) {
+      LX.step(1 / 60, 2);
+      const frame = isFirst ? s : segStart + s - 1;
+      if (frame < segStart + n) sigs[String(frame)] = (0, eval)(sigSrc);
+    }
+    LX.render();
+    return sigs;
+  }, [frames, Math.round(seg.start * FPS), segIndex === 0, SIG_FN]);
+  const raw = await page.evaluate(() => window.LX_AUDIO_LOG);
+  const log = raw.map((e) => {
+    // Clamp every event time into the segment and re-base the voice ids
+    // so ids from different pages can never collide.
+    const t = Math.min(seg.end, Math.max(seg.start, e.t));
+    const id = (e.id === null || e.id === undefined) ? e.id : e.id + (segIndex + 1) * 1000000;
+    return { ...e, t, id };
+  });
+  // Every looping voice that is still playing at the end of the segment
+  // gets an explicit stop just before the segment boundary.
+  const stopped = new Set();
+  for (const e of log) {
+    if (e.op === 'stop') stopped.add(e.id);
+  }
+  for (const e of log) {
+    if (e.op === 'play' && e.loop === true && !stopped.has(e.id)) {
+      log.push({ t: seg.end - 0.02, op: 'stop', id: e.id });
     }
   }
+  return { log, sigs };
+}
 
-  const log = await page.evaluate(() => window.LX_AUDIO_LOG);
-  console.log(`Audio log collected: ${log.length} events. Rendering offline mix...`);
-  await page.evaluate(async (log) => {
-    const mod = await import('/extraction/src/audio/engine.js');
-    const buf = await mod.renderLog(log, 45, 0, 48000);
-    const wav = encodeWav(buf);
-    await fetch('/__upload/audio.wav', { method: 'PUT', body: wav });
-    function encodeWav(buffer) {
-      const numCh = buffer.numberOfChannels;
-      const len = buffer.length * numCh * 2;
-      const ab = new ArrayBuffer(44 + len);
-      const view = new DataView(ab);
-      const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-      writeStr(0, 'RIFF');
-      view.setUint32(4, 36 + len, true);
-      writeStr(8, 'WAVE');
-      writeStr(12, 'fmt ');
-      view.setUint32(16, 16, true);
-      view.setUint16(20, 1, true);
-      view.setUint16(22, numCh, true);
-      view.setUint32(24, buffer.sampleRate, true);
-      view.setUint32(28, buffer.sampleRate * numCh * 2, true);
-      view.setUint16(32, numCh * 2, true);
-      view.setUint16(34, 16, true);
-      writeStr(36, 'data');
-      view.setUint32(40, len, true);
-      let off = 44;
-      const chans = [];
-      for (let c = 0; c < numCh; c++) chans.push(buffer.getChannelData(c));
-      for (let i = 0; i < buffer.length; i++) {
-        for (let c = 0; c < numCh; c++) {
-          let s = Math.max(-1, Math.min(1, chans[c][i]));
-          view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-          off += 2;
+async function runAudio(pw, gameUrl, framesDir, args) {
+  let segments = null;
+  if (args.resume) {
+    const cached = await readJsonFile(path.join(framesDir, SEGMENTS_FILE));
+    if (Array.isArray(cached)) segments = cached;
+  }
+  if (!segments) {
+    // Read the segments from a throwaway page; it is closed straight
+    // away, every segment is played in its own fresh page below.
+    const browser = await launchBrowser(pw);
+    try {
+      const handle = await openWorkerPage(browser, gameUrl);
+      segments = await handle.page.evaluate(() => window.LX.demo.SEGMENTS);
+      await handle.context.close();
+    } finally {
+      try { await browser.close(); } catch (e) { /* ignore */ }
+    }
+    await writeJsonFile(path.join(framesDir, SEGMENTS_FILE), segments);
+  }
+
+  console.log('Playing demo for audio capture...');
+  const allLog = [];
+  const allSigs = {};
+  // The browser/context/page of the LAST segment are kept open: the
+  // offline mix is rendered and uploaded in that very page. Every other
+  // segment is closed as soon as its events are collected.
+  let lastBrowser = null;
+  let lastContext = null;
+  let lastPage = null;
+  try {
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const isLast = i === segments.length - 1;
+      // One fresh browser, one fresh context (with the audio log init
+      // script) and one fresh page per segment: exactly one
+      // seekSegment() call in each.
+      const browser = await launchBrowser(pw);
+      let context = null;
+      let page = null;
+      try {
+        context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
+        await context.addInitScript(() => { window.LX_AUDIO_LOG = []; });
+        page = await context.newPage();
+        page.setDefaultTimeout(TIMEOUT_MS);
+        await waitForGame(page, gameUrl);
+        await page.evaluate(async () => { if (window.LX && !window.LX.demo) await window.LX.startDemo(); });
+        const res = await captureSegmentAudio(page, seg, i);
+        for (const e of res.log) allLog.push(e);
+        Object.assign(allSigs, res.sigs);
+        console.log('[audio] segment ' + i + ' (' + seg.start + '-' + seg.end + 's): ' + res.log.length + ' events');
+        if (isLast) {
+          lastBrowser = browser;
+          lastContext = context;
+          lastPage = page;
+        }
+      } finally {
+        if (!isLast) {
+          try { if (context) await context.close(); } catch (e) { /* ignore */ }
+          try { await browser.close(); } catch (e) { /* ignore */ }
         }
       }
-      return new Blob([ab], { type: 'audio/wav' });
     }
-  }, log);
-  await context.close();
+
+    // Stable sort by time: events of different pages are interleaved in
+    // segment order, and equal times keep their insertion order.
+    allLog.sort((a, b) => a.t - b.t);
+    console.log('Audio log collected: ' + allLog.length + ' events. Rendering offline mix...');
+    if (!lastPage) throw new Error('No audio page was created');
+    await lastPage.evaluate(async (log) => {
+      const mod = await import('/extraction/src/audio/engine.js');
+      const buf = await mod.renderLog(log, 45, 0, 48000);
+      const wav = encodeWav(buf);
+      await fetch('/__upload/audio.wav', { method: 'PUT', body: wav });
+      function encodeWav(buffer) {
+        const numCh = buffer.numberOfChannels;
+        const len = buffer.length * numCh * 2;
+        const ab = new ArrayBuffer(44 + len);
+        const view = new DataView(ab);
+        const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+        writeStr(0, 'RIFF');
+        view.setUint32(4, 36 + len, true);
+        writeStr(8, 'WAVE');
+        writeStr(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, numCh, true);
+        view.setUint32(24, buffer.sampleRate, true);
+        view.setUint32(28, buffer.sampleRate * numCh * 2, true);
+        view.setUint16(32, numCh * 2, true);
+        view.setUint16(34, 16, true);
+        writeStr(36, 'data');
+        view.setUint32(40, len, true);
+        let off = 44;
+        const chans = [];
+        for (let c = 0; c < numCh; c++) chans.push(buffer.getChannelData(c));
+        for (let i = 0; i < buffer.length; i++) {
+          for (let c = 0; c < numCh; c++) {
+            let s = Math.max(-1, Math.min(1, chans[c][i]));
+            view.setInt16(off, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+            off += 2;
+          }
+        }
+        return new Blob([ab], { type: 'audio/wav' });
+      }
+    }, allLog);
+    await mergeSigFile(path.join(framesDir, SIG_AUDIO_FILE), allSigs);
+  } finally {
+    try { if (lastContext) await lastContext.close(); } catch (e) { /* ignore */ }
+    try { if (lastBrowser) await lastBrowser.close(); } catch (e) { /* ignore */ }
+  }
 
   const rawWav = path.join(framesDir, 'audio.wav');
   const normWav = path.join(framesDir, 'audio_norm.wav');
@@ -564,7 +856,7 @@ async function runAudio(browser, gameUrl, framesDir, args) {
   console.log('Normalising audio with ffmpeg loudnorm...');
   await execFileAsync('ffmpeg', [
     '-y', '-i', rawWav,
-    '-af', `loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=out:st=${fadeStart}:d=0.5`,
+    '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=out:st=' + fadeStart + ':d=0.5',
     '-ar', '48000', '-ac', '2', normWav,
   ]);
   console.log('Audio normalised: ' + normWav);
@@ -575,64 +867,97 @@ async function runAudio(browser, gameUrl, framesDir, args) {
 /* stills                                                              */
 /* ------------------------------------------------------------------ */
 
-async function runStills(browser, gameUrl, framesDir, args) {
-  const context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
-  const page = await context.newPage();
-  await setupPage(page, gameUrl);
-  const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
-
+async function runStills(pw, gameUrl, framesDir, args) {
   // Write stills to <out without extension>_stills/t<seconds>.jpg
   const outBase = args.out.replace(/\.[^/.]+$/, '');
   const stillsDir = outBase + '_stills';
   await fsp.mkdir(stillsDir, { recursive: true });
 
-  for (let i = 0; i < args.stills.length; i++) {
-    const t = args.stills[i];
-    const frame = Math.round(t * 30);
-    let segIndex = 0;
-    for (let s = 0; s < segments.length; s++) {
-      if (t >= segments[s].start && t < segments[s].end) { segIndex = s; break; }
-    }
-    await page.evaluate((idx) => window.LX.demo.seekSegment(idx), segIndex);
-    const segStartFrame = Math.round(segments[segIndex].start * 30);
-    const skipSteps = (frame - segStartFrame) * 2;
-    if (skipSteps > 0) {
-      await page.evaluate((n) => window.LX.step(1 / 60, n), skipSteps);
-    }
-    // Warm-up renders (shaders, textures, HUD caches) happen in their own
-    // evaluate(); the final render must happen in the same synchronous
-    // task as drawImage() or the drawing buffer is already cleared.
-    await page.evaluate(() => { for (let k = 0; k < 3; k++) window.LX.render(); });
-
-    // Capture via the upload endpoint into framesDir, then move the file
-    // into the stills directory. The upload filename is computed here in
-    // Node (the browser context has no access to node:path), and the move
-    // uses copyFile + rm because framesDir and stillsDir may live on
-    // different file systems.
-    const stillPath = path.join(stillsDir, `t${t}.jpg`);
-    const uploadName = `still_${t}.jpg`;
-    const uploadedPath = path.join(framesDir, uploadName);
-    const renderStart = Date.now();
-    await page.evaluate(async ([name, W, H]) => {
-      const LX = window.LX;
-      // Render immediately before drawImage in the same synchronous task.
-      LX.render();
-      const canvas = document.createElement('canvas');
-      canvas.width = W; canvas.height = H;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(LX.viewCanvas, 0, 0, W, H);
-      ctx.drawImage(LX.hudCanvas, 0, 0, W, H);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
-      const buf = await blob.arrayBuffer();
-      const resp = await fetch('/__upload/' + encodeURIComponent(name), { method: 'PUT', body: buf });
-      if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
-    }, [uploadName, args.width, args.height]);
-    const renderSecs = (Date.now() - renderStart) / 1000;
-    await fsp.copyFile(uploadedPath, stillPath);
-    await fsp.rm(uploadedPath, { force: true });
-    console.log(`Saved still at t=${t}s (frame ${frame}) -> ${stillPath} (render ${renderSecs.toFixed(2)}s)`);
+  let segments = null;
+  if (args.resume) {
+    const cached = await readJsonFile(path.join(framesDir, SEGMENTS_FILE));
+    if (Array.isArray(cached)) segments = cached;
   }
-  await context.close();
+
+  const times = args.stills.slice().sort((a, b) => a - b);
+  let handle = null;
+  let currentSeg = -1;
+  let lastFrame = -1;
+  try {
+    for (let i = 0; i < times.length; i++) {
+      const t = times[i];
+      const frame = Math.round(t * FPS);
+      if (!segments) {
+        handle = await bootFreshPage(pw, gameUrl);
+        segments = await handle.page.evaluate(() => window.LX.demo.SEGMENTS);
+        await writeJsonFile(path.join(framesDir, SEGMENTS_FILE), segments);
+      }
+      let segIndex = 0;
+      for (let s = 0; s < segments.length; s++) {
+        if (t >= segments[s].start && t < segments[s].end) { segIndex = s; break; }
+      }
+      // A still that belongs to another segment than the previous one
+      // needs a fresh page: seekSegment() is not repeatable in one page.
+      if (!handle || segIndex !== currentSeg) {
+        if (handle) await closeFreshPage(handle);
+        handle = await bootFreshPage(pw, gameUrl);
+        await handle.page.evaluate((idx) => window.LX.demo.seekSegment(idx), segIndex);
+        currentSeg = segIndex;
+        lastFrame = -1;
+      }
+      const segStartFrame = Math.round(segments[segIndex].start * FPS);
+      // Several stills of the same segment are taken in ascending order
+      // in ONE page without another seek: only the missing frames are
+      // stepped. Same numbering as the video pass: a still at film
+      // frame f needs frameStepCount(job, a) steps with
+      // a = f - segStartFrame (a in segment 0, a + 1 elsewhere).
+      const targetFrame = segIndex === 0 ? frame : frame - segStartFrame;
+      // Nothing has been stepped yet in a fresh page, so the first
+      // still of any segment starts from 0 steps.
+      const stepsFrom = lastFrame < 0 ? 0 : lastFrame;
+      const stepsTo = segIndex === 0 ? targetFrame : targetFrame + 1;
+      const stepCount = stepsTo - stepsFrom;
+      if (stepCount < 0) throw new Error('Stills must be given in ascending order within a segment');
+      if (stepCount > 0) {
+        await handle.page.evaluate((n) => { window.LX.step(1 / 60, n); }, stepCount * STEPS_PER_FRAME);
+      }
+      // Warm-up renders (shaders, textures, HUD caches) happen in their own
+      // evaluate(); the final render must happen in the same synchronous
+      // task as drawImage() or the drawing buffer is already cleared.
+      await handle.page.evaluate(() => { for (let k = 0; k < 3; k++) window.LX.render(); });
+
+      // Capture via the upload endpoint into framesDir, then move the file
+      // into the stills directory. The upload filename is computed here in
+      // Node (the browser context has no access to node:path), and the move
+      // uses copyFile + rm because framesDir and stillsDir may live on
+      // different file systems.
+      const stillPath = path.join(stillsDir, 't' + t + '.jpg');
+      const uploadName = 'still_' + t + '.jpg';
+      const uploadedPath = path.join(framesDir, uploadName);
+      const renderStart = Date.now();
+      await handle.page.evaluate(async ([name, W, H]) => {
+        const LX = window.LX;
+        // Render immediately before drawImage in the same synchronous task.
+        LX.render();
+        const canvas = document.createElement('canvas');
+        canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(LX.viewCanvas, 0, 0, W, H);
+        ctx.drawImage(LX.hudCanvas, 0, 0, W, H);
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.96));
+        const buf = await blob.arrayBuffer();
+        const resp = await fetch('/__upload/' + encodeURIComponent(name), { method: 'PUT', body: buf });
+        if (!resp.ok) throw new Error('Upload failed: ' + resp.status);
+      }, [uploadName, args.width, args.height]);
+      const renderSecs = (Date.now() - renderStart) / 1000;
+      await fsp.copyFile(uploadedPath, stillPath);
+      await fsp.rm(uploadedPath, { force: true });
+      lastFrame = stepsTo;
+      console.log('Saved still at t=' + t + 's (frame ' + frame + ') -> ' + stillPath + ' (render ' + renderSecs.toFixed(2) + 's)');
+    }
+  } finally {
+    if (handle) await closeFreshPage(handle);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -641,10 +966,10 @@ async function runStills(browser, gameUrl, framesDir, args) {
 
 async function encode(audioFile, framesDir, args) {
   const out = args.out;
-  const startFrame = Math.round(args.from * 30);
-  const endFrame = Math.round(args.to * 30);
+  const startFrame = Math.round(args.from * FPS);
+  const endFrame = Math.round(args.to * FPS);
   const numFrames = endFrame - startFrame;
-  const duration = numFrames / 30;
+  const duration = numFrames / FPS;
 
   if (!args.audioOnly) {
     for (let f = startFrame; f < endFrame; f++) {
@@ -692,10 +1017,10 @@ async function encode(audioFile, framesDir, args) {
   if (!args.audioOnly) {
     const v = info.streams.find((s) => s.codec_type === 'video');
     if (!v) throw new Error('No video stream in output');
-    if (v.width != args.width || v.height != args.height) throw new Error(`Resolution mismatch: ${v.width}x${v.height} != ${args.width}x${args.height}`);
+    if (v.width != args.width || v.height != args.height) throw new Error('Resolution mismatch: ' + v.width + 'x' + v.height + ' != ' + args.width + 'x' + args.height);
     if (v.r_frame_rate !== '30/1' && v.avg_frame_rate !== '30/1') throw new Error('FPS mismatch: ' + v.r_frame_rate);
     if (v.codec_name !== 'h264') throw new Error('Video codec mismatch: ' + v.codec_name);
-    if (v.nb_frames && v.nb_frames !== 'N/A' && parseInt(v.nb_frames) !== numFrames) throw new Error(`Frame count mismatch: ${v.nb_frames} != ${numFrames}`);
+    if (v.nb_frames && v.nb_frames !== 'N/A' && parseInt(v.nb_frames) !== numFrames) throw new Error('Frame count mismatch: ' + v.nb_frames + ' != ' + numFrames);
     if (Math.abs(parseFloat(v.duration) - duration) > 0.05) throw new Error('Video duration mismatch');
   }
   if (!args.videoOnly) {
@@ -712,8 +1037,37 @@ async function encode(audioFile, framesDir, args) {
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
+function printUsage() {
+  console.log('Usage: node scripts/extraction/record.mjs [options]');
+  console.log('');
+  console.log('Options:');
+  console.log('  --out <file>        Output MP4 (default: dist/extraction/last-extraction-demo.mp4)');
+  console.log('  --frames <dir>      Directory for the intermediate frames (default: temp dir)');
+  console.log('  --workers <n>       Parallel recording workers, one browser each (default: 1-4)');
+  console.log('  --width <px>        Video width (default: 1920)');
+  console.log('  --height <px>       Video height (default: 1080)');
+  console.log('  --from <sec>        Start time of the film (default: 0)');
+  console.log('  --to <sec>          End time of the film, max 45 (default: 45)');
+  console.log('  --seed <n>          Game seed, always passed in the URL (default: 7)');
+  console.log('  --quality <q>       low, medium or high (default: high)');
+  console.log('  --crf <n>           x264 CRF, 0-51 (default: 16)');
+  console.log('  --scale <s>         Extra scale query parameter');
+  console.log('  --tex <px>          Texture size limit in pixels');
+  console.log('  --param <q>         Extra query parameters');
+  console.log('  --stills <t,...>    Write stills at the given times instead of a video');
+  console.log('  --keep              Keep the frames directory');
+  console.log('  --resume            Skip chunks whose frames already exist (requires --keep)');
+  console.log('  --audio-only        Only record and normalise the audio');
+  console.log('  --video-only        Only record the video (no audio track)');
+}
+
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  if (argv.includes('--help') || argv.includes('-h')) {
+    printUsage();
+    return;
+  }
+  const args = parseArgs(argv);
   if (args.audioOnly && args.videoOnly) {
     console.error('Error: --audio-only and --video-only cannot be used together.');
     process.exit(1);
@@ -748,11 +1102,13 @@ async function main() {
 
   const server = await startServer(distDir, framesDir);
   const port = server.address().port;
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const scaleParam = args.scale ? `&scale=${encodeURIComponent(args.scale)}` : '';
-  const texParam = args.tex ? `&tex=${encodeURIComponent(args.tex)}` : '';
-  const extraParam = args.params ? `&${args.params}` : '';
-  const gameUrl = `${baseUrl}/extraction/?demo&manual&w=${args.width}&h=${args.height}&quality=${args.quality}${scaleParam}${texParam}${extraParam}`;
+  const baseUrl = 'http://127.0.0.1:' + port;
+  const scaleParam = args.scale ? '&scale=' + encodeURIComponent(args.scale) : '';
+  const texParam = args.tex ? '&tex=' + encodeURIComponent(args.tex) : '';
+  const extraParam = args.params ? '&' + args.params : '';
+  // The seed is always part of the URL: a freshly loaded page with a
+  // fixed seed reproduces exactly the same scene every time.
+  const gameUrl = baseUrl + '/extraction/?demo&manual&seed=' + args.seed + '&w=' + args.width + '&h=' + args.height + '&quality=' + args.quality + scaleParam + texParam + extraParam;
   console.log('Serving dist/ at ' + baseUrl);
   console.log('Game URL: ' + gameUrl);
 
@@ -760,23 +1116,20 @@ async function main() {
   try {
     const pw = await loadPlaywright();
     if (args.stills) {
-      browser = await launchBrowser(pw);
-      await runStills(browser, gameUrl, framesDir, args);
+      await runStills(pw, gameUrl, framesDir, args);
       console.log('Stills complete.');
       return;
     }
     let audioFile = null;
     if (!args.videoOnly) {
-      browser = await launchBrowser(pw);
       console.log('Recording audio...');
-      audioFile = await runAudio(browser, gameUrl, framesDir, args);
-      try { await browser.close(); } catch (e) { /* ignore */ }
-      browser = null;
+      audioFile = await runAudio(pw, gameUrl, framesDir, args);
     }
     if (!args.audioOnly) {
-      // runVideo launches one browser per worker; no shared browser here.
+      // runVideo launches one browser per chunk; no shared browser here.
       await runVideo(pw, gameUrl, framesDir, args);
     }
+    await compareSignatures(framesDir);
     await encode(audioFile, framesDir, args);
   } catch (err) {
     console.error('Error:', err.message || err);

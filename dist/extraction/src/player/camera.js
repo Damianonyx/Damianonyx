@@ -4,6 +4,8 @@ import { clamp, damp, lerp } from '../core/math.js';
 const UP = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const DEG2RAD = Math.PI / 180;
+const TAU = Math.PI * 2;
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -15,6 +17,23 @@ const _v7 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
+// Stabiliser scratch: allocated once at module level, never per frame.
+const _sPos = new THREE.Vector3();
+const _sVel = new THREE.Vector3();
+const _sDelta = new THREE.Vector3();
+const _sStep = new THREE.Vector3();
+const _sAxis = new THREE.Vector3();
+// Previous stabilised output position: the linear rate limit measures the
+// step from here, never from the raw target.
+const _sPrevPos = new THREE.Vector3();
+const _sClampStep = new THREE.Vector3();
+const _sQDelta = new THREE.Quaternion();
+const _sQTgt = new THREE.Quaternion();
+const _sQStep = new THREE.Quaternion();
+const _sQLast = new THREE.Quaternion();
+const _sQPrevOut = new THREE.Quaternion();
+const _sQInv = new THREE.Quaternion();
+const _sQId = new THREE.Quaternion();
 
 function hash1(n) {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -65,6 +84,20 @@ export class CameraCtl {
     this.shakeAmp = 0.12;
     this.aimPoint = new THREE.Vector3();
     this.aimHit = null;
+    // Optional output stabiliser (demo film only). null by default so normal
+    // play is byte for byte unchanged. { maxDeg, maxMove } are per-second
+    // limits; stabCut === true takes the next transform unchanged.
+    this.stab = null;
+    this.stabCut = true;
+    // Aim decoupling (demo film only). When true the weapons ray and every
+    // aiming consumer use the soldier's eye and aim angles instead of the
+    // rendered camera, so a shot change can never change the fight.
+    this.aimFromPlayer = false;
+    this._stabInit = false;
+    this._stabPos = new THREE.Vector3();
+    this._stabVel = new THREE.Vector3();
+    this._stabQuat = new THREE.Quaternion();
+    this._stabAngVel = 0;
     this._initEvents();
     const p = G.player;
     if (p) {
@@ -127,11 +160,12 @@ export class CameraCtl {
   update(dt) {
     const cam = this.G.camera;
     if (!cam) return;
-    if (this.mode === 'menu') { this._updateMenu(dt); this._apply(); return; }
-    if (this.mode === 'death') { this._updateDeath(dt); this._apply(); return; }
+    if (this.mode === 'menu') { this._updateMenu(dt); this._apply(); this._stabilise(dt); return; }
+    if (this.mode === 'death') { this._updateDeath(dt); this._apply(); this._stabilise(dt); return; }
     this._updateFollow(dt);
     if (this.mode === 'cine' && this.cine) this._blendCine();
     this._apply();
+    this._stabilise(dt);
   }
 
   _apply() {
@@ -143,6 +177,129 @@ export class CameraCtl {
       cam.fov = this.fov;
       cam.updateProjectionMatrix();
     }
+  }
+
+  /* Output stabiliser: the very last stage of update(), after shake, collision
+     and fov. Rate-limits the final camera transform so a shot can never jump
+     more than maxDeg / maxMove per second. A cut (stabCut) takes the new
+     transform unchanged. Normal play leaves stab null and is untouched. */
+  _stabilise(dt) {
+    const stab = this.stab;
+    const cam = this.G.camera;
+    if (!cam) return;
+    if (!stab) {
+      this._stabInit = false;
+      this._stabAngVel = 0;
+      this.stabCut = false;
+      return;
+    }
+    const maxDeg = stab.maxDeg > 0 ? stab.maxDeg : 360;
+    const maxMove = stab.maxMove > 0 ? stab.maxMove : 1e9;
+    if (dt <= 0) {
+      if (this.stabCut || !this._stabInit) {
+        this._stabPos.copy(this.camPos);
+        this._stabQuat.copy(this.camQuat);
+        this._stabVel.set(0, 0, 0);
+        this._stabAngVel = 0;
+        this._stabInit = true;
+      }
+      this.stabCut = false;
+      cam.position.copy(this._stabPos);
+      cam.quaternion.copy(this._stabQuat);
+      cam.updateMatrixWorld();
+      this.camPos.copy(this._stabPos);
+      this.camQuat.copy(this._stabQuat);
+      return;
+    }
+    if (this.stabCut || !this._stabInit) {
+      this._stabPos.copy(this.camPos);
+      this._stabQuat.copy(this.camQuat);
+      this._stabVel.set(0, 0, 0);
+      this._stabAngVel = 0;
+      this._stabInit = true;
+      this.stabCut = false;
+      cam.position.copy(this._stabPos);
+      cam.quaternion.copy(this._stabQuat);
+      cam.updateMatrixWorld();
+      this.camPos.copy(this._stabPos);
+      this.camQuat.copy(this._stabQuat);
+      return;
+    }
+    // Critically damped spring towards the target (position tau 0.16 s).
+    _sPos.copy(this.camPos);
+    // Remember the previous OUTPUT before the spring overwrites _stabPos: the
+    // rate limit is measured from where the camera actually was last frame.
+    _sPrevPos.copy(this._stabPos);
+    const w = 2 * 6.25; // omega = 2 / tau, tau = 0.16 s
+    const f = 1 + 2 * dt * w;
+    const oo = w * w;
+    const hoo = dt * oo;
+    const hhoo = dt * hoo;
+    const detInv = 1 / (f + hhoo);
+    _sVel.copy(this._stabVel);
+    const nx = (f * this._stabPos.x + dt * _sVel.x + hhoo * _sPos.x) * detInv;
+    const ny = (f * this._stabPos.y + dt * _sVel.y + hhoo * _sPos.y) * detInv;
+    const nz = (f * this._stabPos.z + dt * _sVel.z + hhoo * _sPos.z) * detInv;
+    _sVel.x = (_sVel.x + hoo * (_sPos.x - this._stabPos.x)) * detInv;
+    _sVel.y = (_sVel.y + hoo * (_sPos.y - this._stabPos.y)) * detInv;
+    _sVel.z = (_sVel.z + hoo * (_sPos.z - this._stabPos.z)) * detInv;
+    this._stabPos.set(nx, ny, nz);
+    this._stabVel.copy(_sVel);
+    // Limit the step from the previous output to maxMove * dt.
+    _sStep.subVectors(this._stabPos, _sPrevPos);
+    const stepLen = _sStep.length();
+    const maxStep = maxMove * dt;
+    if (stepLen > maxStep && stepLen > 1e-9) {
+      _sStep.multiplyScalar(maxStep / stepLen);
+      this._stabPos.copy(_sPrevPos).add(_sStep);
+      // The spring velocity is the clamped step per second, so the integrator
+      // keeps moving at the limit instead of accumulating a hidden backlog.
+      this._stabVel.copy(_sStep).multiplyScalar(1 / dt);
+    }
+    // Rotation: world-space delta from the previous output to the target.
+    _sQDelta.copy(this.camQuat);
+    _sQPrevOut.copy(this._stabQuat);
+    _sQInv.copy(_sQPrevOut).invert();
+    _sQDelta.multiply(_sQInv);
+    if (_sQDelta.w < 0) {
+      _sQDelta.x = -_sQDelta.x; _sQDelta.y = -_sQDelta.y;
+      _sQDelta.z = -_sQDelta.z; _sQDelta.w = -_sQDelta.w;
+    }
+    let ang = 2 * Math.acos(clamp(_sQDelta.w, -1, 1));
+    if (ang > Math.PI) ang = TAU - ang;
+    const maxAng = maxDeg * DEG2RAD * dt;
+    // Angular speed may grow by at most 160 deg/s per second, so a turn
+    // starts softly instead of snapping to full speed.
+    const wantSpeed = dt > 0 ? ang / dt : 0;
+    const maxGrow = 160 * DEG2RAD * dt;
+    let sp = this._stabAngVel + maxGrow;
+    if (sp > wantSpeed) sp = wantSpeed;
+    this._stabAngVel = sp;
+    // Exponential approach (tau 0.20 s) eases the last part of a turn into
+    // rest instead of stopping dead at the rate limit.
+    const easeAng = ang * (1 - Math.exp(-dt / 0.20));
+    const stepAng = Math.min(easeAng, maxAng, sp * dt);
+    _sQTgt.copy(_sQPrevOut);
+    if (ang > 1e-9 && stepAng > 0) {
+      _sAxis.set(_sQDelta.x, _sQDelta.y, _sQDelta.z);
+      const al = _sAxis.length();
+      if (al > 1e-9) {
+        _sAxis.multiplyScalar(1 / al);
+        _sQStep.setFromAxisAngle(_sAxis, stepAng);
+        // World-space step: new = step * previous.
+        _sQTgt.premultiply(_sQStep);
+        _sQTgt.normalize();
+      }
+    }
+    this._stabQuat.copy(_sQTgt);
+    // The real angular speed is what was actually applied this frame.
+    this._stabAngVel = stepAng / dt;
+    // Write the final transform to the real camera and to the public state.
+    cam.position.copy(this._stabPos);
+    cam.quaternion.copy(this._stabQuat);
+    cam.updateMatrixWorld();
+    this.camPos.copy(this._stabPos);
+    this.camQuat.copy(this._stabQuat);
   }
 
   _updateFollow(dt) {
@@ -328,7 +485,19 @@ export class CameraCtl {
   }
 
   aimRay(outOrigin, outDir) {
-    const cam = this.G.camera;
+    const G = this.G;
+    if (this.aimFromPlayer) {
+      const p = G.player;
+      if (p && typeof p.eye === 'function') p.eye(outOrigin);
+      else if (p) outOrigin.set(p.pos.x, p.pos.y + 1.55, p.pos.z);
+      else outOrigin.set(0, 1.55, 0);
+      const yaw = (p && p.aimYaw) || 0;
+      const pitch = (p && p.aimPitch) || 0;
+      const cp = Math.cos(pitch);
+      outDir.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+      return outDir;
+    }
+    const cam = G.camera;
     outOrigin.copy(cam.position);
     cam.getWorldDirection(outDir);
     return outDir;
@@ -340,7 +509,10 @@ export class CameraCtl {
     this.aimRay(o, d);
     let minT = 0;
     const p = G.player;
-    if (p) {
+    if (this.aimFromPlayer) {
+      // The ray starts at the soldier's own eye: only his body can block it.
+      minT = 0.3;
+    } else if (p) {
       _v3.copy(p.pos); _v3.y += 1.0;
       minT = Math.max(0, _v3.sub(o).dot(d) - 0.25);
     }

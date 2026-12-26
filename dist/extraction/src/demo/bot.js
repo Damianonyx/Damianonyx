@@ -337,8 +337,35 @@ export class Bot {
     }
     this._updateLook(dt);
     this._buildIntent();
+    // Autoplay only: the script layer must never leave the bot dry.  A
+    // scripted use()/moveTo() sequence does not run a combat step, so the
+    // reload, the empty-weapon swap and the low-health heal are enforced here
+    // once per frame, after the script and its combat steps have run.  The
+    // directed demo never sets _autoplay and is untouched.
+    if (this._autoplay) {
+      if (!this.intent.fire) this._maybeReload();
+      this._autoSwapEmpty();
+      const pl = this.G.player;
+      if (pl && pl.hp > 0 && pl.hp < (pl.maxHp || 100) * 0.45) this._maybeHeal();
+    }
     this._updateWatchdog(dt);
     return this.intent;
+  }
+
+  // Autoplay: the weapon in the hands is empty and another owned slot still
+  // has rounds -- point the intent at that slot this frame.  Runs after
+  // _buildIntent() so it wins over any slot the script asked for.
+  _autoSwapEmpty() {
+    const W = this.G.weapons;
+    if (!W || !W.slots || W.switchT > 0) return;
+    const cur = W.slots[W.current];
+    if (!cur || (finite(cur.mag, 0) + finite(cur.reserve, 0)) > 0) return;
+    for (let i = 0; i < W.slots.length; i++) {
+      if (i === W.current) continue;
+      const s = W.slots[i];
+      if (!s || !s.owned) continue;
+      if ((finite(s.mag, 0) + finite(s.reserve, 0)) > 0) { this.intent.slot = i; return; }
+    }
   }
 
   _resetFrame() {
@@ -830,6 +857,14 @@ export class Bot {
 
   _cameraPosition(out) {
     const G = this.G, p = G.player;
+    const ctl = G.camCtl;
+    // Demo aim decoupling: the aim ray starts at the soldier's eye, never at
+    // the rendered (stabilised, blended) camera.
+    if (ctl && ctl.aimFromPlayer) {
+      if (p && typeof p.eye === 'function') { p.eye(out); return out; }
+      out.set(p ? p.pos.x : 0, p ? p.pos.y + 1.55 : 1.55, p ? p.pos.z : 0);
+      return out;
+    }
     const c = G.camera;
     if (c && c.position && p) {
       const d = c.position.distanceTo(p.pos);
@@ -842,7 +877,15 @@ export class Bot {
 
   _cameraRayDir(out) {
     const G = this.G, cam = G.camera;
-    const tgt = (G.camCtl && typeof G.camCtl.target === 'function') ? G.camCtl.target() : null;
+    const ctl = G.camCtl;
+    if (ctl && ctl.aimFromPlayer) {
+      const p = G.player;
+      const yaw = (p && p.aimYaw) || 0;
+      const pitch = (p && p.aimPitch) || 0;
+      const cp = Math.cos(pitch);
+      return out.set(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+    }
+    const tgt = (ctl && typeof ctl.target === 'function') ? ctl.target() : null;
     if (tgt && cam && cam.position) {
       out.set(tgt.x - cam.position.x, tgt.y - cam.position.y, tgt.z - cam.position.z);
       if (out.lengthSq() > 1e-8) return out.normalize();
@@ -935,7 +978,11 @@ export class Bot {
       this._aimError = 0;
     } else if (this.lookMode === 'point' && G.camera && G.camera.position) {
       this._cameraRayDir(_dir);
-      _v1.set(this.lookPoint.x - G.camera.position.x, this.lookPoint.y - G.camera.position.y, this.lookPoint.z - G.camera.position.z);
+      // The error is measured from the same origin the aim ray really starts
+      // at: the soldier's eye while the demo decouples aiming from the
+      // rendered camera, the camera otherwise.
+      this._cameraPosition(_cam);
+      _v1.set(this.lookPoint.x - _cam.x, this.lookPoint.y - _cam.y, this.lookPoint.z - _cam.z);
       const l = _v1.length();
       if (l > 1e-4) {
         _v1.multiplyScalar(1 / l);
@@ -1268,7 +1315,11 @@ export class Bot {
     const approach = opts.approach !== false;
     if (approach && p) {
       const stop = clamp(r * 0.62, 0.35, 1.25);
-      yield* this.moveTo(pos.x, pos.z, { stop, run: !!opts.run, timeout: finite(opts.approachTimeout, 12), fight: !!opts.fight });
+      // Autoplay: an enemy already inside 5 m gets cleared before the walk
+      // to the pickup starts, and the approach itself fights (a pickup is
+      // not worth dying for).  The directed demo keeps the old order.
+      if (this._autoplay && this._nearestThreat(5)) yield* this._clearNearbyThreat(5);
+      yield* this.moveTo(pos.x, pos.z, { stop, run: !!opts.run, timeout: finite(opts.approachTimeout, 12), fight: !!opts.fight || !!this._autoplay });
     }
     const hold = finite(opts.hold, finite(target.hold, 0.25));
     const timeout = finite(opts.timeout, hold + 3);

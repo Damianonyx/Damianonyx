@@ -62,7 +62,7 @@ export class Mission {
     // reach / noLos: the generator and the helicopter are large colliders, so
     // the eye->target ray is always blocked by the object itself and the plain
     // 2.6 m cap is too tight to reach the door from the fuselage.
-    this._genInteract = { x: -9, y: 1.0, z: -19.5, r: 2.5, reach: 2.8, noLos: true, label: 'Start generator', hold: 2.0, fn: () => this.startGenerator(), enabled: true };
+    this._genInteract = { x: -9, y: 1.0, z: -19.5, r: 2.5, reach: 2.8, noLos: true, label: 'Hold to start generator', hold: 3.0, fn: () => this.startGenerator(), enabled: true };
     this._heliInteract = { x: 0, y: 1.0, z: -60, r: 4.0, reach: 3.6, noLos: true, label: 'Board helicopter', hold: 1.5, fn: () => this.boardHeli(), enabled: true };
     this._off = [];
     this._off.push(G.events.on('playerHurt', (d) => this._onPlayerHurt(d)));
@@ -427,9 +427,24 @@ export class Mission {
     if (this.generatorOn) return;
     this.generatorOn = true;
     this.holdRemaining = 75;
-    this.G.audio.play('generator', { x: -9, y: 1, z: -19.5, vol: 0.8, loop: true });
+    const P = this.G.props;
+    if (P && typeof P.startGenerator === 'function') {
+      // Props owns the machine: it plays the loop, shakes the body, raises the
+      // beacon and fires the 'generator' / 'noise' events.
+      P.startGenerator();
+    } else {
+      this.G.audio.play('generator', { x: -9, y: 1, z: -19.5, vol: 0.8, loop: true });
+    }
     this.G.events.emit('message', { text: 'Generator online', sub: 'Hold the checkpoint for 75 seconds.', time: 4 });
     this.G.events.emit('stage', { id: 'power' });
+  }
+
+  // The mission is the only owner of the generator interaction, so it is also
+  // the only owner of the shutdown: restart / checkpoint restore before stage 4
+  // must put the physical machine back to its off state.
+  _stopPropsGenerator() {
+    const P = this.G.props;
+    if (P && typeof P.stopGenerator === 'function') P.stopGenerator();
   }
 
   updatePowerWaves(dt) {
@@ -664,6 +679,12 @@ export class Mission {
     this.holdRemaining = 75;
     this.winT = 0;
     this._populatedStage = -1;
+    // Restoring a checkpoint at or before the power stage: the machine must be
+    // off again, otherwise props keeps its loop + beacon running while the
+    // mission waits for the player to start it a second time. The stage-4
+    // checkpoint is taken before the generator is started, so it needs the
+    // shutdown too.
+    if (cp.stage <= 4) this._stopPropsGenerator();
     this.setStage(cp.stage, true);
     if (G.player) {
       G.player.dead = false;
@@ -745,6 +766,8 @@ export class Mission {
     if (G.director) { G.director.setStage(id); G.director.dormantSpawned = true; }
     if (G.heli) { if (id >= 6) G.heli.arrive(); else G.heli.reset(); }
     if (G.boss && typeof G.boss.reset === 'function') G.boss.reset();
+    // Stage jump back before the power stage: shut the physical generator down.
+    if (id < 4) this._stopPropsGenerator();
     this.setStage(id, true);
     this.tod = this.todTarget;
     if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);

@@ -1561,6 +1561,7 @@ export function bakeDetail (renderer, size = 512) {
 
 /* ============================================================= bakeSigns == */
 const FONT_STACK = 'Impact, "Arial Black", "Helvetica Neue", Arial, sans-serif';
+let fitW = 0;
 function fnt (px, weight = 'bold') { return weight + ' ' + px.toFixed(1) + 'px ' + FONT_STACK; }
 
 function rr (c, x, y, w, h, r) {
@@ -1575,6 +1576,19 @@ function rr (c, x, y, w, h, r) {
 
 function text (c, str, x, y, px, color, align = 'center', weight = 'bold') {
     c.font = fnt(px, weight);
+    if (fitW > 0 && x > 0 && x < fitW) {
+        let room;
+        if (align === 'center') room = 2 * Math.min(x, fitW - x) - 0.07 * fitW;
+        else if (align === 'left') room = fitW - x - 0.035 * fitW;
+        else room = x - 0.035 * fitW;
+        if (room > 0) {
+            const tw = c.measureText(str).width;
+            if (tw > room) {
+                px *= room / tw;
+                c.font = fnt(px, weight);
+            }
+        }
+    }
     c.fillStyle = color;
     c.textAlign = align;
     c.textBaseline = 'middle';
@@ -1770,10 +1784,10 @@ const SIGNS = [
     } },
     { name: 'EVAC', w: 384, h: 128, amt: 0.9, draw (c, w, h, r) {
         c.fillStyle = '#124a86'; rr(c, 0, 0, w, h, 8); c.fill();
-        runningMan(c, w * 0.16, h * 0.52, h * 0.62, '#f2f6fa');
-        arrow(c, w * 0.34, h * 0.52, w * 0.10, h * 0.42, '#f2f6fa');
-        text(c, 'EVACUATION', w * 0.66, h * 0.36, h * 0.30, '#f2f6fa');
-        text(c, 'POINT', w * 0.66, h * 0.68, h * 0.30, '#f2f6fa');
+        runningMan(c, w * 0.12, h * 0.52, h * 0.62, '#f2f6fa');
+        arrow(c, w * 0.27, h * 0.52, w * 0.08, h * 0.42, '#f2f6fa');
+        text(c, 'EVACUATION', w * 0.66, h * 0.36, h * 0.26, '#f2f6fa');
+        text(c, 'POINT', w * 0.66, h * 0.68, h * 0.26, '#f2f6fa');
     } },
     { name: 'MILITARY', w: 512, h: 128, amt: 1.1, draw (c, w, h, r) {
         c.fillStyle = '#4a4f38'; rr(c, 0, 0, w, h, 6); c.fill();
@@ -2095,7 +2109,9 @@ export function bakeSigns (renderer) {
         const rng = makeRng(0x9e3779b9 ^ (it.name.length * 2654435761) ^ (it.px * 31 + it.py));
         ctx.save();
         ctx.translate(it.px, it.py);
+        fitW = it.w;
         it.draw(ctx, it.w, it.h, rng);
+        fitW = 0;
         ctx.restore();
         weather(ctx, it.px, it.py, it.w, it.h, rng, it.amt);
         rects[it.name] = [
