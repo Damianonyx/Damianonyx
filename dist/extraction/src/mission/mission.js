@@ -774,7 +774,9 @@ export class Mission {
     if (id === 3) this.spawnHospital();
     if (id === 4) { this.generatorOn = true; this.holdRemaining = 75; }
     if (id === 5) this.spawnBoss();
-    G.events.emit('message', { text: 'Stage ' + id + ': ' + STAGES[id].id, sub: '', time: 2.5 });
+    // The demo drives its own overlays; a stage-jump banner would burn the
+    // internal stage name into the film.
+    if (!this.G._demoActive) G.events.emit('message', { text: 'Stage ' + id + ': ' + STAGES[id].id, sub: '', time: 2.5 });
   }
 
   civsSavedByStage(id) {

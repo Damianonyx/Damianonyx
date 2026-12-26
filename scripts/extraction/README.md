@@ -66,18 +66,24 @@ What is staged, so nobody has to guess:
 - The 45 seconds are cuts between points of the mission, not one continuous run.
 - Camera moves, the order of the scenes and where enemies stand at the start of
   a scene are directed (`src/demo/demo.js`).
-- To fit a whole fight into a few seconds, the boss enters the demo with 700
+- To fit a whole fight into a few seconds, the boss enters the demo with 1,500
   health instead of 6,500, and a few of the infected are weakened. In the game
   they are not.
+- In the demo the soldier aims from his own eyes instead of through the camera,
+  so the camera is free to move. In the game you aim with the crosshair.
+- Picture and sound are recorded in separate passes of the same run. The
+  recorder compares the state of the game for every picture and reports any
+  difference.
 - The published video was drawn on a processor without a graphics card, frame by
   frame. It says nothing about the frame rate on your machine.
 
 ## What was tested
 
-- **A whole campaign, start to finish.** The automated player won it with one
-  random seed: 14:36 minutes, 3 of 3 civilians, 83 kills. With a second seed it
-  died in the hospital stage. A player can retry from the checkpoint there; the
-  automated one does not.
+- **The whole campaign, start to finish, three times.** The automated player won
+  with each of the three random seeds it was given, with 3 of 3 civilians each
+  time: 10:57 minutes and 57 kills, 13:47 and 72, 11:05 and 66. One of these runs
+  first got stuck for good at the generator, a bug a player could have hit too;
+  it is fixed, and all three were played again on the final code.
 - **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
   crouching, firing, aiming, reloading, switching weapons, grenade, melee,
   flashlight, pause menu.

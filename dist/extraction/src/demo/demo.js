@@ -347,6 +347,9 @@ export class Demo {
       this.bot.script(this._scriptForSegment(i));
       this.intent = this.bot.update(0);
     }
+    // The warm-up above may have fired messages (stage banners, radio); none
+    // of it belongs on screen at the head of the scene.
+    if (this.G.hud && typeof this.G.hud.clearMessages === 'function') this.G.hud.clearMessages();
     this._applyHoldAim();
     this._updateCamera(0);
     this._updateOverlay();

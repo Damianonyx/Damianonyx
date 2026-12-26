@@ -209,6 +209,15 @@ export class Hud {
     this.say(d.text || d.sub || '', (d.time || 4));
   }
 
+  /* Drop every piece of on-screen text: the current banner, the queued
+     toasts and the current subtitle. Used by the demo between scenes so a
+     message from the previous segment never bleeds into the next one. */
+  clearMessages() {
+    this._banner = null;
+    this._sub = null;
+    this._toasts.length = 0;
+  }
+
   say(text, time) { this._sub = { text: String(text || ''), t: 0, dur: time || 4 }; }
   banner(title, sub, time) { this._banner = { title: String(title || ''), sub: String(sub || ''), t: 0, dur: time || 4 }; }
   toast(text, sub) {
