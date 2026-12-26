@@ -3,6 +3,14 @@ import { clamp, lerp, damp, TAU } from '../core/math.js';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
+// Boss arena supply cache: four fixed points, medkit + rifle ammo each,
+// respawning 20 s after being taken.
+const ARENA_SUPPLY = [
+  { x: -30, z: -58 }, { x: 30, z: -58 }, { x: 0, z: -80 }, { x: 0, z: -36 },
+];
+const ARENA_SUPPLY_RESPAWN = 20;
+const ARENA_SUPPLY_FIRST = 1.5;
+
 const STAGES = [
   { id: 'insertion', text: 'Find survivors in the Freshway supermarket', x: -8.5, z: 36, r: 6 },
   { id: 'market', text: 'Find Maya in the storeroom', x: -35.5, z: 44.5, r: 3.5 },
@@ -65,6 +73,18 @@ export class Mission {
     this._populatedStage = -1;
     this.pendingRespawn = false;
     this.deathT = 0;
+    // Boss arena supply caches. Four fixed points; each holds one medkit and
+    // one rifle ammo box and comes back ARENA_SUPPLY_RESPAWN seconds after
+    // the player takes it. Only active in the boss stage (5) and the
+    // extraction stage (6); cleared everywhere else.
+    this.arenaSupplyT = 0;
+    this._supply = [];
+    for (let i = 0; i < ARENA_SUPPLY.length; i++) {
+      this._supply.push({ x: ARENA_SUPPLY[i].x, z: ARENA_SUPPLY[i].z, t: 0, active: false });
+    }
+    this._off.push(G.events.on('bossStart', () => this._resetArenaSupply()));
+    this._off.push(G.events.on('bossDeath', () => this._clearArenaSupply()));
+    this._resetArenaSupply();
     this.setStage(0, true);
   }
 
@@ -83,6 +103,8 @@ export class Mission {
     this.bossSpawned = false;
     this.bossDead = false;
     this.winT = 0;
+    if (id === 5 || id === 6) this._resetArenaSupply();
+    else this._clearArenaSupply();
     const st = STAGES[id];
     this.objective = { text: st.text, x: st.x, y: G.level.groundY(st.x, st.z), z: st.z };
     this.progress = 0;
@@ -128,18 +150,26 @@ export class Mission {
     if (this._populatedStage === id) return;
     this._populatedStage = id;
     if (id === 0) {
-      // ~10 walkers + 2 runners spread along the avenue x -8..8, z 5..62,
-      // all on walkable nav cells, none closer than 14 m to the player.
-      this._placeAvenue(10, ['walker_m', 'walker_f'], 5, 62, 14);
-      this._placeAvenue(2, ['runner'], 20, 55, 14);
-      this._placeInRect(5, ['walker_m', 'walker_f'], -38, -10.5, 26, 48, 8);
+      // 9 walkers + 2 runners idle/wandering on the avenue between z 60 and
+      // z 20.  First contact lands about 6 s in; the director keeps 6-8 more
+      // closing in while the player crosses to the supermarket.
+      this._placeStreet(9, ['walker'], 60, 20, 7);
+      this._placeStreet(2, ['runner'], 55, 25, 7);
+      this._placeInRect(5, ['walker'], -38, -10.5, 26, 48, 8);
     } else if (id === 3) {
-      this._placeInRect(8, ['walker_m', 'walker_f', 'runner'], 10.5, 46, -24, 4, 6);
+      // St. Mercy: a stalker in the corridor, two spitters in the ward and
+      // eight walkers/runners between them.
+      this._placeInRect(8, ['walker', 'runner'], 10.5, 46, -24, 4, 6);
+      this._placeInRect(1, ['stalker'], 20, 46, -24, -8, 6);
+      this._placeInRect(2, ['spitter'], 20, 46, -22, 2, 6);
     } else if (id === 4) {
-      this._placeInRect(4, ['walker_m', 'walker_f'], -40, 40, -30, -10, 10);
+      // Checkpoint: walkers plus the heavy pair that makes holding it a fight.
+      this._placeInRect(4, ['walker'], -40, 40, -30, -10, 10);
+      this._placeInRect(1, ['brute'], -40, 40, -30, -10, 14);
+      this._placeInRect(1, ['spitter'], -40, 40, -30, -10, 14);
     } else if (id === 5) {
       // Boss arena: only three small infected at a time.
-      this._placeInRect(3, ['walker_m', 'runner'], -40, 40, -86, -30, 12);
+      this._placeInRect(3, ['walker', 'runner'], -40, 40, -86, -30, 12);
     }
   }
 
@@ -168,7 +198,19 @@ export class Mission {
     }
   }
 
-  _spawnAt(x, z, type) {
+  _placeStreet(count, types, z0, z1, minD) {
+    const G = this.G, p = G.player;
+    let n = 0, guard = 0;
+    while (n < count && guard++ < count * 60) {
+      const x = G.rng.range(-6.0, 6.0);
+      const z = z0 + (z1 - z0) * G.rng.next();
+      if (p && Math.hypot(x - p.pos.x, z - p.pos.z) < minD) continue;
+      if (this._spawnAt(x, z, types[G.rng.int(0, types.length - 1)], { idle: true })) n++;
+    }
+  }
+
+  _spawnAt(x, z, type, opts) {
+    opts = opts || {};
     const G = this.G, Z = G.zombies, nav = G.nav;
     let px = x, pz = z;
     if (nav && typeof nav.nearest === 'function') {
@@ -176,16 +218,19 @@ export class Mission {
       px = nn.x; pz = nn.z;
     }
     if (nav && typeof nav.walkable === 'function' && !nav.walkable(px, pz)) return false;
-    const feed = G.rng.chance(0.4);
+    const feed = opts.idle ? false : G.rng.chance(0.4);
+    const state = opts.idle ? (G.rng.chance(0.5) ? 'idle' : 'wander') : (feed ? 'dormant' : 'idle');
     const zz = Z.spawn(type, px, pz, {
       yaw: G.rng.range(0, TAU),
-      state: feed ? 'dormant' : 'idle',
+      state: state,
       alert: false,
       pose: feed ? 'feed' : 'stand',
     });
     if (!zz) return false;
     zz.alert = 0;
+    zz.memory = 0;
     zz.placed = true;
+    if (opts.idle) zz.wanderT = G.rng.range(1, 4);
     return true;
   }
 
@@ -287,10 +332,12 @@ export class Mission {
         break;
       }
       case 5: {
+        this._arenaSupplies(dt);
         if (this.bossDead) this.setStage(6);
         break;
       }
       case 6: {
+        this._arenaSupplies(dt);
         if (this.heli && this.heli.state === 'ground') {
           const d = Math.hypot(p.pos.x - 0, p.pos.z - (-60));
           if (d < 7) this._heliInteract.enabled = true;
@@ -346,7 +393,7 @@ export class Mission {
     const G = this.G;
     G.zombies.spawn('brute', 33, -10, { yaw: Math.PI, state: 'idle', alert: false });
     G.zombies.spawn('spitter', 42, -2, { yaw: Math.PI, state: 'idle', alert: false });
-    G.director.spawnWave('hospital', [{ type: 'walker_m', n: 3 }, { type: 'walker_f', n: 2 }], ['hospital'], 4);
+    G.director.spawnWave('hospital', [{ type: 'walker', n: 5 }], ['hospital'], 4);
   }
 
   spawnBoss() {
@@ -370,13 +417,65 @@ export class Mission {
     this.powerWaveT -= dt;
     if (this.powerWaveT <= 0) {
       this.powerWaveT = 12;
-      const comp = [{ type: 'walker_m', n: 3 }, { type: 'walker_f', n: 2 }, { type: 'runner', n: 2 }, { type: 'stalker', n: 1 }];
+      const comp = [{ type: 'walker', n: 3 }, { type: 'walker', n: 2 }, { type: 'runner', n: 2 }, { type: 'stalker', n: 1 }];
       G.director.spawnWave('power' + this.powerWaveN++, comp, ['checkpoint', 'plaza_s', 'plaza_e', 'plaza_w'], 6);
       if (this.holdRemaining < 40 && !this.powerBrute) {
         this.powerBrute = true;
         G.director.spawnWave('power_brute', [{ type: 'brute', n: 1 }], ['plaza_n'], 1);
       }
     }
+  }
+
+  _resetArenaSupply() {
+    this.arenaSupplyT = ARENA_SUPPLY_FIRST;
+    for (let i = 0; i < this._supply.length; i++) {
+      this._supply[i].t = 0;
+      this._supply[i].active = false;
+    }
+  }
+
+  _clearArenaSupply() {
+    for (let i = 0; i < this._supply.length; i++) this._supply[i].active = false;
+  }
+
+  // Four fixed cache points. Each one holds a medkit and rifle ammo, and comes
+  // back ARENA_SUPPLY_RESPAWN seconds after the player takes it.
+  _arenaSupplies(dt) {
+    const G = this.G, pk = G.pickups;
+    if (!pk || typeof pk.dropItem !== 'function') return;
+    for (let i = 0; i < this._supply.length; i++) {
+      const s = this._supply[i];
+      if (s.active) {
+        // Still live: nothing to do until the player has taken it.
+        if (!s.item || !s.item.taken) continue;
+        s.active = false;
+        s.item = null;
+        s.t = ARENA_SUPPLY_RESPAWN;
+        continue;
+      }
+      s.t -= dt;
+      if (s.t > 0) continue;
+      const y = G.level.groundY(s.x, s.z);
+      s.item = pk.dropItem('medkit', s.x, y, s.z, 1);
+      pk.dropItem('ammo_rifle', s.x + 1.2, y, s.z, 1);
+      s.active = true;
+      G.events.emit('message', { text: 'Supplies dropped at the arena edge', sub: '', time: 2.5 });
+    }
+  }
+
+  // Nearest live supply cache, for the bot: it walks to one when health is
+  // below 50 or reserve rifle ammo is below 45.
+  nearestSupply(x, z, maxDist) {
+    let best = null, bd = (maxDist || 1e9) * (maxDist || 1e9);
+    for (let i = 0; i < this._supply.length; i++) {
+      const s = this._supply[i];
+      if (!s.active) continue;
+      if (s.item && s.item.taken) continue;
+      const dx = s.x - x, dz = s.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = s; }
+    }
+    return best;
   }
 
   boardHeli() {

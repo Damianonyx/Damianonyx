@@ -8,14 +8,21 @@ const BOSS_KINDS = { boss: 1, claw: 1, tail: 1, charge: 1, dive: 1, gust: 1, sho
 
 // weighted composition per mission stage (weights sum to 1)
 const COMP = [
-  [['walker_m', 0.70], ['walker_f', 0.30]],
-  [['walker_m', 0.50], ['walker_f', 0.30], ['runner', 0.20]],
-  [['walker_m', 0.40], ['walker_f', 0.20], ['runner', 0.30], ['spitter', 0.10]],
-  [['walker_m', 0.30], ['walker_f', 0.20], ['runner', 0.25], ['spitter', 0.15], ['brute', 0.10]],
-  [['walker_m', 0.25], ['walker_f', 0.15], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.10], ['brute', 0.10]],
-  [['walker_m', 0.20], ['walker_f', 0.15], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.15], ['brute', 0.10]],
-  [['walker_m', 0.20], ['walker_f', 0.15], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.15], ['brute', 0.10]],
+  [['walker', 1.00]],
+  [['walker', 0.80], ['runner', 0.20]],
+  [['walker', 0.60], ['runner', 0.30], ['spitter', 0.10]],
+  [['walker', 0.50], ['runner', 0.25], ['spitter', 0.15], ['brute', 0.10]],
+  [['walker', 0.40], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.10], ['brute', 0.10]],
+  [['walker', 0.35], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.15], ['brute', 0.10]],
+  [['walker', 0.35], ['runner', 0.25], ['spitter', 0.15], ['stalker', 0.15], ['brute', 0.10]],
 ];
+
+// Boss arena: two adds at most, walkers 70 % / runners 30 %.
+const BOSS_COMP = [['walker', 0.70], ['runner', 0.30]];
+const BOSS_ADD_MAX = 2;
+const BOSS_ADD_FIRST = 8;      // s after the intro ends
+const BOSS_ADD_RESPAWN = 9;    // s after an add dies
+const BOSS_ADD_MIN_DIST = 18;  // m from the player
 
 export class Director {
   constructor(G) {
@@ -38,7 +45,14 @@ export class Director {
     this.dormantSpawned = false;
     this.dmgLog = [];
     this.bossDmgLog = [];
+    // Boss-arena add clock.
+    this.bossIntro = true;
+    this.bossAddT = 0;
+    this.bossAdds = [];
     this._off = [];
+    this._off.push(G.events.on('bossStart', () => this._onBossStart()));
+    this._off.push(G.events.on('bossDeath', () => this._onBossEnd()));
+    this._off.push(G.events.on('zombieDeath', (d) => this._onAddDeath(d)));
     this._off.push(G.events.on('zombieDeath', (d) => this._onZombieDeath(d)));
     this._off.push(G.events.on('playerHurt', (d) => { this.recentDamage = Math.min(3, this.recentDamage + (d.dmg || 0) * 0.02); }));
     this._off.push(G.events.on('shot', () => { this.recentDamage = Math.min(3, this.recentDamage + 0.05); }));
@@ -52,11 +66,106 @@ export class Director {
     this.phaseT = 8;
     this.dmgLog.length = 0;
     this.bossDmgLog.length = 0;
-    if (stage === 5) {
-      // Boss arena: only three small infected at a time.
-      this.aliveBudget = 3;
-      this.maxTokens = 2;
+    if (stage === 0) {
+      // Opening street: keep 6-8 infected closing in on the player.
+      this.aliveBudget = 8;
+      this.phaseT = 4;
     }
+    if (stage === 5) {
+      // Boss arena: two small adds at most, and nothing before the intro ends.
+      this.aliveBudget = BOSS_ADD_MAX;
+      this.maxTokens = 2;
+      this.bossIntro = true;
+      this.bossAddT = 0;
+      this.bossAdds.length = 0;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // boss arena adds
+  // -------------------------------------------------------------------------
+  _onBossStart() {
+    this.bossIntro = true;
+    this.bossAddT = 0;
+    this.bossAdds.length = 0;
+  }
+
+  _onBossEnd() {
+    this.bossAdds.length = 0;
+  }
+
+  // Called by Boss.endIntro(): the fight proper starts now, so the first add
+  // lands BOSS_ADD_FIRST seconds later and never during the fly-in.
+  onBossIntroEnd() {
+    this.bossIntro = false;
+    this.bossAddT = BOSS_ADD_FIRST;
+  }
+
+  _onAddDeath(d) {
+    const z = d && d.z;
+    if (!z) return;
+    const i = this.bossAdds.indexOf(z);
+    if (i >= 0) {
+      this.bossAdds.splice(i, 1);
+      // Respawn 9 s after a kill, not on the global spawn timer.
+      if (!this.bossIntro) this.bossAddT = Math.min(this.bossAddT, BOSS_ADD_RESPAWN);
+    }
+  }
+
+  _countAdds() {
+    const G = this.G, p = G.player;
+    let n = 0;
+    const list = G.zombies && G.zombies.list;
+    if (!list) return 0;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      if (p && Math.hypot(z.pos.x - p.pos.x, z.pos.z - p.pos.z) < 40) n++;
+    }
+    return n;
+  }
+
+  _updateBossAdds(dt) {
+    const G = this.G, p = G.player;
+    if (!p || !G.zombies) return;
+    if (this.bossIntro) return;
+    this.bossAddT -= dt;
+    if (this.bossAddT > 0) return;
+    if (this._countAdds() >= BOSS_ADD_MAX) { this.bossAddT = 1.0; return; }
+    if (this._spawnBossAdd()) this.bossAddT = BOSS_ADD_RESPAWN;
+    else this.bossAddT = 1.5;
+  }
+
+  _spawnBossAdd() {
+    const G = this.G, p = G.player, nav = G.nav;
+    if (!p) return null;
+    const type = G.rng.chance(BOSS_COMP[0][1]) ? BOSS_COMP[0][0] : BOSS_COMP[1][0];
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const a = G.rng.range(0, TAU);
+      const r = G.rng.range(BOSS_ADD_MIN_DIST, 26);
+      let x = p.pos.x + Math.sin(a) * r;
+      let z = p.pos.z + Math.cos(a) * r;
+      if (nav && typeof nav.nearest === 'function') {
+        const n = nav.nearest(x, z);
+        x = n.x; z = n.z;
+      }
+      if (nav && typeof nav.walkable === 'function' && !nav.walkable(x, z)) continue;
+      // Never on top of the player, never inside the camera.
+      if (Math.hypot(x - p.pos.x, z - p.pos.z) < BOSS_ADD_MIN_DIST) continue;
+      if (!this.canSpawn(x, z)) continue;
+      const z0 = G.zombies.spawn(type, x, z, {
+        yaw: Math.atan2(p.pos.x - x, p.pos.z - z),
+        state: 'chase',
+        alert: true,
+      });
+      if (z0) {
+        this._alert(z0);
+        this.bossAdds.push(z0);
+        this.stats.spawned++;
+        return z0;
+      }
+    }
+    return null;
   }
 
   update(dt) {
@@ -99,14 +208,29 @@ export class Director {
     this.tokens = attackers;
     // Never more than two simultaneous attackers, whatever the intensity.
     this.maxTokens = 2;
-    if (this.stage === 5) this.aliveBudget = Math.min(this.aliveBudget, 3);
+    if (this.stage === 5) this.aliveBudget = Math.min(this.aliveBudget, BOSS_ADD_MAX);
 
     this.updateWaves(dt);
+    this._updateBossAdds(dt);
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = lerp(2.6, 0.7, this.intensity) * G.rng.range(0.7, 1.3);
-      if (alive < this.aliveBudget && attackers < this.maxTokens && this.phase !== 'relax') this.trySpawn();
+      let nearCount = 0;
+      if (this.stage === 0) {
+        for (let i = 0; i < list.length; i++) {
+          const z = list[i];
+          if (!z || z.dead || z.state === 'dormant') continue;
+          const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+          if (dx * dx + dz * dz < 900) nearCount++;
+        }
+      }
+      // The boss arena is driven by _updateBossAdds() alone: two adds, on its
+      // own clock, never by the generic director spawn.
+      if (this.stage !== 5) {
+        if (alive < this.aliveBudget && attackers < this.maxTokens && this.phase !== 'relax') this.trySpawn();
+        else if (this.stage === 0 && nearCount < 6) this.trySpawn();
+      }
     }
 
     if (!this.dormantSpawned && G.level && G.level.dormant) {
@@ -159,11 +283,11 @@ export class Director {
     return true;
   }
 
-  pickType() {
+    pickType() {
     const G = this.G;
     if (this.stage === 5) {
-      // Boss stage: only small infected.
-      return G.rng.chance(0.5) ? 'walker_m' : 'runner';
+      // Boss stage: only small infected, walkers 70 % / runners 30 %.
+      return G.rng.chance(BOSS_COMP[0][1]) ? BOSS_COMP[0][0] : BOSS_COMP[1][0];
     }
     const comp = COMP[clamp(this.stage, 0, COMP.length - 1)];
     let r = G.rng.next();
@@ -326,5 +450,6 @@ export class Director {
     this.intensity = 0; this.phase = 'build'; this.phaseT = 12;
     this.recentDamage = 0; this.recentKills = 0; this.nearby = 0;
     this.stats.kills = 0; this.stats.spawned = 0; this.stats.waves = 0;
+    this.bossIntro = true; this.bossAddT = 0; this.bossAdds.length = 0;
   }
 }

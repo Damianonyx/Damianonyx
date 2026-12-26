@@ -59,15 +59,19 @@ function infectedPaint(skel) {
     const dm = Math.exp(-Math.pow(Math.hypot(x - mouth[0], y - mouth[1], z - mouth[2]) / (0.030 * s), 2));
     const dark = Math.max(de, de2, dm) * 0.7;
     r = lerp(r, sk[0], dark); g = lerp(g, sk[1], dark); b = lerp(b, sk[2], dark);
-    const liv = clamp((0.9 - y) * 0.5, 0, 1) * 0.4;
+    const liv = clamp((0.9 - y) * 0.5, 0, 1) * 0.28;
     r = lerp(r, pu[0], liv); g = lerp(g, pu[1], liv); b = lerp(b, pu[2], liv);
     v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
   };
 }
-function bloodPaint(amount) {
-  const blood = [0.080, 0.010, 0.008], dark = [0.030, 0.004, 0.004];
+// Blood is now LOCALISED: it only exists where `where` says so (mouth, hands,
+// the odd forearm), and it dries to a dark matte red instead of painting the
+// whole body bright red.
+function bloodPaint(amount, where) {
+  const blood = [0.075, 0.010, 0.008], dark = [0.040, 0.006, 0.005];
   return function (x, y, z, v) {
     if (v == null || (v.rough !== undefined && v.rough < 0.12)) return;
+    if (where && !where(x, y, z)) return;
     const drip = fbm3(x * 22, y * 3, z * 22, 4) * 0.5 + 0.5;
     const patch = fbm3(x * 8, y * 8, z * 8, 3) * 0.5 + 0.5;
     const t = clamp(amount * Math.max(0, drip - 0.45) * 1.6, 0, 1);
@@ -80,26 +84,48 @@ function bloodPaint(amount) {
     }
   };
 }
+// mouth / chin / jaw, and the hands + forearms.  Nothing else takes blood.
+function bloodZone(skel) {
+  const Hd = skel.head.pos, s = (skel.head.pos[1] - skel.hips.pos[1]) / 0.625;
+  const mouth = [Hd[0], Hd[1] + 0.040 * s, Hd[2] + 0.100 * s];
+  const chin = [Hd[0], Hd[1] + 0.000 * s, Hd[2] + 0.085 * s];
+  const haL = skel.handL.pos, haR = skel.handR.pos;
+  const faL = skel.forearmL.pos, faR = skel.forearmR.pos;
+  return function (x, y, z) {
+    const dm = Math.min(Math.hypot(x - mouth[0], y - mouth[1], z - mouth[2]),
+      Math.hypot(x - chin[0], y - chin[1], z - chin[2]));
+    if (dm < 0.062 * s) return true;
+    // hands and the last third of the forearms
+    if (Math.hypot(x - haL[0], y - haL[1], z - haL[2]) < 0.105) return true;
+    if (Math.hypot(x - haR[0], y - haR[1], z - haR[2]) < 0.105) return true;
+    const la = Math.hypot(x - lerp(faL[0], haL[0], 0.7), y - lerp(faL[1], haL[1], 0.7), z - lerp(faL[2], haL[2], 0.7));
+    const ra = Math.hypot(x - lerp(faR[0], haR[0], 0.7), y - lerp(faR[1], haR[1], 0.7), z - lerp(faR[2], haR[2], 0.7));
+    return la < 0.075 || ra < 0.075;
+  };
+}
 function grimePaint(amount) {
-  const mud = [0.045, 0.036, 0.026];
+  const mud = [0.016, 0.012, 0.008];
   return function (x, y, z, v) {
     if (v == null || (v.rough !== undefined && v.rough < 0.12) || v.mat === 16) return;
     const h = clamp(y / 0.7, 0, 1);
     const n = fbm3(x * 14, y * 14, z * 14, 3) * 0.5 + 0.5;
-    const t = amount * (1 - h) * (0.35 + 0.65 * n);
+    const t = clamp(amount * (1 - h) * (0.35 + 0.65 * n), 0, 1);
     if (t > 0) {
       let r = v.r, g = v.g, b = v.b;
-      r = lerp(r, mud[0], t * 0.7); g = lerp(g, mud[1], t * 0.7); b = lerp(b, mud[2], t * 0.7);
+      r = lerp(r, mud[0], t * 0.55); g = lerp(g, mud[1], t * 0.55); b = lerp(b, mud[2], t * 0.55);
       v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
       if (v.rough !== undefined) v.rough = clamp(v.rough + t * 0.2, 0, 1);
     }
   };
 }
+// Dried blood around the mouth only, and it is DARK: sRGB (0.22,0.05,0.04)
+// is linear (0.040,0.004,0.003).  The old 0.060/0.008/0.006 was written as if
+// it were sRGB and came out as a bright red mask over the whole face.
 function driedBloodFace(skel) {
   const Hd = skel.head.pos, s = (skel.head.pos[1] - skel.hips.pos[1]) / 0.625;
   const mouth = [Hd[0], Hd[1] + 0.045 * s, Hd[2] + 0.10 * s];
   const chin = [Hd[0], Hd[1] + 0.005 * s, Hd[2] + 0.085 * s];
-  const col = [0.060, 0.008, 0.006];
+  const col = [0.040, 0.004, 0.003];
   return function (x, y, z, v) {
     if (v == null || (v.mat !== 0 && v.mat !== 1 && v.mat !== 2)) return;
     const d = Math.min(Math.hypot(x - mouth[0], y - mouth[1], z - mouth[2]), Math.hypot(x - chin[0], y - chin[1], z - chin[2]));
@@ -107,6 +133,7 @@ function driedBloodFace(skel) {
       const n = fbm3(x * 90, y * 90, z * 90, 3) * 0.5 + 0.5;
       const t = clamp((0.055 * s - d) / (0.055 * s), 0, 1) * n * 0.9;
       v.r = lerp(v.r, col[0], t); v.g = lerp(v.g, col[1], t); v.b = lerp(v.b, col[2], t);
+      if (v.rough !== undefined) v.rough = clamp(v.rough + t * 0.15, 0, 1);
     }
   };
 }
@@ -157,7 +184,10 @@ export function build(SculptClass = Sculpt, opts = {}) {
   const Hp = skel.hips.pos, Sp = skel.spine.pos, Ch = skel.chest.pos, Nk = skel.neck.pos, Hd = skel.head.pos;
   const uaL = skel.upperArmL.pos, faL = skel.forearmL.pos, haL = skel.handL.pos;
   const uaR = skel.upperArmR.pos, faR = skel.forearmR.pos, haR = skel.handR.pos;
-  const skinCol = C(0.46, 0.42, 0.36);
+  // Face / body skin: sRGB (0.45,0.42,0.37) -> linear.  The infected mottling
+  // below is what makes the runner sickly; the base is plain dead skin.
+  const skinCol = C(0.45, 0.42, 0.37);
+  const bloodWhere = bloodZone(skel);
 
   /* ---------------- body / skin ---------------- */
   const body = sc.part('body', { res: 0.006, tris: 9000, bone: 'spine', weightSoft: 0.03 });
@@ -181,7 +211,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   H.coverBody(body, { skel, kind: 'trousers', legs: 1.0, build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, sex: 'm' });
   body.paint(H.paintSkin({ skel, zombie: 0, sex: 'm', skin: skinCol }));
   body.paint(infectedPaint(skel));
-  body.paint(bloodPaint(0.95));
+  body.paint(bloodPaint(0.95, bloodWhere));
   body.paint(grimePaint(0.85));
 
   /* ---------------- head: jaw torn wide, long messy hair ---------------- */
@@ -203,14 +233,14 @@ export function build(SculptClass = Sculpt, opts = {}) {
       [Hd[0] + 0.056 * S, Hd[1] + 0.028 * S, Hd[2] + 0.018 * S],
     ];
     head.add(tube(jawPts, [0.014 * S, 0.016 * S, 0.017 * S, 0.015 * S, 0.013 * S], 0.008),
-      { k: 0.012, mat: 0, color: C(0.44, 0.38, 0.33), rough: 0.5, bone: 'jaw' });
+      { k: 0.012, mat: 0, color: C(0.43, 0.39, 0.34), rough: 0.5, bone: 'jaw' });
     for (let i = 0; i < 7; i++) {
       const t = i / 6;
       const x = Hd[0] + lerp(-0.026, 0.030, t) * S;
       const z = Hd[2] + (0.092 + 0.006 * Math.cos((t - 0.5) * Math.PI)) * S;
       const y = Hd[1] - 0.030 * S + Math.sin(t * 5.1) * 0.002;
       head.add(cone([x, y, z], [x + 0.002 * S, y + 0.012 * S, z + 0.002 * S], 0.0040 * S, 0.0012 * S),
-        { k: 0.002, mat: 16, color: C(0.68, 0.62, 0.46), rough: 0.34, bone: 'jaw' });
+        { k: 0.002, mat: 16, color: C(0.62, 0.57, 0.44), rough: 0.34, bone: 'jaw' });
     }
   }
   // long messy hair sheets
@@ -225,28 +255,29 @@ export function build(SculptClass = Sculpt, opts = {}) {
     [Hd[0], Hd[1] - 0.20 * S, Hd[2] - 0.09 * S]], 0.048 * S, 0.010 * S, hairCol, 'head');
   head.paint(H.paintSkin({ skel, zombie: 0, sex: 'm', skin: skinCol }));
   head.paint(infectedPaint(skel));
-  head.paint(bloodPaint(0.9));
+  head.paint(bloodPaint(0.9, bloodWhere));
   head.paint(grimePaint(0.6));
   head.paint(driedBloodFace(skel));
 
   /* ---------------- hands (claw, no floating nails) ---------------- */
   const handL = sc.part('handL', { res: 0.0028, tris: 3000, bone: 'handL', weightSoft: 0.015 });
-  H.buildHand(handL, { skel, side: 'L', pose: 'claw', scale: 1.18, seed: 91, color: C(0.44, 0.38, 0.33), mat: 0, rough: 0.55 });
-  handL.paint(H.paintSkin({ skel, zombie: 0, skin: C(0.44, 0.38, 0.33) }));
+  H.buildHand(handL, { skel, side: 'L', pose: 'claw', scale: 1.18, seed: 91, color: C(0.44, 0.40, 0.35), mat: 0, rough: 0.55 });
+  handL.paint(H.paintSkin({ skel, zombie: 0, skin: C(0.44, 0.40, 0.35) }));
   handL.paint(infectedPaint(skel));
-  handL.paint(bloodPaint(0.95));
+  handL.paint(bloodPaint(1.0, bloodWhere));
   handL.paint(grimePaint(0.7));
   const handR = sc.part('handR', { res: 0.0028, tris: 3000, bone: 'handR', weightSoft: 0.015 });
-  H.buildHand(handR, { skel, side: 'R', pose: 'claw', scale: 1.18, seed: 92, color: C(0.44, 0.38, 0.33), mat: 0, rough: 0.55 });
-  handR.paint(H.paintSkin({ skel, zombie: 0, skin: C(0.44, 0.38, 0.33) }));
+  H.buildHand(handR, { skel, side: 'R', pose: 'claw', scale: 1.18, seed: 92, color: C(0.44, 0.40, 0.35), mat: 0, rough: 0.55 });
+  handR.paint(H.paintSkin({ skel, zombie: 0, skin: C(0.44, 0.40, 0.35) }));
   handR.paint(infectedPaint(skel));
-  handR.paint(bloodPaint(0.95));
+  handR.paint(bloodPaint(1.0, bloodWhere));
   handR.paint(grimePaint(0.7));
 
   /* ---------------- rust-red coverall / overalls ---------------- */
   const suit = sc.part('coverall', { res: 0.0055, tris: 13000, weightSoft: 0.030 });
   suit.clothKind = 'garment';
-  const rust = C(0.52, 0.22, 0.12), rustDark = C(0.42, 0.17, 0.09), rustEdge = C(0.58, 0.27, 0.15);
+  // coverall: sRGB (0.52,0.29,0.23) -- a faded rust-brown, not bright orange
+  const rust = C(0.52, 0.29, 0.23), rustDark = C(0.42, 0.23, 0.18), rustEdge = C(0.58, 0.34, 0.27);
   // torso + short (rolled) sleeves to the elbow. NO bone: automatic weights.
   H.clothLayer(suit, {
     skel, kind: 'jacket', build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, color: rust, mat: 5, rough: 0.88,
@@ -294,7 +325,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   patch([0.055 * S, Ch[1] + 0.075 * S, Ch[2] + 0.135 * S], 0.045 * S, 11);
   patch([-0.070 * S, Ch[1] + 0.010 * S, Ch[2] + 0.135 * S], 0.038 * S, 12);
   suit.paint(H.paintCloth({ sun: 0.5 }));
-  suit.paint(bloodPaint(0.9));
+  suit.paint(bloodPaint(0.55, bloodWhere));
   suit.paint(grimePaint(0.95));
   suit.displace(H.folds(H.standardFolds(skel, 'all')), 0.014);
 
@@ -303,7 +334,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
   H.buildBoot(shoes, 'L', { skel, kind: 'combat', color: C(0.16, 0.16, 0.18), height: 0.08 });
   H.buildBoot(shoes, 'R', { skel, kind: 'combat', color: C(0.16, 0.16, 0.18), height: 0.08 });
   shoes.paint(grimePaint(1.0));
-  shoes.paint(bloodPaint(0.6));
+  shoes.paint(bloodPaint(0.45, bloodWhere));
 
   return sc;
 }

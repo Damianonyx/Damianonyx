@@ -22,19 +22,27 @@ import { HUMANOID, scaleSkeleton } from '../skeleton.mjs';
 import { buildBody, buildHand, buildBoot, carveWounds } from './_human.mjs';
 
 // ---------------------------------------------------------------------------
-// palette: soot-dark, desaturated, wet. sRGB 0..1.
-const SKIN = [0.40, 0.365, 0.315];      // dead grey-olive skin
-const SKIN_DARK = [0.30, 0.27, 0.235];
-const FLESH = [0.30, 0.062, 0.055];     // wet raw meat
-const FLESH_DARK = [0.16, 0.028, 0.026];
-const BONE = [0.52, 0.47, 0.36];        // brown-ivory, stained
-const BONE_DARK = [0.36, 0.31, 0.22];
-const COAT = [0.20, 0.11, 0.05];        // burnt turnout orange-brown
-const COAT_DARK = [0.13, 0.07, 0.032];
-const REFLECT = [0.40, 0.38, 0.24];     // dull grey-yellow retro band
-const TROUSER = [0.115, 0.10, 0.085];
-const BOOT = [0.085, 0.075, 0.065];
-const HAIR = [0.05, 0.042, 0.034];
+// palette: soot-dark, desaturated, wet.  LINEAR 0..1 -- the writer encodes to
+// sRGB, so these are the sRGB targets converted once, here.
+const S2L = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const C = (r, g, b) => [S2L(r), S2L(g), S2L(b)];
+const SKIN = C(0.40, 0.36, 0.32);       // dead grey-olive skin
+const SKIN_DARK = C(0.29, 0.25, 0.22);
+const FLESH = C(0.30, 0.062, 0.055);    // wet raw meat
+const FLESH_DARK = C(0.16, 0.028, 0.026);
+const BONE = C(0.52, 0.47, 0.36);       // brown-ivory, stained
+const BONE_DARK = C(0.36, 0.31, 0.22);
+// the turnout coat is gone: what is left is a fire-fighter's leather apron,
+// tan on the chest, darker and blood-soaked on the skirt.
+const COAT = C(0.47, 0.36, 0.25);       // leather apron, chest
+const COAT_DARK = C(0.26, 0.18, 0.13);  // leather apron, skirt / collar
+const REFLECT = C(0.40, 0.38, 0.24);    // dull grey-yellow retro band
+const TROUSER = C(0.24, 0.24, 0.25);    // soot-grey trousers
+const BOOT = C(0.085, 0.075, 0.065);
+const HAIR = C(0.05, 0.042, 0.034);
+const BRUISE = C(0.235, 0.170, 0.270);  // violet bruise
+const BRUISE_DK = C(0.150, 0.105, 0.185);
+const BLOOD_DK = C(0.200, 0.045, 0.040); // dried dark red
 
 // ---------------------------------------------------------------------------
 // tiny vector helpers (plain arrays; offline, allocation is fine)
@@ -204,71 +212,75 @@ function teethRow(part, y, z, halfW, n, w, h, d, bone, color, seed, arc) {
 // ---------------------------------------------------------------------------
 // head: small, forward-heavy, half swallowed by the traps.
 function bruteHead(part) {
+  // The whole head is authored in a local frame and then dropped 45 mm and
+  // pushed 45 mm forward, matching the new neck/chest skeleton.
+  const HY = -0.045, HZ = 0.045;
+  const at = (x, y, z) => [x, y + HY, z + HZ];
   const A = (shape, o) => part.add(shape, Object.assign({ mat: 1, color: SKIN, rough: 0.28, k: 0.012, bone: 'head' }, o));
   const S = (shape, o) => part.sub(shape, Object.assign({ k: 0.006, mat: 1, color: SKIN_DARK, rough: 0.45, bone: 'head' }, o));
   const Gr = (shape, o) => part.groove(shape, Object.assign({ k: 0.004, width: 0.005, depth: 0.004, mat: 1, color: SKIN_DARK, rough: 0.5, bone: 'head' }, o));
 
   // cranium -- deliberately small relative to the shoulder mass
-  A(ellipsoid(0.092, 0.125, 0.100).at(0, 2.12, 0.21), { k: 0.022 });
-  A(ellipsoid(0.075, 0.050, 0.060).at(0, 2.16, 0.27), { k: 0.018 });
-  A(ellipsoid(0.080, 0.100, 0.070).at(0, 2.10, 0.14), { k: 0.020 });
-  A(ellipsoid(0.050, 0.050, 0.040).at(0, 2.03, 0.13), { k: 0.015, bone: 'neck' });
+  A(ellipsoid(0.092, 0.125, 0.100).at(...at(0, 2.12, 0.21)), { k: 0.022 });
+  A(ellipsoid(0.075, 0.050, 0.060).at(...at(0, 2.16, 0.27)), { k: 0.018 });
+  A(ellipsoid(0.080, 0.100, 0.070).at(...at(0, 2.10, 0.14)), { k: 0.020 });
+  A(ellipsoid(0.050, 0.050, 0.040).at(...at(0, 2.03, 0.13)), { k: 0.015, bone: 'neck' });
   // heavy brow
-  A(cone([-0.070, 2.150, 0.300], [0.070, 2.150, 0.300], 0.014, 0.014), { k: 0.010 });
+  A(cone(at(-0.070, 2.150, 0.300), at(0.070, 2.150, 0.300), 0.014, 0.014), { k: 0.010 });
   for (const sgn of [1, -1]) {
-    A(ellipsoid(0.022, 0.013, 0.014).at(sgn * 0.040, 2.158, 0.300), { k: 0.008 });
+    A(ellipsoid(0.022, 0.013, 0.014).at(...at(sgn * 0.040, 2.158, 0.300)), { k: 0.008 });
   }
   // LEFT eye: open, sunken, wet
-  S(sphere(0.020).at(0.040, 2.130, 0.305), { mat: 1, color: [0.14, 0.10, 0.10], rough: 0.5 });
-  A(sphere(0.011).at(0.040, 2.130, 0.298), { mat: 14, color: [0.10, 0.06, 0.02], rough: 0.06, k: 0.003 });
-  A(ellipsoid(0.018, 0.006, 0.014).at(0.040, 2.142, 0.300), { k: 0.004 });
-  A(ellipsoid(0.018, 0.005, 0.014).at(0.040, 2.118, 0.300), { k: 0.004 });
+  S(sphere(0.020).at(...at(0.040, 2.130, 0.305)), { mat: 1, color: [0.017, 0.010, 0.010], rough: 0.5 });
+  A(sphere(0.011).at(...at(0.040, 2.130, 0.298)), { mat: 14, color: [0.010, 0.005, 0.001], rough: 0.06, k: 0.003 });
+  A(ellipsoid(0.018, 0.006, 0.014).at(...at(0.040, 2.142, 0.300)), { k: 0.004 });
+  A(ellipsoid(0.018, 0.005, 0.014).at(...at(0.040, 2.118, 0.300)), { k: 0.004 });
   // RIGHT eye: swollen shut -- a fused, weeping lid
-  S(sphere(0.017).at(-0.040, 2.130, 0.305), { mat: 2, color: FLESH_DARK, rough: 0.2 });
-  A(ellipsoid(0.027, 0.021, 0.019).rot(0, 0, -0.15).at(-0.040, 2.130, 0.300), { mat: 1, color: SKIN, rough: 0.24, k: 0.008 });
-  A(ellipsoid(0.020, 0.012, 0.012).at(-0.040, 2.126, 0.312), { mat: 2, color: FLESH, rough: 0.14, k: 0.005 });
-  Gr(capsule([-0.058, 2.130, 0.312], [-0.022, 2.130, 0.312], 0.0025), { width: 0.004, depth: 0.003, mat: 2, color: FLESH_DARK, rough: 0.2 });
+  S(sphere(0.017).at(...at(-0.040, 2.130, 0.305)), { mat: 2, color: FLESH_DARK, rough: 0.2 });
+  A(ellipsoid(0.027, 0.021, 0.019).rot(0, 0, -0.15).at(...at(-0.040, 2.130, 0.300)), { mat: 1, color: SKIN, rough: 0.24, k: 0.008 });
+  A(ellipsoid(0.020, 0.012, 0.012).at(...at(-0.040, 2.126, 0.312)), { mat: 2, color: FLESH, rough: 0.14, k: 0.005 });
+  Gr(capsule(at(-0.058, 2.130, 0.312), at(-0.022, 2.130, 0.312), 0.0025), { width: 0.004, depth: 0.003, mat: 2, color: FLESH_DARK, rough: 0.2 });
   // nose
-  A(cone([0, 2.130, 0.310], [0, 2.070, 0.345], 0.012, 0.018), { k: 0.010 });
-  A(sphere(0.014).at(0, 2.068, 0.345), { k: 0.008 });
+  A(cone(at(0, 2.130, 0.310), at(0, 2.070, 0.345), 0.012, 0.018), { k: 0.010 });
+  A(sphere(0.014).at(...at(0, 2.068, 0.345)), { k: 0.008 });
   for (const sgn of [1, -1]) {
-    A(ellipsoid(0.010, 0.008, 0.010).at(sgn * 0.014, 2.064, 0.330), { k: 0.006 });
-    S(sphere(0.0045).at(sgn * 0.009, 2.058, 0.340), { mat: 1, color: [0.10, 0.06, 0.05], rough: 0.7 });
+    A(ellipsoid(0.010, 0.008, 0.010).at(...at(sgn * 0.014, 2.064, 0.330)), { k: 0.006 });
+    S(sphere(0.0045).at(...at(sgn * 0.009, 2.058, 0.340)), { mat: 1, color: [0.010, 0.005, 0.004], rough: 0.7 });
   }
   // cheekbones / hollow cheeks / maxilla
   for (const sgn of [1, -1]) {
-    A(ellipsoid(0.026, 0.016, 0.020).rot(0, 0, sgn * 0.3).at(sgn * 0.052, 2.095, 0.270), { k: 0.014 });
-    A(ellipsoid(0.028, 0.032, 0.024).at(sgn * 0.042, 2.060, 0.275), { k: 0.014 });
-    S(ellipsoid(0.016, 0.020, 0.016).at(sgn * 0.050, 2.075, 0.285), { mat: 1, color: SKIN_DARK, rough: 0.5, k: 0.008 });
+    A(ellipsoid(0.026, 0.016, 0.020).rot(0, 0, sgn * 0.3).at(...at(sgn * 0.052, 2.095, 0.270)), { k: 0.014 });
+    A(ellipsoid(0.028, 0.032, 0.024).at(...at(sgn * 0.042, 2.060, 0.275)), { k: 0.014 });
+    S(ellipsoid(0.016, 0.020, 0.016).at(...at(sgn * 0.050, 2.075, 0.285)), { mat: 1, color: SKIN_DARK, rough: 0.5, k: 0.008 });
   }
-  A(ellipsoid(0.045, 0.028, 0.032).at(0, 2.060, 0.285), { k: 0.014 });
+  A(ellipsoid(0.045, 0.028, 0.032).at(...at(0, 2.060, 0.285)), { k: 0.014 });
   // ears
   for (const sgn of [1, -1]) {
-    A(ellipsoid(0.010, 0.026, 0.016).rot(0, 0, sgn * 0.2).at(sgn * 0.094, 2.110, 0.200), { k: 0.008 });
-    S(ellipsoid(0.006, 0.014, 0.009).at(sgn * 0.098, 2.110, 0.206), { mat: 1, color: SKIN_DARK, rough: 0.6, k: 0.004 });
+    A(ellipsoid(0.010, 0.026, 0.016).rot(0, 0, sgn * 0.2).at(...at(sgn * 0.094, 2.110, 0.200)), { k: 0.008 });
+    S(ellipsoid(0.006, 0.014, 0.009).at(...at(sgn * 0.098, 2.110, 0.206)), { mat: 1, color: SKIN_DARK, rough: 0.6, k: 0.004 });
   }
   // jaw + open mouth
-  A(ellipsoid(0.075, 0.050, 0.070).at(0, 2.020, 0.280), { k: 0.016, bone: 'jaw' });
-  A(tube([[-0.070, 2.060, 0.250], [-0.050, 2.010, 0.300], [0, 1.995, 0.330], [0.050, 2.010, 0.300], [0.070, 2.060, 0.250]],
+  A(ellipsoid(0.075, 0.050, 0.070).at(...at(0, 2.020, 0.280)), { k: 0.016, bone: 'jaw' });
+  A(tube([at(-0.070, 2.060, 0.250), at(-0.050, 2.010, 0.300), at(0, 1.995, 0.330), at(0.050, 2.010, 0.300), at(0.070, 2.060, 0.250)],
     [0.014, 0.017, 0.019, 0.017, 0.014], 0.010), { k: 0.014, bone: 'jaw' });
-  S(ellipsoid(0.055, 0.030, 0.040).at(0, 2.055, 0.320), { mat: 2, color: FLESH_DARK, rough: 0.16, bone: 'jaw', k: 0.006 });
+  S(ellipsoid(0.055, 0.030, 0.040).at(...at(0, 2.055, 0.320)), { mat: 2, color: FLESH_DARK, rough: 0.16, bone: 'jaw', k: 0.006 });
   // exposed teeth: upper row fixed to the skull, lower row on the jaw
-  teethRow(part, 2.078, 0.338, 0.040, 8, 0.0055, 0.011, 0.004, 'head', BONE, 3.1, 0.008);
-  teethRow(part, 2.040, 0.332, 0.036, 7, 0.0052, 0.010, 0.004, 'jaw', BONE_DARK, 7.7, 0.007);
+  teethRow(part, 2.078 + HY, 0.338 + HZ, 0.040, 8, 0.0055, 0.011, 0.004, 'head', BONE, 3.1, 0.008);
+  teethRow(part, 2.040 + HY, 0.332 + HZ, 0.036, 7, 0.0052, 0.010, 0.004, 'jaw', BONE_DARK, 7.7, 0.007);
   // torn lip / gum line
-  A(tube([[-0.045, 2.082, 0.330], [0, 2.086, 0.340], [0.045, 2.082, 0.330]], [0.004, 0.005, 0.004], 0.003),
+  A(tube([at(-0.045, 2.082, 0.330), at(0, 2.086, 0.340), at(0.045, 2.082, 0.330)], [0.004, 0.005, 0.004], 0.003),
     { mat: 2, color: FLESH, rough: 0.16, k: 0.004, bone: 'head' });
   // patchy scalp hair + a bony crest
   for (let i = 0; i < 6; i++) {
     const x = (i - 2.5) * 0.026;
-    A(tube([[x, 2.215, 0.180], [x * 1.1, 2.245, 0.120], [x * 1.2, 2.190, 0.080]], [0.008, 0.006, 0.002], 0.004),
+    A(tube([at(x, 2.215, 0.180), at(x * 1.1, 2.245, 0.120), at(x * 1.2, 2.190, 0.080)], [0.008, 0.006, 0.002], 0.004),
       { mat: 15, color: HAIR, rough: 0.62, k: 0.004 });
   }
-  A(ellipsoid(0.030, 0.060, 0.022).at(0, 2.200, 0.160), { mat: 16, color: BONE_DARK, rough: 0.36, k: 0.008 });
+  A(ellipsoid(0.030, 0.060, 0.022).at(...at(0, 2.200, 0.160)), { mat: 16, color: BONE_DARK, rough: 0.36, k: 0.008 });
   // thick neck, mostly buried in the traps
-  A(cone([0, 1.900, 0.090], [0, 2.020, 0.200], 0.130, 0.095), { k: 0.030, bone: 'neck' });
+  A(cone(at(0, 1.900, 0.090), at(0, 2.020, 0.200), 0.130, 0.095), { k: 0.030, bone: 'neck' });
   for (const sgn of [1, -1]) {
-    A(cone([sgn * 0.050, 1.930, 0.150], [sgn * 0.020, 2.010, 0.230], 0.014, 0.010), { k: 0.010, bone: 'neck' });
+    A(cone(at(sgn * 0.050, 1.930, 0.150), at(sgn * 0.020, 2.010, 0.230), 0.014, 0.010), { k: 0.010, bone: 'neck' });
   }
 }
 
@@ -281,33 +293,48 @@ function paintBrute(x, y, z, v) {
   const fine = noise3(x * 62, y * 62, z * 62);
   if (m === 0 || m === 1) {
     let r = v.r, g = v.g, b = v.b;
+    // broad violet bruising, then the dark red of a resolved haematoma
     const bruise = Math.max(0, fbm3(x * 12 + 7, y * 12, z * 12, 3) - 0.03);
-    r = lerp(r, 0.22, bruise * 0.85);
-    g = lerp(g, 0.18, bruise * 0.90);
-    b = lerp(b, 0.26, bruise * 0.80);
+    r = lerp(r, BRUISE[0], bruise * 0.85);
+    g = lerp(g, BRUISE[1], bruise * 0.90);
+    b = lerp(b, BRUISE[2], bruise * 0.80);
     const vr = ridge3(x * 34, y * 34, z * 34, 3);
     if (vr > 0.70) {
-      const t = (vr - 0.70) * 1.8;
-      r = lerp(r, 0.18, t * 0.45); g = lerp(g, 0.14, t * 0.45); b = lerp(b, 0.22, t * 0.45);
+      const t = clamp((vr - 0.70) * 1.8, 0, 1) * 0.45;
+      r = lerp(r, BRUISE_DK[0], t); g = lerp(g, BRUISE_DK[1], t); b = lerp(b, BRUISE_DK[2], t);
     }
+    // shoulders, elbows and knuckles: the joints take the worst of it
+    const joint = Math.max(
+      Math.exp(-Math.pow((Math.abs(x) - 0.44) / 0.17, 2) - Math.pow((y - 1.90) / 0.17, 2)),
+      Math.exp(-Math.pow((Math.abs(x) - 0.71) / 0.13, 2) - Math.pow((y - 1.43) / 0.13, 2)),
+      Math.exp(-Math.pow((Math.abs(x) - 0.95) / 0.16, 2) - Math.pow((y - 0.60) / 0.20, 2)));
+    const jt = clamp(joint * (0.45 + 0.55 * n), 0, 1) * 0.75;
+    r = lerp(r, BRUISE[0], jt * 0.55); g = lerp(g, BRUISE[1], jt * 0.55); b = lerp(b, BRUISE[2], jt * 0.55);
+    const jd = clamp(joint * Math.max(0, fbm3(x * 26, y * 26, z * 26, 3) - 0.10) * 1.6, 0, 1) * 0.6;
+    r = lerp(r, BLOOD_DK[0], jd); g = lerp(g, BLOOD_DK[1], jd); b = lerp(b, BLOOD_DK[2], jd);
     const dirt = Math.max(0, 1 - y / 1.15) * (0.25 + 0.75 * n);
-    r = lerp(r, 0.13, dirt * 0.40); g = lerp(g, 0.11, dirt * 0.40); b = lerp(b, 0.085, dirt * 0.40);
-    v.r = clamp(r + fine * 0.016, 0, 1); v.g = clamp(g + fine * 0.013, 0, 1); v.b = clamp(b + fine * 0.011, 0, 1);
+    r = lerp(r, 0.017, dirt * 0.40); g = lerp(g, 0.012, dirt * 0.40); b = lerp(b, 0.007, dirt * 0.40);
+    v.r = clamp(r + fine * 0.004, 0, 1); v.g = clamp(g + fine * 0.003, 0, 1); v.b = clamp(b + fine * 0.003, 0, 1);
     v.rough = clamp((v.rough === undefined ? 0.30 : v.rough) - 0.06 + fine * 0.030, 0.10, 0.75);
   } else if (m === 2) {
     const t = 0.10 + 0.16 * n;
     v.r = clamp(v.r * (0.80 + t), 0, 1); v.g = clamp(v.g * 0.80, 0, 1); v.b = clamp(v.b * 0.82, 0, 1);
     v.rough = clamp(0.09 + fine * 0.030, 0.05, 0.22);
   } else if (m === 3 || m === 21 || m === 5) {
+    // leather apron: sun-faded grain, ground-in soot, and blood that has
+    // soaked in and dried to a dark matte brown-red
     const stain = Math.max(0, fbm3(x * 15, y * 15, z * 15, 3) - 0.12);
     const soot = Math.max(0, fbm3(x * 5 + 3, y * 5, z * 5, 2) - 0.30);
-    v.r = clamp(v.r * (0.80 + n * 0.20) - stain * 0.16 - soot * 0.10, 0, 1);
-    v.g = clamp(v.g * (0.78 + n * 0.18) - stain * 0.13 - soot * 0.09, 0, 1);
-    v.b = clamp(v.b * (0.76 + n * 0.18) - stain * 0.09 - soot * 0.07, 0, 1);
-    v.rough = clamp((v.rough === undefined ? 0.7 : v.rough) + stain * 0.15, 0.35, 0.95);
+    r = clamp(v.r * (0.80 + n * 0.20) - stain * 0.030 - soot * 0.020, 0, 1);
+    g = clamp(v.g * (0.78 + n * 0.18) - stain * 0.024 - soot * 0.018, 0, 1);
+    b = clamp(v.b * (0.76 + n * 0.18) - stain * 0.016 - soot * 0.014, 0, 1);
+    const blood = Math.max(0, fbm3(x * 11 + 21, y * 11, z * 11, 3) - 0.22);
+    const bt = clamp(blood * 1.5, 0, 1) * 0.75;
+    r = lerp(r, BLOOD_DK[0], bt); g = lerp(g, BLOOD_DK[1], bt); b = lerp(b, BLOOD_DK[2], bt);
+    v.rough = clamp((v.rough === undefined ? 0.7 : v.rough) + stain * 0.15 + bt * 0.10, 0.35, 0.95);
   } else if (m === 16) {
     const blood = Math.max(0, fbm3(x * 20, y * 20, z * 20, 3) - 0.20);
-    v.r = clamp(v.r - blood * 0.28, 0, 1); v.g = clamp(v.g - blood * 0.32, 0, 1); v.b = clamp(v.b - blood * 0.28, 0, 1);
+    v.r = clamp(v.r - blood * 0.070, 0, 1); v.g = clamp(v.g - blood * 0.080, 0, 1); v.b = clamp(v.b - blood * 0.070, 0, 1);
     v.rough = clamp(0.28 + fine * 0.06, 0.18, 0.48);
   } else if (m === 11) {
     v.rough = clamp(0.30 + fine * 0.08, 0.20, 0.55);
@@ -317,22 +344,27 @@ function paintBrute(x, y, z, v) {
 // ---------------------------------------------------------------------------
 export function build() {
   // skeleton: hunched, neck thrust forward, head small and low between traps.
+  // The shoulder line used to be one straight horizontal bar at y 1.86-1.99.
+  // It is now sloped ~12 deg down from the acromion (0.34, 1.965) to the
+  // deltoid insertion (0.50, 1.93), the clavicle runs forward and UP from the
+  // sternum, and the neck is dropped and thrust further forward so the small
+  // head sits down between the traps instead of on top of them.
   const P = {
     hips: [0, 1.16, 0], spine: [0, 1.34, -0.01], chest: [0, 1.62, -0.02],
-    neck: [0, 1.92, 0.09], head: [0, 2.00, 0.20], jaw: [0, 2.045, 0.255],
-    clavL: [0.04, 1.82, 0.08], upperArmL: [0.42, 1.86, 0], forearmL: [0.72, 1.46, 0.015],
+    neck: [0, 1.885, 0.115], head: [0, 1.955, 0.245], jaw: [0, 2.000, 0.300],
+    clavL: [0.05, 1.800, 0.105], upperArmL: [0.42, 1.845, 0], forearmL: [0.72, 1.46, 0.015],
     handL: [0.96, 1.02, 0.035], fingersL: [1.04, 0.86, 0.055],
-    clavR: [-0.04, 1.82, 0.08], upperArmR: [-0.42, 1.86, 0], forearmR: [-0.70, 1.40, 0.02],
+    clavR: [-0.05, 1.800, 0.105], upperArmR: [-0.42, 1.845, 0], forearmR: [-0.70, 1.40, 0.02],
     handR: [-0.88, 0.79, 0.045], fingersR: [-0.94, 0.63, 0.075],
     thighL: [0.19, 1.10, 0], shinL: [0.22, 0.60, 0.01], footL: [0.23, 0.12, -0.02], toeL: [0.24, 0.035, 0.14],
     thighR: [-0.19, 1.10, 0], shinR: [-0.22, 0.60, 0.01], footR: [-0.23, 0.12, -0.02], toeR: [-0.24, 0.035, 0.14],
   };
   const T = {
-    hips: [0, 1.34, -0.01], spine: [0, 1.62, -0.02], chest: [0, 1.98, 0.10],
-    neck: [0, 2.00, 0.20], head: [0, 2.30, 0.24], jaw: [0, 1.960, 0.390],
-    clavL: [0.42, 1.86, 0], upperArmL: [0.72, 1.46, 0.015], forearmL: [0.96, 1.02, 0.035],
+    hips: [0, 1.34, -0.01], spine: [0, 1.62, -0.02], chest: [0, 1.955, 0.115],
+    neck: [0, 1.955, 0.245], head: [0, 2.255, 0.285], jaw: [0, 1.915, 0.415],
+    clavL: [0.42, 1.845, 0], upperArmL: [0.72, 1.46, 0.015], forearmL: [0.96, 1.02, 0.035],
     handL: [1.04, 0.86, 0.055], fingersL: [1.10, 0.70, 0.075],
-    clavR: [-0.42, 1.86, 0], upperArmR: [-0.70, 1.40, 0.02], forearmR: [-0.88, 0.79, 0.045],
+    clavR: [-0.42, 1.845, 0], upperArmR: [-0.70, 1.40, 0.02], forearmR: [-0.88, 0.79, 0.045],
     handR: [-0.94, 0.63, 0.075], fingersR: [-0.98, 0.49, 0.11],
     thighL: [0.22, 0.60, 0.01], shinL: [0.23, 0.12, -0.02], footL: [0.24, 0.035, 0.14], toeL: [0.25, 0.02, 0.29],
     thighR: [-0.22, 0.60, 0.01], shinR: [-0.23, 0.12, -0.02], footR: [-0.24, 0.035, 0.14], toeR: [-0.25, 0.02, 0.29],
@@ -347,6 +379,8 @@ export function build() {
       handL: { bone: 'handL', pos: [0.035, -0.065, 0.015] },
       handR: { bone: 'handR', pos: [-0.025, -0.09, 0.02] },
     },
+    // shoulder / neck masses are re-authored below; the auto-weight radius on
+    // the chest is what keeps the sloped traps from snapping to the spine.
     aoScale: 1.12,
     extra: { height: 2.30, shoulderWidth: 1.25 },
   });
@@ -367,20 +401,50 @@ export function build() {
   body.add(torso, { mat: 1, color: SKIN, rough: 0.28, k: 0.030, bone: 'spine' });
   body.add(ellipsoid(0.31, 0.25, 0.22).at(0, 1.28, 0.015), { mat: 1, color: SKIN, rough: 0.27, k: 0.030, bone: 'spine' });
   body.add(ellipsoid(0.34, 0.25, 0.23).at(0, 1.67, 0.015), { mat: 1, color: SKIN, rough: 0.26, k: 0.030, bone: 'chest' });
-  // hunched upper back
-  body.add(ellipsoid(0.30, 0.18, 0.20).at(0, 1.94, -0.10), { mat: 1, color: SKIN, rough: 0.28, k: 0.030, bone: 'chest' });
+  // hunched upper back -- the hump that carries the traps
+  body.add(ellipsoid(0.30, 0.18, 0.20).at(0, 1.905, -0.10), { mat: 1, color: SKIN, rough: 0.28, k: 0.030, bone: 'chest' });
+  body.add(ellipsoid(0.150, 0.115, 0.150).at(0, 1.985, -0.055), { mat: 1, color: SKIN, rough: 0.28, k: 0.026, bone: 'chest' });
 
-  // massive trapezius: two sloping masses that swallow the neck and raise the
-  // shoulder line, plus a hunched neck thrust forward.
+  // ---- sloped shoulder girdle -------------------------------------------
+  // The old version put a 0.20-radius cone from (0.03,1.90) to (0.50,1.99)
+  // plus a 0.26 x 0.16 ellipsoid at (0.30,1.99): two horizontal bars that
+  // fused into one flat shelf.  Now the whole girdle is built from primitives
+  // whose long axis IS the 12-degree slope, so the silhouette reads as
+  // trapezius -> acromion -> deltoid, with the clavicle running forward.
+  const SLOPE = 0.215;                       // tan(12 deg)
+  const acromion = [0.335, 1.965, 0.005];    // top of the shoulder
+  const deltIns = [0.505, 1.965 - SLOPE * 0.170, 0.0];
   for (const sgn of [1, -1]) {
-    body.add(cone([sgn * 0.03, 1.90, 0.06], [sgn * 0.50, 1.99, 0.0], 0.20, 0.16),
-      { mat: 1, color: SKIN, rough: 0.27, k: 0.030, bone: 'chest' });
-    body.add(ellipsoid(0.26, 0.16, 0.22).rot(0, 0, sgn * 0.20).at(sgn * 0.30, 1.99, 0.0),
-      { mat: 1, color: SKIN, rough: 0.27, k: 0.030, bone: 'chest' });
-    body.add(ellipsoid(0.16, 0.12, 0.16).at(sgn * 0.46, 1.97, 0.0),
-      { mat: 1, color: SKIN, rough: 0.27, k: 0.025, bone: 'chest' });
+    const A = [sgn * acromion[0], acromion[1], acromion[2]];
+    const D = [sgn * deltIns[0], deltIns[1], deltIns[2]];
+    // trapezius: sternum / nape -> acromion, sloping down and out
+    body.add(cone([sgn * 0.045, 1.880, 0.075], A, 0.150, 0.118),
+      { mat: 1, color: SKIN, rough: 0.27, k: 0.028, bone: 'chest' });
+    // the upper fibres of the trapezius, a second thinner sheet behind the
+    // first so the slope has a ridge rather than a smooth ramp
+    body.add(cone([sgn * 0.030, 1.930, -0.045], [sgn * 0.300, 1.955, -0.030], 0.105, 0.082),
+      { mat: 1, color: SKIN, rough: 0.27, k: 0.024, bone: 'chest' });
+    // acromion cap: the bony knob at the top of the shoulder
+    body.add(ellipsoid(0.098, 0.082, 0.098).at(A[0], A[1] - 0.012, A[2]),
+      { mat: 1, color: SKIN, rough: 0.26, k: 0.022, bone: 'chest' });
+    // deltoid: a mass whose long axis follows the slope, capped over the
+    // shoulder joint and inserting on the humerus
+    body.add(cone([sgn * 0.300, 1.930, 0.0], [sgn * 0.520, 1.880, 0.0], 0.135, 0.105),
+      { mat: 1, color: SKIN, rough: 0.26, k: 0.026, bone: 'upperArm' + (sgn > 0 ? 'L' : 'R') });
+    body.add(ellipsoid(0.115, 0.135, 0.115).at(sgn * 0.430, 1.905, 0.0),
+      { mat: 1, color: SKIN, rough: 0.26, k: 0.024, bone: 'upperArm' + (sgn > 0 ? 'L' : 'R') });
+    // clavicle: a forward-and-up strut from the sternum to the acromion,
+    // visible as a ridge in front of the trapezius
+    body.add(cone([sgn * 0.030, 1.790, 0.130], [sgn * 0.320, 1.930, 0.075], 0.030, 0.026),
+      { mat: 1, color: SKIN, rough: 0.28, k: 0.018, bone: 'clav' + (sgn > 0 ? 'L' : 'R') });
+    // sternocleidomastoid: nape -> behind the ear, framing the dropped neck
+    body.add(cone([sgn * 0.055, 1.870, 0.150], [sgn * 0.030, 1.960, 0.235], 0.026, 0.018),
+      { mat: 1, color: SKIN, rough: 0.28, k: 0.014, bone: 'neck' });
   }
-  body.add(cone([0, 1.86, 0.07], [0, 2.06, 0.19], 0.15, 0.11), { mat: 1, color: SKIN, rough: 0.26, k: 0.028, bone: 'neck' });
+  // neck: dropped 35 mm and thrust 25 mm further forward than before, so the
+  // head sits down between the traps rather than on top of them
+  body.add(cone([0, 1.830, 0.085], [0, 2.010, 0.225], 0.150, 0.108), { mat: 1, color: SKIN, rough: 0.26, k: 0.028, bone: 'neck' });
+  body.add(ellipsoid(0.130, 0.090, 0.130).at(0, 1.900, 0.130), { mat: 1, color: SKIN, rough: 0.26, k: 0.024, bone: 'neck' });
 
   bruteHead(body);
 
@@ -530,47 +594,54 @@ export function build() {
         { width: 0.014, depth: 0.010, k: 0.004, mat: 2, color: FLESH_DARK, rough: 0.18, bone: 'chest' });
     }
 
-    // reflective bands: thin sewn strips, 2 mm proud of the coat, dull
-    // grey-yellow, torn. Back band + side wraps, front only on the panels.
-    const bandY = [1.34, 1.74];
-    for (let bi = 0; bi < bandY.length; bi++) {
-      const y = bandY[bi];
-      const R = (y < 1.5 ? 0.348 : 0.360);
-      const band = torus(R, 0.006).stretch(1, 1, 0.70).at(0, y, 0.0);
-      const backBand = cut(band, frontCutter);
-      body.add(backBand, { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'chest' });
-      // tears: two gaps bitten out of each band
-      body.sub(box(0.05, 0.03, 0.05).at(0.18, y + 0.01, -0.20), { k: 0.004, mat: 3, color: COAT_DARK, rough: 0.85, bone: 'chest' });
-      body.sub(box(0.04, 0.03, 0.05).at(-0.26, y - 0.01, -0.12), { k: 0.004, mat: 3, color: COAT_DARK, rough: 0.85, bone: 'chest' });
-      // short front strips on the panels
+    // The apron is held by a leather bib strap over each shoulder and a
+    // waist belt; the only reflective trim left is one torn band low on the
+    // skirt, plus the vertical strip down the back.
+    for (const sgn of [1, -1]) {
+      body.add(tube([[sgn * 0.150, 1.880, 0.150], [sgn * 0.180, 1.960, 0.060], [sgn * 0.180, 1.980, -0.030], [sgn * 0.150, 1.900, -0.150]],
+        [0.020, 0.022, 0.022, 0.020], 0.006),
+        { mat: 3, color: COAT_DARK, rough: 0.80, k: 0.006, bone: 'chest' });
+      body.add(box(0.034, 0.026, 0.010, 0.004).rot(0.1, sgn * 0.3, 0).at(sgn * 0.165, 1.800, 0.190),
+        { mat: 11, color: [0.075, 0.072, 0.064], rough: 0.34, metal: 0.72, k: 0.003, bone: 'chest' });
+    }
+    // waist belt + buckle
+    body.add(torus(0.300, 0.014).stretch(1, 1, 0.72).at(0, 1.235, 0.0),
+      { mat: 8, color: [0.030, 0.022, 0.016], rough: 0.62, k: 0.004, bone: 'spine' });
+    body.add(box(0.055, 0.038, 0.012, 0.005).at(0, 1.235, 0.222),
+      { mat: 11, color: [0.085, 0.080, 0.070], rough: 0.32, metal: 0.78, k: 0.003, bone: 'spine' });
+    // one torn reflective band low on the apron skirt
+    {
+      const y = 1.300;
+      const band = torus(0.352, 0.007).stretch(1, 1, 0.70).at(0, y, 0.0);
+      body.add(cut(band, frontCutter), { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'spine' });
+      body.sub(box(0.05, 0.03, 0.05).at(0.18, y + 0.01, -0.20), { k: 0.004, mat: 3, color: COAT_DARK, rough: 0.85, bone: 'spine' });
+      body.sub(box(0.04, 0.03, 0.05).at(-0.26, y - 0.01, -0.12), { k: 0.004, mat: 3, color: COAT_DARK, rough: 0.85, bone: 'spine' });
       for (const sgn of [1, -1]) {
         body.add(box(0.10, 0.022, 0.006, 0.003).rot(0.05, sgn * 0.42, sgn * 0.06).at(sgn * 0.215, y, 0.228),
-          { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'chest' });
+          { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'spine' });
       }
     }
     // vertical reflective strip down the back
     body.add(box(0.030, 0.55, 0.006, 0.003).at(0, 1.52, -0.255), { mat: 11, color: REFLECT, rough: 0.36, metal: 0.28, k: 0.004, bone: 'chest' });
 
-    // metal clasps: ripped off the right panel, one hanging by a thread
-    const clasp = (x, y, z, ry, rz) => body.add(box(0.030, 0.018, 0.010, 0.003).rot(0, ry, rz).at(x, y, z),
-      { mat: 11, color: [0.30, 0.29, 0.26], rough: 0.30, metal: 0.75, k: 0.003, bone: 'chest' });
-    clasp(-0.150, 1.76, 0.245, 0.4, 0.1);
-    clasp(-0.155, 1.60, 0.245, 0.4, -0.05);
-    clasp(-0.150, 1.44, 0.240, 0.4, 0.2);
-    clasp(-0.175, 1.30, 0.250, 0.9, 0.7); // ripped, dangling
-    // torn strap ends
-    body.add(box(0.012, 0.09, 0.004, 0.002).rot(0.3, 0.2, 0.5).at(-0.165, 1.24, 0.250), { mat: 5, color: [0.10, 0.085, 0.06], rough: 0.85, k: 0.003, bone: 'chest' });
-    body.add(box(0.012, 0.07, 0.004, 0.002).rot(-0.2, -0.3, -0.4).at(0.160, 1.20, 0.245), { mat: 5, color: [0.10, 0.085, 0.06], rough: 0.85, k: 0.003, bone: 'chest' });
+    // rivets down the apron front, and a torn strap end hanging off the belt
+    for (let i = 0; i < 5; i++) {
+      const y = 1.42 + i * 0.085;
+      body.add(cyl(0.004, 0.0045, 0.002).rot(Math.PI / 2, 0, 0).at(0.150, y, 0.238),
+        { mat: 11, color: [0.085, 0.080, 0.070], rough: 0.30, metal: 0.80, k: 0.002, bone: 'chest' });
+    }
+    body.add(box(0.012, 0.09, 0.004, 0.002).rot(0.3, 0.2, 0.5).at(-0.165, 1.180, 0.250), { mat: 5, color: [0.012, 0.009, 0.005], rough: 0.85, k: 0.003, bone: 'spine' });
+    body.add(box(0.012, 0.07, 0.004, 0.002).rot(-0.2, -0.3, -0.4).at(0.160, 1.160, 0.245), { mat: 5, color: [0.012, 0.009, 0.005], rough: 0.85, k: 0.003, bone: 'spine' });
   }
 
   // =========================================================================
   // 5. BONE GROWTHS -- broken, layered, bursting through torn skin at the
   //    shoulders (not party horns). Irregular, brown-ivory, swollen rims.
   // =========================================================================
-  boneGrowth(body, [0.46, 2.02, -0.01], [0.55, 0.75, -0.20], 0.26, 0.075, 'chest', 3.3);
-  boneGrowth(body, [0.52, 1.99, 0.06], [0.70, 0.55, 0.30], 0.18, 0.055, 'chest', 6.6);
-  boneGrowth(body, [-0.46, 2.02, -0.01], [-0.55, 0.75, -0.20], 0.26, 0.075, 'chest', 9.9);
-  boneGrowth(body, [-0.52, 1.99, 0.06], [-0.70, 0.55, 0.30], 0.18, 0.055, 'chest', 13.2);
+  boneGrowth(body, [0.44, 1.975, -0.01], [0.55, 0.75, -0.20], 0.26, 0.075, 'chest', 3.3);
+  boneGrowth(body, [0.50, 1.945, 0.06], [0.70, 0.55, 0.30], 0.18, 0.055, 'chest', 6.6);
+  boneGrowth(body, [-0.44, 1.975, -0.01], [-0.55, 0.75, -0.20], 0.26, 0.075, 'chest', 9.9);
+  boneGrowth(body, [-0.50, 1.945, 0.06], [-0.70, 0.55, 0.30], 0.18, 0.055, 'chest', 13.2);
   // spinal osteophytes, layered and irregular
   for (let i = 0; i < 6; i++) {
     const y = 1.30 + i * 0.115;
@@ -582,14 +653,14 @@ export function build() {
   // =========================================================================
   // 6. VEINS + TENSION CRACKS + WOUNDS -- tertiary detail.
   // =========================================================================
-  vein(body, [[0.30, 1.91, 0.12], [0.48, 1.72, 0.15], [0.62, 1.48, 0.13], [0.78, 1.20, 0.10]], 0.014, 'upperArmL', [0.18, 0.14, 0.22]);
-  vein(body, [[0.80, 1.43, 0.10], [0.91, 1.20, 0.12], [1.00, 0.98, 0.09]], 0.012, 'forearmL', [0.20, 0.15, 0.24]);
-  vein(body, [[-0.30, 1.91, 0.12], [-0.50, 1.67, 0.17], [-0.66, 1.35, 0.16], [-0.80, 1.02, 0.13], [-0.91, 0.76, 0.12]], 0.020, 'upperArmR', [0.17, 0.12, 0.20]);
-  vein(body, [[-0.72, 1.30, 0.15], [-0.82, 1.02, 0.17], [-0.91, 0.72, 0.14]], 0.018, 'forearmR', [0.22, 0.14, 0.23]);
-  vein(body, [[0.18, 1.18, 0.15], [0.20, 0.93, 0.14], [0.22, 0.66, 0.12], [0.23, 0.30, 0.09]], 0.013, 'thighL', [0.18, 0.13, 0.21]);
-  vein(body, [[-0.18, 1.18, 0.15], [-0.20, 0.93, 0.14], [-0.22, 0.66, 0.12], [-0.23, 0.30, 0.09]], 0.013, 'thighR', [0.18, 0.13, 0.21]);
-  vein(body, [[0.08, 1.92, 0.15], [0.04, 1.80, 0.23], [-0.03, 1.66, 0.25]], 0.012, 'neck', [0.18, 0.12, 0.21]);
-  vein(body, [[0.20, 2.02, 0.10], [0.30, 2.00, 0.06], [0.40, 1.99, 0.02]], 0.010, 'chest', [0.17, 0.12, 0.20]);
+  vein(body, [[0.30, 1.91, 0.12], [0.48, 1.72, 0.15], [0.62, 1.48, 0.13], [0.78, 1.20, 0.10]], 0.014, 'upperArmL', [0.028, 0.017, 0.040]);
+  vein(body, [[0.80, 1.43, 0.10], [0.91, 1.20, 0.12], [1.00, 0.98, 0.09]], 0.012, 'forearmL', [0.033, 0.019, 0.047]);
+  vein(body, [[-0.30, 1.91, 0.12], [-0.50, 1.67, 0.17], [-0.66, 1.35, 0.16], [-0.80, 1.02, 0.13], [-0.91, 0.76, 0.12]], 0.020, 'upperArmR', [0.025, 0.013, 0.034]);
+  vein(body, [[-0.72, 1.30, 0.15], [-0.82, 1.02, 0.17], [-0.91, 0.72, 0.14]], 0.018, 'forearmR', [0.040, 0.017, 0.044]);
+  vein(body, [[0.18, 1.18, 0.15], [0.20, 0.93, 0.14], [0.22, 0.66, 0.12], [0.23, 0.30, 0.09]], 0.013, 'thighL', [0.028, 0.016, 0.037]);
+  vein(body, [[-0.18, 1.18, 0.15], [-0.20, 0.93, 0.14], [-0.22, 0.66, 0.12], [-0.23, 0.30, 0.09]], 0.013, 'thighR', [0.028, 0.016, 0.037]);
+  vein(body, [[0.08, 1.90, 0.17], [0.04, 1.78, 0.25], [-0.03, 1.64, 0.27]], 0.012, 'neck', [0.028, 0.014, 0.036]);
+  vein(body, [[0.20, 1.98, 0.12], [0.30, 1.96, 0.08], [0.40, 1.95, 0.04]], 0.010, 'chest', [0.025, 0.014, 0.034]);
 
   const crack = (pts, bone) => {
     body.groove(tube(pts, 0.006, 0.004), { width: 0.018, depth: 0.018, k: 0.004, mat: 2, color: FLESH_DARK, rough: 0.16, bone });

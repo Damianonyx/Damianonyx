@@ -660,11 +660,29 @@ float hash12(vec2 p){
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
+/* Narkowicz ACES with a lifted toe: the stock curve's 0.03/0.14 offsets crush
+   the first stop so hard that a 1:4.5 colour ratio becomes 1:45 and every muted
+   albedo reads as neon. Raising the toe keeps linear 0.01 at ~0.011 while the
+   shoulder is unchanged. */
 vec3 toneMap(vec3 c){
   c = max(c, vec3(0.0));
-  vec3 a = c * (2.51 * c + 0.03);
-  vec3 b = c * (2.43 * c + 0.59) + 0.14;
+  vec3 a = c * (2.51 * c + 0.09);
+  vec3 b = c * (2.43 * c + 0.69) + 0.14;
   return clamp(a / b, 0.0, 1.0);
+}
+/* Hue-preserving composite: the per-channel curve above is what kills muted
+   colours, so the bulk of the response is driven by luminance only and the
+   original chroma ratio is restored, then re-mixed with the per-channel result
+   for a little filmic colour roll-off. */
+vec3 toneMapHue(vec3 c){
+  c = max(c, vec3(0.0));
+  vec3 pc = toneMap(c);
+  float L = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float Lt = toneMap(vec3(L)).x;
+  vec3 lc = c * (Lt / max(L, 1e-4));
+  float lmax = max(lc.r, max(lc.g, lc.b));
+  lc = lc / max(1.0, lmax);
+  return mix(lc, pc, 0.35);
 }
 vec3 toSRGB(vec3 c){
   return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0/2.4)) - 0.055, step(0.0031308, c));
@@ -686,10 +704,10 @@ void main(){
   vec3 streak = texture(tStreak, uv).rgb;
   vec3 col = base + bloom * 0.06 + warm * vec3(1.0, 0.72, 0.42) * 0.035 + streak * vec3(1.0, 0.85, 0.6) * 0.03;
   col *= uExposure;
-  col = toneMap(col);
+  col = toneMapHue(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  vec3 shadowTint = vec3(0.88, 0.98, 1.12);
-  vec3 highTint = vec3(1.08, 1.0, 0.92);
+  vec3 shadowTint = vec3(0.95, 0.99, 1.05);
+  vec3 highTint = vec3(1.05, 1.0, 0.95);
   col *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
   col = col * 0.985 + 0.004; // tiny lift so only small areas hit true black
   l = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -971,7 +989,7 @@ export class Gfx {
       uChromatic: { value: 0.0012 },
       uSharpen: { value: 0.30 },
       uGrain: { value: 0.012 },
-      uSaturation: { value: 1.08 },
+      uSaturation: { value: 0.90 },
       uContrast: { value: 1.10 }
     });
   }

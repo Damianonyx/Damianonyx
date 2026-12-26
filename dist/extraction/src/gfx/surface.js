@@ -75,12 +75,24 @@ if (wxMat == 0) {
   wxRough = mix(0.45, 0.6, vSurfS.y);
   wxMetal = 0.0;
 } else if (wxMat == 1) {
-  // ROT — greenish-grey mottling, dark veins, wetter patches
-  float wxMott = wxFbm2(vBind.xy * 8.0 + vBind.z * 3.0);
-  wxAlb = mix(wxAlb, wxAlb * vec3(0.6, 0.75, 0.5), wxMott * 0.6);
-  float wxVeins = smoothstep(0.4, 0.5, wxHeight) * (1.0 - smoothstep(0.5, 0.6, wxHeight));
-  wxAlb *= 1.0 - 0.5 * wxVeins;
-  wxRough = mix(wxRough, 0.25, smoothstep(0.5, 0.8, wxMott));
+  // ROT — dead skin: soft violet-grey / olive mottling (+-25 %, mean ~0.38
+  // sRGB) plus sparse branching veins from ridged fbm in bind space
+  // (~6 mm wide, ~12-20 cm spacing, 35 % darkening). No height iso-contours.
+  vec3 wxRp = vBind * 3.0;
+  float wxM1 = wxFbm2(wxRp.xy + wxRp.z);
+  float wxM2 = wxFbm2(wxRp.xy * 3.7 + wxRp.z * 2.0 + 17.0);
+  vec3 wxViolet = wxToLinear(vec3(0.40, 0.38, 0.43));
+  vec3 wxOlive = wxToLinear(vec3(0.39, 0.40, 0.32));
+  vec3 wxMott = mix(wxViolet, wxOlive, smoothstep(0.35, 0.65, wxM1));
+  wxAlb = mix(wxAlb, wxMott * (0.75 + 0.5 * wxM2), 0.85);
+  // ridged fbm: 1 - |2n-1| peaks on the noise mid-line -> thin branching lines
+  vec3 wxVp = vBind * 6.0;
+  float wxRn = wxFbm2(wxVp.xy + wxVp.z * 1.7);
+  float wxRidge = 1.0 - abs(2.0 * wxRn - 1.0);
+  float wxVeinMask = smoothstep(0.42, 0.68, wxFbm2(vBind.xy * 1.3 + vBind.z * 0.9 + 5.0));
+  float wxVein = smoothstep(0.5, 0.9, pow(wxRidge, 20.0)) * wxVeinMask;
+  wxAlb *= 1.0 - 0.35 * wxVein;
+  wxRough = mix(wxRough, 0.35, wxVein * 0.6);
 } else if (wxMat == 2) {
   // FLESH — wet raw meat
   wxRough = mix(0.18, 0.3, vSurfS.y);
@@ -94,20 +106,22 @@ if (wxMat == 0) {
   float wxC1 = wxFbm2(wxCp.xy * 2.0 + wxCp.z);
   float wxC2 = wxFbm2(wxCp.xy * 5.0 + wxCp.z * 2.0 + 10.0);
   float wxC3 = wxFbm2(wxCp.xy * 12.0 + wxCp.z * 3.0 + 20.0);
-  vec3 wxTan = vec3(0.54, 0.48, 0.36);
-  vec3 wxBrown = vec3(0.35, 0.29, 0.20);
-  vec3 wxGreen = vec3(0.36, 0.38, 0.26);
-  vec3 wxDark = vec3(0.18, 0.17, 0.13);
+  // muted khaki-grey, low patch contrast, mean ~0.33 sRGB (authored sRGB,
+  // converted to linear here — never feed sRGB literals straight into albedo)
+  vec3 wxTan = wxToLinear(vec3(0.44, 0.42, 0.34));
+  vec3 wxBrown = wxToLinear(vec3(0.36, 0.33, 0.26));
+  vec3 wxGreen = wxToLinear(vec3(0.38, 0.39, 0.31));
+  vec3 wxDark = wxToLinear(vec3(0.28, 0.27, 0.22));
   vec3 wxCamo = wxTan;
   if (uCamo > 1.5) {
-    wxTan = vec3(0.42, 0.43, 0.44); wxBrown = vec3(0.24, 0.25, 0.26);
-    wxGreen = vec3(0.34, 0.35, 0.36); wxDark = vec3(0.14, 0.15, 0.16);
+    wxTan = wxToLinear(vec3(0.42, 0.43, 0.44)); wxBrown = wxToLinear(vec3(0.32, 0.33, 0.34));
+    wxGreen = wxToLinear(vec3(0.36, 0.37, 0.38)); wxDark = wxToLinear(vec3(0.22, 0.23, 0.24));
   }
   wxCamo = mix(wxCamo, wxBrown, smoothstep(0.45, 0.55, wxC1));
   wxCamo = mix(wxCamo, wxGreen, smoothstep(0.45, 0.55, wxC2));
   wxCamo = mix(wxCamo, wxDark, smoothstep(0.5, 0.6, wxC3));
   float wxFleck = step(0.92, wxHash21(floor(wxCp.xy * 40.0)));
-  wxCamo = mix(wxCamo, vec3(0.7, 0.68, 0.6), wxFleck * 0.5);
+  wxCamo = mix(wxCamo, wxToLinear(vec3(0.62, 0.60, 0.52)), wxFleck * 0.5);
   wxAlb = wxCamo * (0.7 + 0.6 * wxDetailAlb);
   wxRough = 0.85;
 } else if (wxMat == 5) {
@@ -117,7 +131,9 @@ if (wxMat == 0) {
 } else if (wxMat == 7) {
   wxRough = 0.9;
 } else if (wxMat == 8) {
-  wxRough = 0.5;
+  // LEATHER — keep the baked roughness (boots / belts), never below 0.55:
+  // a fixed 0.5 turned every boot into orange plastic.
+  wxRough = max(0.55, vSurfS.y);
 } else if (wxMat == 9) {
   wxRough = 0.7;
 } else if (wxMat == 10) {
@@ -127,16 +143,36 @@ if (wxMat == 0) {
   wxMetal = 0.9;
   wxRough = 0.35;
 } else if (wxMat == 12) {
-  // PAINT — clear-coat where clean, chips -> rust
+  // PAINT — clear-coat where clean, sparse clustered chips down to bare rust.
   wxRough = mix(0.5, 0.15, smoothstep(0.4, 0.7, wxHeight));
-  float wxChip = smoothstep(0.6, 0.7, wxFbm2(vBind.xy * 20.0));
-  wxAlb = mix(wxAlb, vec3(0.35, 0.18, 0.08), wxChip * 0.7);
-  wxMetal = mix(0.0, 0.6, wxChip);
+  /* Chips live in bind space at ~5 cycles/m (20 cm blobs), not per-pixel
+     speckle. The threshold sits at the 97th percentile of the fbm so only
+     ~3 % of the panel is chipped, and the mask is gated to the lower 45 cm
+     and to convex edges (baked AO near 1.0 = unoccluded = edge). */
+  float wxChipN = wxFbm2(vBind.xz * 5.0 + vBind.y * 3.0);
+  float wxChipLow = 1.0 - smoothstep(0.05, 0.45, vBind.y);
+  float wxChipEdge = smoothstep(0.55, 0.95, vSurfS.x);
+  float wxChipMask = smoothstep(0.0, 0.35, wxChipLow + 0.55 * wxChipEdge);
+  float wxChip = smoothstep(0.60, 0.61, wxChipN) * wxChipMask;
+  /* Fade the chips away as the pixel footprint approaches a chip: past that
+     they alias into a dalmatian pattern instead of reading as wear. */
+  float wxChipFoot = length(vec2(length(wxPdX), length(wxPdY))) * 5.0;
+  wxChip *= 1.0 - smoothstep(0.35, 1.0, wxChipFoot);
+  wxAlb = mix(wxAlb, wxToLinear(vec3(0.20, 0.09, 0.045)), wxChip);
+  wxMetal = mix(wxMetal, 0.15, wxChip);
+  wxRough = mix(wxRough, 0.85, wxChip);
+  /* Road dust: pale grey-brown film on upward faces and near the ground. */
+  float wxDustUp = smoothstep(0.25, 0.85, vWNrmS.y);
+  float wxDustLow = 1.0 - smoothstep(0.0, 0.55, vBind.y);
+  float wxDust = clamp(wxDustUp * 0.55 + wxDustLow * 0.6, 0.0, 1.0);
+  wxDust *= 0.6 + 0.4 * wxFbm2(vBind.xz * 2.5 + vBind.y * 1.5);
+  wxAlb = mix(wxAlb, wxToLinear(vec3(0.45, 0.42, 0.37)), wxDust * 0.25);
+  wxRough = clamp(wxRough + wxDust * 0.2, 0.03, 1.0);
 } else if (wxMat == 13) {
   // RUST — orange/brown/black at 3 scales
   float wxR = wxFbm2(vBind.xy * 6.0 + vBind.z * 2.0);
-  wxAlb = mix(vec3(0.35, 0.15, 0.05), vec3(0.15, 0.08, 0.04), wxR);
-  wxAlb = mix(wxAlb, vec3(0.05), smoothstep(0.6, 0.9, wxR));
+  wxAlb = mix(wxToLinear(vec3(0.35, 0.15, 0.05)), wxToLinear(vec3(0.15, 0.08, 0.04)), wxR);
+  wxAlb = mix(wxAlb, wxToLinear(vec3(0.05)), smoothstep(0.6, 0.9, wxR));
   wxRough = 0.9; wxMetal = 0.2;
 } else if (wxMat == 14) {
   wxAlb = vec3(0.02);
@@ -147,7 +183,7 @@ if (wxMat == 0) {
   wxAlb *= 0.7 + 0.6 * wxStrand;
   wxRough = 0.6;
 } else if (wxMat == 16) {
-  wxAlb = mix(wxAlb, vec3(0.8, 0.78, 0.7), 0.5);
+  wxAlb = mix(wxAlb, wxToLinear(vec3(0.8, 0.78, 0.7)), 0.5);
   wxRough = 0.5;
 } else if (wxMat == 17) {
   wxRough = 0.9;
@@ -238,11 +274,16 @@ export class SurfaceMaterials {
       uWoundN: { value: 0 },
       uBloodSeed: { value: 0 },
       uCamo: { value: opts.camo === 'urban' ? 2 : (opts.camo === 'multicam' ? 1 : 0) },
-      uRimSky: { value: new THREE.Color(0.30, 0.36, 0.46) },
+      uRimSky: { value: new THREE.Color(0.22, 0.22, 0.22) },
     };
     if (isCharacter) {
       const sky = this._skyColor();
-      if (sky) uniforms.uRimSky.value.copy(sky);
+      if (sky) {
+        // neutral rim at 0.6 of the sky's strength: a blue sky must not cast
+        // a royal-blue rim onto characters standing in neutral-cool shade
+        const l = 0.2126 * sky.r + 0.7152 * sky.g + 0.0722 * sky.b;
+        uniforms.uRimSky.value.setRGB(l * 0.6, l * 0.6, l * 0.6);
+      }
     }
     if (opts.tint) {
       const t = toTint(opts.tint);
@@ -420,21 +461,21 @@ export class SurfaceMaterials {
             float wxInner = 1.0 - smoothstep(wxEdge * 0.5, wxEdge, wxD);
             float wxRing = smoothstep(wxEdge * 0.8, wxEdge, wxD) * (1.0 - smoothstep(wxEdge, wxEdge * 1.6, wxD));
             float wxBelow = smoothstep(0.0, 0.2, wxWnd.y - vBind.y);
-            wxAlb = mix(wxAlb, vec3(0.25, 0.03, 0.03), wxInner);
+            wxAlb = mix(wxAlb, wxToLinear(vec3(0.25, 0.03, 0.03)), wxInner);
             wxRough = mix(wxRough, 0.15, wxInner);
-            wxAlb = mix(wxAlb, vec3(0.15, 0.02, 0.02), wxRing * 0.7 * (0.5 + 0.5 * wxBelow));
+            wxAlb = mix(wxAlb, wxToLinear(vec3(0.15, 0.02, 0.02)), wxRing * 0.7 * (0.5 + 0.5 * wxBelow));
           }
 
           // dried blood patches from bloodSeed
           if (uBloodSeed > 0.0) {
             float wxBs = uBloodSeed;
             float wxP1 = smoothstep(0.25, 0.05, length(vBind - vec3(0.0, 1.3, 0.12))) * step(0.5, wxHash11(wxBs * 3.1));
-            wxAlb = mix(wxAlb, vec3(0.2, 0.03, 0.03), wxP1 * 0.6);
+            wxAlb = mix(wxAlb, wxToLinear(vec3(0.2, 0.03, 0.03)), wxP1 * 0.6);
             float wxP2 = smoothstep(0.08, 0.02, length(vBind - vec3(0.0, 1.62, 0.1))) * step(0.5, wxHash11(wxBs * 5.7));
-            wxAlb = mix(wxAlb, vec3(0.25, 0.02, 0.02), wxP2 * 0.8);
+            wxAlb = mix(wxAlb, wxToLinear(vec3(0.25, 0.02, 0.02)), wxP2 * 0.8);
             float wxD3 = min(length(vBind - vec3(0.55, 1.0, 0.0)), length(vBind - vec3(-0.55, 1.0, 0.0)));
             float wxP3 = smoothstep(0.15, 0.05, wxD3) * step(0.5, wxHash11(wxBs * 7.3));
-            wxAlb = mix(wxAlb, vec3(0.2, 0.03, 0.03), wxP3 * 0.6);
+            wxAlb = mix(wxAlb, wxToLinear(vec3(0.2, 0.03, 0.03)), wxP3 * 0.6);
           }
 
           diffuseColor.rgb = wxAlb;

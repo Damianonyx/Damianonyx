@@ -13,6 +13,82 @@ const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _e1 = new THREE.Euler();
 
+/* Small merged-geometry accumulator for the breakable street furniture. Every
+   vertex carries an explicit normal + colour so the intact prop can be drawn
+   with a single G.gfx.world material (vertexColors) and hidden as one mesh. */
+class GeoAcc {
+  constructor () { this.pos = []; this.nor = []; this.col = []; }
+  quad (a, b, c, d, n, col) {
+    const P = this.pos, N = this.nor, C = this.col;
+    P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    N.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+    C.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
+    P.push(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+    N.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+    C.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
+  }
+  box (cx, cy, cz, hx, hy, hz, col) {
+    const F = [
+      [[1, 0, 0], [[hx, -hy, -hz], [hx, -hy, hz], [hx, hy, hz], [hx, hy, -hz]]],
+      [[-1, 0, 0], [[-hx, -hy, hz], [-hx, -hy, -hz], [-hx, hy, -hz], [-hx, hy, hz]]],
+      [[0, 1, 0], [[-hx, hy, -hz], [hx, hy, -hz], [hx, hy, hz], [-hx, hy, hz]]],
+      [[0, -1, 0], [[-hx, -hy, hz], [hx, -hy, hz], [hx, -hy, -hz], [-hx, -hy, -hz]]],
+      [[0, 0, 1], [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]]],
+      [[0, 0, -1], [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]]]
+    ];
+    for (let i = 0; i < 6; i++) {
+      const n = F[i][0], v = F[i][1];
+      this.quad([cx + v[0][0], cy + v[0][1], cz + v[0][2]], [cx + v[1][0], cy + v[1][1], cz + v[1][2]], [cx + v[2][0], cy + v[2][1], cz + v[2][2]], [cx + v[3][0], cy + v[3][1], cz + v[3][2]], n, col);
+    }
+  }
+  beam (a, b, w, t, col) {
+    let ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const L = Math.hypot(ux, uy, uz) || 1; ux /= L; uy /= L; uz /= L;
+    let rx, ry, rz;
+    if (Math.abs(uy) < 0.95) { rx = -uz; ry = 0; rz = ux; } else { rx = 1; ry = 0; rz = 0; }
+    const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    const vx = ry * uz - rz * uy, vy = rz * ux - rx * uz, vz = rx * uy - ry * ux;
+    const hw = w * 0.5, ht = t * 0.5;
+    const C = function (P, sr, su) { return [P[0] + rx * sr * hw + vx * su * ht, P[1] + ry * sr * hw + vy * su * ht, P[2] + rz * sr * hw + vz * su * ht]; };
+    const a00 = C(a, -1, -1), a01 = C(a, 1, -1), a11 = C(a, 1, 1), a10 = C(a, -1, 1);
+    const b00 = C(b, -1, -1), b01 = C(b, 1, -1), b11 = C(b, 1, 1), b10 = C(b, -1, 1);
+    const nr = [rx, ry, rz], nu = [vx, vy, vz], nd = [ux, uy, uz];
+    const nr2 = [-rx, -ry, -rz], nu2 = [-vx, -vy, -vz], nd2 = [-ux, -uy, -uz];
+    this.quad(a01, a11, b11, b01, nr, col);
+    this.quad(a00, b00, b10, a10, nr2, col);
+    this.quad(a10, a11, b11, b10, nu, col);
+    this.quad(a00, a01, b01, b00, nu2, col);
+    this.quad(b00, b01, b11, b10, nd, col);
+    this.quad(a00, a10, a11, a01, nd2, col);
+  }
+  build () {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    return g;
+  }
+}
+
+/* Muted real car colours, authored in sRGB. The vehicle models are baked with
+   a light-grey base paint, so this tint is what actually decides the hue — and
+   it must be desaturated or the paint reads as toy plastic. */
+const CAR_TINTS_SRGB = [
+  [0.24, 0.25, 0.27], // graphite
+  [0.16, 0.20, 0.28], // navy
+  [0.32, 0.13, 0.12], // maroon
+  [0.55, 0.50, 0.42], // sand
+  [0.55, 0.56, 0.57], // silver
+  [0.18, 0.25, 0.20], // forest
+];
+const _carTint = new THREE.Color();
+function carTint(seed) {
+  const i = Math.abs(seed | 0) % CAR_TINTS_SRGB.length;
+  const c = CAR_TINTS_SRGB[i];
+  _carTint.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
+  return [_carTint.r, _carTint.g, _carTint.b];
+}
+
 const PROP_SPEC = {
   v_sedan: { hx: 0.9, hz: 2.3, h: 1.45, kind: 'vehicle', hp: 120 },
   v_suv: { hx: 0.975, hz: 2.4, h: 1.7, kind: 'vehicle', hp: 140 },
@@ -61,6 +137,7 @@ export class Props {
     this._boxGeos = {};
 
     this.matModel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.08 });
+    this.matBreakable = this._makeBreakableMat();
     const gw = (G.gfx && G.gfx.world) ? G.gfx.world : null;
     this.matGlass = (gw && gw.glass) ? gw.glass : new THREE.MeshStandardMaterial({
       color: 0x9fc4d8, transparent: true, opacity: 0.22, roughness: 0.05,
@@ -283,7 +360,11 @@ export class Props {
       e.alarm = false; e.alarmT = 0; e.alarmHandle = null; e.alarmLights = null; e.alarmNoiseT = 0;
       e.burning = false; e.fireHandle = null; e.fireAudio = null;
     }
-    e.mesh = this._mesh(p.model, { w: spec.hx * 2, h: spec.h, d: spec.hz * 2, tint: p.tint });
+    // Every wreck gets a muted real car colour unless the level pins one.
+    const tint = (spec.kind === 'vehicle' && p.tint === undefined)
+      ? carTint(e.id * 2654435761)
+      : p.tint;
+    e.mesh = this._mesh(p.model, { w: spec.hx * 2, h: spec.h, d: spec.hz * 2, tint: tint });
     e.mesh.position.set(x, y, z);
     e.mesh.rotation.y = yaw;
     let mat = 'concrete';
@@ -299,21 +380,119 @@ export class Props {
     this._register(e);
   }
 
+  // Breakable street furniture is drawn HERE (single owner) with a merged,
+  // vertex-coloured geometry and a G.gfx.world material, so the intact prop is
+  // one hideable mesh. city.js skips drawing + collider for these kinds.
+  _makeBreakableMat() {
+    const w = (this.G.gfx && this.G.gfx.world) || {};
+    const src = w.metal || w.concrete || w.wood || null;
+    let m;
+    if (src && src.isMaterial) m = src.clone();
+    else m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.1 });
+    m.vertexColors = true;
+    m.side = THREE.DoubleSide;
+    if ('metalness' in m) m.metalness = 0.12;
+    if ('roughness' in m) m.roughness = 0.82;
+    m.needsUpdate = true;
+    return m;
+  }
+
+  _breakableMesh(acc, x, y, z, yaw) {
+    const mesh = new THREE.Mesh(acc.build(), this.matBreakable);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = yaw;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    if (this.G.scene) this.G.scene.add(mesh);
+    return mesh;
+  }
+
+  // Two A-frame legs, three weathered planks (0.18 m) with gaps, alternating
+  // faded white / orange-red diagonal stripes, and a small warning lamp on top.
+  _geoBarricade(acc, w, d, h) {
+    const white = [0.80, 0.78, 0.72], orange = [0.70, 0.26, 0.10];
+    const wood = [0.55, 0.48, 0.36], metal = [0.32, 0.33, 0.35], lamp = [0.95, 0.75, 0.15];
+    const halfL = w * 0.5 - 0.12;
+    for (let s = 0; s < 2; s++) {
+      const sx = s === 0 ? -1 : 1;
+      const x = sx * halfL;
+      acc.beam([x, 0, d * 0.5], [x, h * 0.97, 0], 0.07, 0.05, wood);
+      acc.beam([x, 0, -d * 0.5], [x, h * 0.97, 0], 0.07, 0.05, wood);
+      acc.box(x, h * 0.97, 0, 0.06, 0.04, 0.06, metal);
+      acc.box(x, 0.03, 0, 0.09, 0.03, d * 0.5 + 0.05, metal);
+    }
+    const plankH = 0.18, gap = 0.14, L = halfL * 2;
+    const ys = [0.30, 0.30 + plankH + gap, 0.30 + 2 * (plankH + gap)];
+    for (let p = 0; p < 3; p++) {
+      const yc = ys[p];
+      acc.box(0, yc, 0, L * 0.5, plankH * 0.5, 0.03, wood);
+      const n = Math.max(4, Math.round(L / 0.34));
+      const step = L / n, skew = plankH;
+      for (let i = 0; i < n; i++) {
+        const x0 = -L * 0.5 + i * step;
+        const col = (i % 2 === 0) ? white : orange;
+        const zf = 0.032, zb = -0.032, yb = yc - plankH * 0.5, yt = yc + plankH * 0.5;
+        acc.quad([x0, yb, zf], [x0 + step, yb, zf], [x0 + step + skew, yt, zf], [x0 + skew, yt, zf], [0, 0, 1], col);
+        acc.quad([x0 + skew, yt, zb], [x0 + step + skew, yt, zb], [x0 + step, yb, zb], [x0, yb, zb], [0, 0, -1], col);
+      }
+    }
+    acc.beam([0, h * 0.97, 0], [0, h + 0.02, 0], 0.03, 0.03, metal);
+    acc.box(0, h + 0.08, 0, 0.07, 0.06, 0.07, lamp);
+  }
+
+  _geoJersey(acc, w, d, h) {
+    const c = [0.70, 0.68, 0.64], c2 = [0.66, 0.64, 0.60], stripe = [0.85, 0.70, 0.15];
+    acc.box(0, h * 0.15, 0, w * 0.5, h * 0.15, d * 0.5, c);
+    acc.box(0, h * 0.45, 0, w * 0.5, h * 0.15, d * 0.375, c2);
+    acc.box(0, h * 0.78, 0, w * 0.5, h * 0.17, d * 0.225, c);
+    acc.box(0, h * 0.55, d * 0.38, w * 0.45, 0.05, 0.01, stripe);
+  }
+
+  _geoHesco(acc, w, d, h) {
+    const soil = [0.55, 0.49, 0.37], steel = [0.42, 0.42, 0.44];
+    acc.box(0, h * 0.5, 0, w * 0.5 - 0.04, h * 0.5 - 0.04, d * 0.5 - 0.04, soil);
+    for (let s = 0; s < 2; s++) {
+      const sy = s === 0 ? 0.03 : h - 0.03;
+      acc.box(0, sy, d * 0.5, w * 0.5, 0.03, 0.03, steel);
+      acc.box(0, sy, -d * 0.5, w * 0.5, 0.03, 0.03, steel);
+      acc.box(w * 0.5, sy, 0, 0.03, 0.03, d * 0.5, steel);
+      acc.box(-w * 0.5, sy, 0, 0.03, 0.03, d * 0.5, steel);
+    }
+    for (let sx = 0; sx < 2; sx++) for (let sz = 0; sz < 2; sz++) {
+      acc.box((sx ? 1 : -1) * w * 0.5, h * 0.5, (sz ? 1 : -1) * d * 0.5, 0.03, h * 0.5, 0.03, steel);
+    }
+  }
+
+  _geoFence(acc, w, d, h) {
+    const steel = [0.40, 0.40, 0.42], mesh = [0.30, 0.30, 0.32];
+    const nPost = Math.max(2, Math.round(w / 2.5));
+    for (let i = 0; i <= nPost; i++) {
+      const lx = -w * 0.5 + i * w / nPost;
+      acc.box(lx, h * 0.5, 0, 0.05, h * 0.5, 0.05, steel);
+    }
+    acc.box(0, h * 0.5, 0, w * 0.5, h * 0.5 - 0.1, 0.012, mesh);
+    for (let i = 0; i < 3; i++) acc.box(0, h + 0.1 + i * 0.12, 0, w * 0.5, 0.015, 0.015, steel);
+  }
+
   _addFurnitureBreakable(f) {
     const G = this.G;
     const x = f.x, z = f.z, yaw = f.yaw || 0;
     const y = this._groundY(x, z);
     const w = f.w || 1, d = f.d || 1, h = f.h || 1;
+    const acc = new GeoAcc();
+    if (f.kind === 'barricade') this._geoBarricade(acc, w, d, h);
+    else if (f.kind === 'jersey') this._geoJersey(acc, w, d, h);
+    else if (f.kind === 'hesco') this._geoHesco(acc, w, d, h);
+    else this._geoFence(acc, w, d, h);
     const e = {
       id: this._newId(), kind: 'prop', tag: f.kind, model: null,
       x: x, y: y, z: z, yaw: yaw, hp: 60, maxHp: 60, h: h, hx: w * 0.5, hz: d * 0.5,
       breakable: true, debris: (f.kind === 'fence') ? 'metal' : 'concrete',
       dead: false, colId: -1, colSpec: null, mesh: null,
     };
-    e.mesh = this._mesh(null, { w: w, h: h, d: d });
-    e.mesh.position.set(x, y, z);
-    e.mesh.rotation.y = yaw;
-    e.colSpec = { x: x, y: y + h * 0.5, z: z, hx: w * 0.5, hy: h * 0.5, hz: d * 0.5, yaw: yaw, mat: 'concrete', tag: e.id };
+    e.mesh = this._breakableMesh(acc, x, y, z, yaw);
+    const mat = (f.kind === 'fence') ? 'metal' : 'concrete';
+    e.colSpec = { x: x, y: y + h * 0.5, z: z, hx: w * 0.5, hy: h * 0.5, hz: d * 0.5, yaw: yaw, mat: mat, nav: true, tag: e.id };
     e.colId = G.physics.addBox(e.colSpec);
     this._register(e);
   }

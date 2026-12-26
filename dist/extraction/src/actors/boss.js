@@ -9,21 +9,21 @@ import { BossAnim } from './bossAnim.js';
 // ---------------------------------------------------------------------------
 
 const ARENA = { x: 0, z: -58, r: 24 };
-const BOSS_HP = 5200;
+const BOSS_HP = 4200;
 const PHASE_AT = [0.66, 0.33];
 
 const ATK = {
-  claw:    { windup: 0.50, active: 0.30, recover: 0.60, range: 6.5,  dmg: 24, cooldown: 1.4, kind: 'melee' },
-  slam:    { windup: 0.90, active: 0.25, recover: 1.10, range: 8.0,  dmg: 30, cooldown: 2.6, kind: 'slam' },
-  tail:    { windup: 0.70, active: 0.45, recover: 0.80, range: 9.0,  dmg: 24, cooldown: 2.2, kind: 'melee' },
-  gust:    { windup: 0.80, active: 0.60, recover: 0.90, range: 15.0, dmg: 8,  cooldown: 3.2, kind: 'gust' },
+  claw:    { windup: 0.85, active: 0.30, recover: 0.60, range: 6.5,  dmg: 24, cooldown: 1.4, kind: 'melee' },
+  slam:    { windup: 0.95, active: 0.25, recover: 1.10, range: 8.0,  dmg: 30, cooldown: 2.6, kind: 'slam' },
+  tail:    { windup: 0.85, active: 0.45, recover: 0.80, range: 9.0,  dmg: 24, cooldown: 2.2, kind: 'melee' },
+  gust:    { windup: 0.85, active: 0.60, recover: 0.90, range: 15.0, dmg: 8,  cooldown: 3.2, kind: 'gust' },
   charge:  { windup: 1.00, active: 1.30, recover: 1.40, range: 34.0, dmg: 34, cooldown: 4.5, kind: 'charge' },
-  leap:    { windup: 0.80, active: 1.10, recover: 1.00, range: 20.0, dmg: 28, cooldown: 3.8, kind: 'leap' },
+  leap:    { windup: 0.85, active: 1.10, recover: 1.00, range: 20.0, dmg: 28, cooldown: 3.8, kind: 'leap' },
   dive:    { windup: 1.30, active: 1.50, recover: 1.20, range: 44.0, dmg: 32, cooldown: 5.5, kind: 'dive' },
   breath:  { windup: 1.00, active: 2.20, recover: 1.20, range: 24.0, dmg: 18, cooldown: 4.8, kind: 'breath' },
-  bomb:    { windup: 0.90, active: 1.70, recover: 1.00, range: 38.0, dmg: 20, cooldown: 4.2, kind: 'bomb' },
+  bomb:    { windup: 0.95, active: 1.70, recover: 1.00, range: 38.0, dmg: 20, cooldown: 4.2, kind: 'bomb' },
   screech: { windup: 1.20, active: 0.40, recover: 1.00, range: 60.0, dmg: 0,  cooldown: 9.0, kind: 'screech' },
-  roar:    { windup: 0.80, active: 0.60, recover: 1.00, range: 60.0, dmg: 0,  cooldown: 99,  kind: 'roar' },
+  roar:    { windup: 0.85, active: 0.60, recover: 1.00, range: 60.0, dmg: 0,  cooldown: 99,  kind: 'roar' },
 };
 
 const INTRO_KEYS = [
@@ -221,6 +221,9 @@ export class Boss {
     this._diveStarted = false;
     this._breathTick = 0;
     this._introFlags = 0;
+    this._mercyT = 0;
+    this.landedT = 0;
+    this.windupCue = 0;
     this._ctx = {
       dt: 0, time: 0, state: 'hidden', action: 'none', actionT: 0, phase: 1,
       speed: 0, grounded: true, flying: false, stun: 0, hurt: 0, deathT: -1,
@@ -245,6 +248,11 @@ export class Boss {
 
     this.anim.onFootfall = (side, p, strength) => this.onFootfall(side, p, strength);
     this.anim.onWingBeat = (strength) => this.onWingBeat(strength);
+
+    // The bot (and the HUD) need the wind-up before it happens: attacks are
+    // chosen inside updateCombat(), so the cue is latched here, once per
+    // attack, and consumed by whoever is watching.
+    this._windupQueued = null;
 
     this.rig.solve();
     this.updateHitCapsules();
@@ -282,6 +290,9 @@ export class Boss {
     this.time += dt;
     this.stateT += dt;
     this.hurt = Math.max(0, this.hurt - dt * 2.2);
+    this._mercyT = Math.max(0, this._mercyT - dt);
+    this.windupCue = Math.max(0, this.windupCue - dt);
+    if (this.landedT > 0) this.landedT = Math.min(2.0, this.landedT + dt);
 
     // root transform before anim (anim reads root position for foot planting)
     this.rig.root.position.copy(this.pos);
@@ -291,6 +302,15 @@ export class Boss {
     if (this.state === 'intro') this.updateIntro(dt);
     else if (this.state === 'death') this.updateDeath(dt);
     else this.updateCombat(dt);
+
+    // A wind-up that was latched this frame is published after the state
+    // machine has run, so the cue always carries the real attack data.
+    if (this._windupQueued) {
+      const q = this._windupQueued;
+      this._windupQueued = null;
+      this.windupCue = 1;
+      this.G.events.emit('bossWindup', q);
+    }
 
     this.updateAnim(dt);
 
@@ -354,7 +374,6 @@ export class Boss {
       this.flying = false;
       this.grounded = true;
       this.pos.y = G.physics.ground(this.pos.x, this.pos.z);
-      this.shockwave(20, 0, 0.9);
       G.fx.debris('concrete', this.pos.x, this.pos.y + 0.4, this.pos.z, 26, 12);
       G.fx.dust(this.pos.x, this.pos.y + 0.5, this.pos.z, 8);
       trauma(G, 0.9);
@@ -376,10 +395,20 @@ export class Boss {
     this.invulnerable = false;
     this.flying = false;
     this.grounded = true;
-    this.attackCooldown = 1.2;
+    // The fight proper starts here: no attack for a beat, and the director is
+    // told to open the add clock (first add 8 s in, never during the intro).
+    this.attackCooldown = 1.6;
     this.action = 'none';
     this.actionPhase = 'none';
     this.attack = null;
+    const G = this.G;
+    if (G.director && typeof G.director.onBossIntroEnd === 'function') G.director.onBossIntroEnd();
+  }
+
+  // True while the boss is still flying in / landing: nothing may be spawned
+  // into the arena and the player is not expected to fight yet.
+  get introActive() {
+    return this.active && this.state === 'intro';
   }
 
   // -------------------------------------------------------------------------
@@ -496,12 +525,25 @@ export class Boss {
     const rng = G.rng;
     const phase = this.phase;
     const opts = [];
-    if (dist < 6.5) { opts.push('claw', 'claw', 'slam', 'tail'); }
-    else if (dist < 10) { opts.push('slam', 'tail', 'claw', 'gust'); }
-    else if (dist < 18) { opts.push('charge', 'leap', 'gust', 'slam'); }
-    else { opts.push('dive', 'breath', 'bomb', 'screech', 'charge'); }
-    if (phase >= 2) { opts.push('charge', 'leap', 'gust'); }
-    if (phase >= 3) { opts.push('bomb', 'breath', 'dive', 'screech'); }
+    // Phase 1 is a ground fight: claws, tail sweeps, slams and leaps only.
+    // Phase 2 takes off (dives, acid bombs, gusts). Phase 3 is the rage: the
+    // same moves, faster, with the heart exposed for double damage.
+    if (phase === 1) {
+      if (dist < 6.5) { opts.push('claw', 'claw', 'slam', 'tail'); }
+      else if (dist < 10) { opts.push('slam', 'tail', 'claw', 'leap'); }
+      else if (dist < 18) { opts.push('leap', 'claw', 'slam'); }
+      else { opts.push('leap', 'charge', 'slam'); }
+    } else if (phase === 2) {
+      if (dist < 6.5) { opts.push('claw', 'slam', 'tail'); }
+      else if (dist < 10) { opts.push('slam', 'gust', 'claw'); }
+      else if (dist < 18) { opts.push('charge', 'leap', 'gust', 'bomb'); }
+      else { opts.push('dive', 'bomb', 'breath', 'charge'); }
+    } else {
+      if (dist < 6.5) { opts.push('claw', 'claw', 'slam', 'tail'); }
+      else if (dist < 10) { opts.push('slam', 'tail', 'gust', 'claw'); }
+      else if (dist < 18) { opts.push('charge', 'leap', 'bomb', 'gust'); }
+      else { opts.push('dive', 'breath', 'bomb', 'charge'); }
+    }
     const valid = [];
     for (let i = 0; i < opts.length; i++) {
       const id = opts[i];
@@ -527,6 +569,9 @@ export class Boss {
     this._breathTick = 0;
     if (id === 'claw') this.clawSide = this.clawSide === 'L' ? 'R' : 'L';
     const G = this.G;
+    // Latched and published from update(): the bot reads this cue in the same
+    // frame the wind-up begins, which is what its dodge roll keys off.
+    this._windupQueued = { action: id, kind: ATK[id].kind, windup: ATK[id].windup, active: ATK[id].active };
     if (id === 'charge') G.audio.play('boss_roar', { x: this.pos.x, y: this.pos.y + 3, z: this.pos.z, vol: 0.7, rate: 1.2 });
     if (id === 'dive') G.audio.play('boss_screech', { x: this.pos.x, y: this.pos.y + 4, z: this.pos.z, vol: 1 });
     if (id === 'breath') G.audio.play('spitter_gurgle', { x: this.pos.x, y: this.pos.y + 3, z: this.pos.z, vol: 0.9, rate: 0.6 });
@@ -665,6 +710,7 @@ export class Boss {
         this.flying = false;
         this.pos.y = gy;
         this.vel.y = 0;
+        this.landedT = 0.001;
         this.shockwave(8, this.attack.dmg, 0.7);
         G.fx.debris('concrete', this.pos.x, this.pos.y + 0.3, this.pos.z, 12, 7);
         this.actionPhase = 'recover';
@@ -703,6 +749,7 @@ export class Boss {
         this.flying = false;
         this.pos.y = gy;
         this.vel.set(0, 0, 0);
+        this.landedT = 0.001;
         this.shockwave(14, a.dmg, 0.9);
         G.fx.debris('concrete', this.pos.x, this.pos.y + 0.3, this.pos.z, 20, 10);
         trauma(G, 0.7);
@@ -876,6 +923,12 @@ export class Boss {
     const G = this.G;
     const p = G.player;
     if (!p || p.hp <= 0) return;
+    // One boss hit costs at most 25 health, and the boss waits 1.5 s before
+    // it can hurt the player again (mercy window).
+    if (this._mercyT > 0) return;
+    dmg = Math.min(25, Math.max(0, dmg));
+    if (!(dmg > 0)) return;
+    this._mercyT = 1.5;
     // player.damage already emits playerHurt; do not double count it.
     p.damage(dmg, fromX, fromZ, kind || 'boss');
     G.gfx.hurt = Math.min(1, (G.gfx.hurt || 0) + 0.5);
@@ -883,10 +936,10 @@ export class Boss {
   }
 
   hit(dmg, part, dir, x, y, z) {
-    if (this.state === 'hidden' || this.state === 'death' || this.invulnerable) return;
+    if (this.state === 'hidden' || this.state === 'death') return;
     let mult = 1;
-    if (part === 'heart') mult = this.heartExposed ? 2.6 : 0.5;
-    else if (part === 'head') mult = 1.4;
+    if (part === 'heart') mult = this.heartExposed ? 2.0 : 0.5;
+    else if (part === 'head') mult = 1.6;
     else if (part === 'wing') mult = 0.7;
     else if (part === 'tail') mult = 0.8;
     else if (part === 'arm' || part === 'leg') mult = 0.9;
@@ -911,7 +964,7 @@ export class Boss {
   }
 
   explode(x, y, z, r, dmg) {
-    if (this.state === 'hidden' || this.state === 'death' || this.invulnerable) return;
+    if (this.state === 'hidden' || this.state === 'death') return;
     const d = Math.hypot(this.pos.x - x, this.pos.y + 2.5 - y, this.pos.z - z);
     if (d > r) return;
     const scale = 1 - d / r;
@@ -931,6 +984,11 @@ export class Boss {
       this.G.audio.play('boss_roar', { x: this.pos.x, y: this.pos.y + 4, z: this.pos.z, vol: 1, rate: 0.9 + this.phase * 0.1 });
       this.G.gfx.flash = Math.max(this.G.gfx.flash || 0, 0.8);
       if (this.state === 'combat') this.startAttack('roar');
+      if (target === 3) {
+        // Rage: the heart is out for good and takes double damage.
+        this.heartExposed = true;
+        this.G.events.emit('message', { text: 'THE HEART IS EXPOSED', sub: 'Double damage — finish it', time: 3.5 });
+      }
     }
   }
 
@@ -1042,6 +1100,7 @@ export class Boss {
   updateHitCapsules() {
     const rig = this.rig;
     const caps = this.caps;
+    rig.root.updateMatrixWorld(true);
     let n = 0;
     for (let i = 0; i < CAP_DEFS.length; i++) {
       const d = CAP_DEFS[i];
@@ -1053,7 +1112,7 @@ export class Boss {
     const hc = caps[n++];
     rig.socket('heart', hc.a);
     hc.b.copy(hc.a);
-    hc.r = 0.52; hc.part = 'heart'; hc.mult = this.heartExposed ? 2.6 : 0.5; hc.active = true;
+    hc.r = 0.60; hc.part = 'heart'; hc.mult = this.heartExposed ? 2.0 : 0.5; hc.active = true;
     const hdc = caps[n++];
     rig.bonePos('head', hdc.a);
     hdc.a.y += 0.12;
@@ -1085,6 +1144,9 @@ export class Boss {
     const ctx = this._ctx;
     const G = this.G;
     const player = G.player;
+    // Phase 3 rage keeps the heart open for the whole phase; the per-action
+    // exposure below can only add to that, never close it again.
+    if (this.phase >= 3) this.heartExposed = true;
     ctx.dt = dt;
     ctx.time = this.time;
     ctx.state = this.state;
@@ -1106,7 +1168,9 @@ export class Boss {
     this._armL.x = 0.95; this._armL.y = -1.15; this._armL.z = 0.25; this._armL.claw = 0.2;
     this._armR.x = -0.95; this._armR.y = -1.15; this._armR.z = 0.25; this._armR.claw = 0.2;
 
-    this.heartExposed = (this.actionPhase === 'active') || this.state === 'stun' || this.action === 'roar';
+    if (this.phase < 3) {
+      this.heartExposed = (this.actionPhase === 'active') || this.state === 'stun' || this.action === 'roar';
+    }
 
     if (this.state === 'intro') this.poseIntro(ctx);
     else if (this.state === 'death') this.poseDeath(ctx);
@@ -1407,6 +1471,7 @@ export class Boss {
     this.yaw = 0;
     this.wingDamage = 0;
     this.heartExposed = false;
+    this._windupQueued = null;
     this.playerDist = 99;
     this.speed = 4.5;
     this.turnRate = 2.2;
@@ -1418,6 +1483,9 @@ export class Boss {
     this._diveStarted = false;
     this._breathTick = 0;
     this._staggerT = 0;
+    this._mercyT = 0;
+    this.landedT = 0;
+    this.windupCue = 0;
     for (const k in this.cooldowns) this.cooldowns[k] = 0;
     this.rig.root.visible = false;
     this.rig.root.rotation.set(0, 0, 0);

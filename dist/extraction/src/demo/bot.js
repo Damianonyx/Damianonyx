@@ -8,8 +8,8 @@ const MAX_LOOK_RATE = 260 * DEG;
 const LOOK_OMEGA = 11.5;
 // Combat uses a stiffer spring and a much higher angular rate so a close
 // target that moves faster than the soft spring can track is still hit.
-const COMBAT_LOOK_OMEGA = 16;
-const COMBAT_MAX_LOOK_RATE = 9;
+const COMBAT_LOOK_OMEGA = 18;
+const COMBAT_MAX_LOOK_RATE = 12;
 const HAND_NOISE = 0.15 * DEG;
 const FIXED_MAX_DT = 1 / 30;
 
@@ -127,6 +127,31 @@ export class Bot {
     this._grenadeHold = 0;
     this._grabMeleeT = 0;
     this._retries = 0;
+    this._losCache = new Map();
+    this._targetLockT = 0;
+    this._bossWasFlying = false;
+    this._coverT = 0;
+    this._threatPos = new THREE.Vector3();
+    this._evadePos = new THREE.Vector3();
+    this._evadeDir = new THREE.Vector3();
+    this._evadeAmount = 0;
+    this._evadeRun = false;
+    this._meleeKickT = 0;
+    this._nearestGroup = null;
+    this._nearestGroupD = 0;
+    this._lastThreat = null;
+    // Boss-stage supply run.
+    this._supplyGoal = null;
+    this._supplyCd = 0;
+    // Boss wind-up / active attack, latched from the bossWindup event.
+    this._bossWindup = null;
+    this._bossWindupT = 0;
+    this._bossActive = null;
+    this._bossActiveT = 0;
+    this._bossDodgeCd = 0;
+    this._offBoss = [];
+    this._offBoss.push(G.events.on('bossWindup', (d) => this._onBossWindup(d)));
+    this._offBoss.push(G.events.on('bossPhase', (d) => this._onBossPhase(d)));
     this.reset();
   }
 
@@ -179,6 +204,23 @@ export class Bot {
     this._grenadeHold = 0;
     this._grabMeleeT = 0;
     this._retries = 0;
+    this._losCache.clear();
+    this._targetLockT = 0;
+    this._bossWasFlying = false;
+    this._coverT = 0;
+    this._evadeAmount = 0;
+    this._evadeRun = false;
+    this._meleeKickT = 0;
+    this._nearestGroup = null;
+    this._nearestGroupD = 0;
+    this._lastThreat = null;
+    this._supplyGoal = null;
+    this._supplyCd = 0;
+    this._bossWindup = null;
+    this._bossWindupT = 0;
+    this._bossActive = null;
+    this._bossActiveT = 0;
+    this._bossDodgeCd = 0;
     const p = this.G.player;
     if (p) {
       this._prevTargetYaw = p.aimYaw;
@@ -258,6 +300,8 @@ export class Bot {
     this._dodgeRun = false;
     this._jumpRequested = false;
     this._combatFrame = false;
+    this._evadeAmount = 0;
+    this._evadeRun = false;
   }
 
   _tick(dt) {
@@ -298,6 +342,91 @@ export class Bot {
       this._errorYaw = this.G.rng.gauss() * (1 - skill) * 0.020;
       this._errorPitch = this.G.rng.gauss() * (1 - skill) * 0.014;
     }
+    this._targetLockT = Math.max(0, this._targetLockT - dt);
+    this._coverT = Math.max(0, this._coverT - dt);
+    this._meleeKickT = Math.max(0, this._meleeKickT - dt);
+    this._supplyCd = Math.max(0, this._supplyCd - dt);
+    this._bossDodgeCd = Math.max(0, this._bossDodgeCd - dt);
+    if (this._bossWindupT > 0) {
+      this._bossWindupT -= dt;
+      if (this._bossWindupT <= 0) this._bossWindup = null;
+    }
+    if (this._bossActiveT > 0) {
+      this._bossActiveT -= dt;
+      if (this._bossActiveT <= 0) this._bossActive = null;
+    }
+    if (this._losCache.size > 64) this._losCache.clear();
+  }
+
+  // -----------------------------------------------------------------------
+  // boss-stage hooks
+  // -----------------------------------------------------------------------
+  _onBossWindup(d) {
+    if (!d || !d.action) return;
+    this._bossWindup = d;
+    this._bossWindupT = (d.windup || 0.9) + 0.15;
+  }
+
+  _onBossPhase() {
+    // A phase change is a full reset of the fight: drop any cached supply run
+    // and re-evaluate the arena on the next frame.
+    this._supplyGoal = null;
+    this._supplyCd = 0.5;
+  }
+
+  _bossStage() {
+    const G = this.G, m = G.mission;
+    return !!(m && (m.stage === 5 || m.stage === 6));
+  }
+
+  // The boss is about to hurt us: sprint directly away from it for the whole
+  // wind-up, then dodge roll sideways across the attack line when it fires.
+  _bossEvade(target, dist) {
+    const G = this.G, p = G.player;
+    if (!p || !target) return false;
+    const b = G.boss;
+    const windup = this._bossWindup;
+    const active = this._bossActive;
+    if (!windup && !active) return false;
+    const w = windup || active;
+    const kind = w.kind || (w.action && ({ claw: 'melee', tail: 'melee', slam: 'slam', gust: 'gust', charge: 'charge', leap: 'leap', dive: 'dive', bomb: 'bomb', breath: 'breath', screech: 'screech', roar: 'roar' })[w.action]) || 'melee';
+    if (kind === 'screech' || kind === 'roar') return false;
+    // Only the attacks that can actually reach us matter.
+    const reach = { melee: 7.0, slam: 9.0, gust: 16.0, charge: 34.0, leap: 20.0, dive: 44.0, bomb: 38.0, breath: 24.0 }[kind] || 8;
+    if (dist > reach + 4) return false;
+
+    if (windup && this._bossWindupT > 0) {
+      // Sprint away from the boss while it winds up.
+      const ax = p.pos.x - b.pos.x, az = p.pos.z - b.pos.z;
+      const al = Math.hypot(ax, az) || 1;
+      this._setMoveWorld(ax / al, az / al, 1, true);
+      return true;
+    }
+    if (active && this._bossActiveT > 0 && this._bossDodgeCd <= 0) {
+      // Dodge roll across the attack line, never away from it.
+      const ax = p.pos.x - b.pos.x, az = p.pos.z - b.pos.z;
+      const al = Math.hypot(ax, az) || 1;
+      const sx = -az / al * this._strafeSign, sz = ax / al * this._strafeSign;
+      this._setMoveWorld(sx, sz, 1, true);
+      this._bossDodgeCd = 0.55;
+      if (p.grounded) this.intent.jumpPressed = true;
+      return true;
+    }
+    return false;
+  }
+
+  // Nearest live supply cache, when we need one.
+  _supplyTarget() {
+    const G = this.G, m = G.mission, p = G.player;
+    if (!m || !p || typeof m.nearestSupply !== 'function') return null;
+    if (this._supplyCd > 0) return this._supplyGoal;
+    const hp = p.hp || 0;
+    const reserve = (G.weapons && G.weapons.slots && G.weapons.slots[0]) ? (G.weapons.slots[0].reserve || 0) : 0;
+    if (hp >= 50 && reserve >= 45) { this._supplyGoal = null; return null; }
+    const s = m.nearestSupply(p.pos.x, p.pos.z, 60);
+    if (!s) { this._supplyGoal = null; return null; }
+    this._supplyGoal = s;
+    return s;
   }
 
   _updateStuck(dt) {
@@ -451,7 +580,7 @@ export class Bot {
 
     // The spring is the desired angular velocity; the delta below closes the
     // loop on the actual aim every frame and never teleports the camera.
-    const maxStep = MAX_LOOK_RATE * dt;
+    const maxStep = (combat ? maxRate : MAX_LOOK_RATE) * dt;
     const dy = clamp(angDiff(p.aimYaw, this._aimYaw), -maxStep, maxStep);
     const dp = clamp(this._aimPitch - p.aimPitch, -maxStep, maxStep);
     it.lookX = dy;
@@ -751,6 +880,18 @@ export class Bot {
       this._lightCd = 0.25;
     }
     if (this._grenadeHold > 0) it.grenade = true;
+    // A target that is already inside 3.5 m must be engaged this frame even
+    // if the target lock has not expired yet.
+    if (!it.fire && this._combatFrame) {
+      const t = this._threat;
+      if (t && t.pos && t !== this.G.boss) {
+        const p = this.G.player;
+        if (p) {
+          const d = horiz(p.pos.x, p.pos.z, t.pos.x, t.pos.z);
+          if (d < 3.5) this._targetLockT = Math.max(this._targetLockT, 0.12);
+        }
+      }
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -943,6 +1084,169 @@ export class Bot {
     return best;
   }
 
+  // Cached line of sight: refreshed at most every 0.15 s per target so the
+  // bot does not re-raycast the whole street every frame.
+  _losVisible(z) {
+    const G = this.G;
+    if (!z || !z.pos) return false;
+    const now = G.time || 0;
+    let e = this._losCache.get(z);
+    if (e && now - e.t < 0.15) return e.ok;
+    let ok = true;
+    if (G.physics && typeof G.physics.clear === 'function') {
+      const pp = G.player;
+      let ox, oy, oz;
+      if (pp && typeof pp.eye === 'function') { pp.eye(_eye); ox = _eye.x; oy = _eye.y; oz = _eye.z; }
+      else { this._cameraPosition(_cam); ox = _cam.x; oy = _cam.y; oz = _cam.z; }
+      const ty = z.pos.y + (z.type === 'brute' ? 1.6 : 1.1);
+      try { ok = !!G.physics.clear(ox, oy, oz, z.pos.x, ty, z.pos.z); }
+      catch (err) { ok = true; }
+    }
+    this._losCache.set(z, { t: now, ok });
+    return ok;
+  }
+
+  _targetRadius(t) {
+    if (!t) return 0.22;
+    if (t.kind === 'barrel') return 0.35;
+    if (t === this.G.boss) return 1.1;
+    const s = (t.cfg && t.cfg.scale) ? t.cfg.scale : 1;
+    return 0.5 * s;
+  }
+
+  // Visible first, then distance, then angle.  The current target is held for
+  // at least 0.5 s so the bot does not flick between infected every frame.
+  _selectTarget(maxDist = 42) {
+    const G = this.G, p = G.player;
+    if (!G.zombies || !G.zombies.list || !p) return null;
+    const cur = this._threat;
+    if (cur && cur.type && cur.pos && !cur.dead && cur.hp > 0 &&
+        cur.state !== 'dead' && this._targetLockT > 0) {
+      return cur;
+    }
+    let camX = 0, camY = 0, camZ = 1;
+    if (G.camera) {
+      this._cameraRayDir(_dir);
+      camX = _dir.x; camY = _dir.y; camZ = _dir.z;
+    }
+    let best = null, bestScore = Infinity;
+    let urgent = null, urgentD = Infinity;
+    const list = G.zombies.list;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead') continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > maxDist) continue;
+      if ((z.state === 'dormant' || z.alert < 0.2) && d > 4.5) continue;
+      if (!this._losVisible(z)) continue;
+      // Immediate danger: anything inside 3.5 m, or inside 6 m and already
+      // attacking / pouncing / closing, outranks whatever we were shooting.
+      if (d < 3.5 || (d < 6.0 && (z.state === 'attack' || z.state === 'pounce' || z.state === 'charge' || z.state === 'chase'))) {
+        if (d < urgentD) { urgentD = d; urgent = z; }
+      }
+      let ang = 0;
+      if (d > 0.01) {
+        const inv = 1 / d;
+        const dot = (dx * inv) * camX + (dz * inv) * camZ;
+        ang = Math.acos(clamp(dot, -1, 1));
+      }
+      let score = d + ang * 6;
+      if (z.type === 'runner') score -= 3.0;
+      else if (z.type === 'spitter') score -= 1.2;
+      else if (z.type === 'brute') score += 2.0;
+      if (z.state === 'attack' || z.state === 'charge') score -= 4.0;
+      if (z.state === 'pounce') score -= 2.0;
+      if (score < bestScore) { bestScore = score; best = z; }
+    }
+    if (urgent) { best = urgent; bestScore = -1e9; }
+    if (best) this._targetLockT = 0.5;
+    return best;
+  }
+
+  // Nearest infected and how many friends it has within 3 m.  Used to step
+  // away from the group instead of standing in the middle of it.
+  _findNearestGroup() {
+    const G = this.G, p = G.player;
+    this._nearestGroup = null;
+    this._nearestGroupD = 0;
+    if (!G.zombies || !G.zombies.list || !p) return null;
+    let best = null, bd = Infinity;
+    const list = G.zombies.list;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead') continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = z; }
+    }
+    if (!best) return null;
+    let n = 0;
+    const r2 = 3 * 3;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead') continue;
+      const dx = z.pos.x - best.pos.x, dz = z.pos.z - best.pos.z;
+      if (dx * dx + dz * dz <= r2) n++;
+    }
+    this._nearestGroup = best;
+    this._nearestGroupD = Math.sqrt(bd);
+    return best;
+  }
+
+  // Step back and sideways away from the nearest group.  Returns true when an
+  // evade direction was applied this frame.
+  _evadeFromGroup(target, dist) {
+    const G = this.G, p = G.player;
+    this._evadeAmount = 0;
+    this._evadeRun = false;
+    if (!p) return false;
+    const g = this._findNearestGroup();
+    if (!g) return false;
+    const gd = this._nearestGroupD;
+    // Only when the group is actually on top of us, or when we are busy
+    // shooting something else (the boss) and a runner is closing in.
+    const busy = target && target !== g && (target === G.boss || dist > 6);
+    if (gd > 4.2 && !busy) return false;
+    if (gd > 6.5) return false;
+    let ax = p.pos.x - g.pos.x, az = p.pos.z - g.pos.z;
+    let al = Math.hypot(ax, az);
+    if (al < 1e-4) { ax = -Math.sin(p.aimYaw); az = -Math.cos(p.aimYaw); al = 1; }
+    else { ax /= al; az /= al; }
+    // back away from the group, plus a sideways component so we do not
+    // simply retreat into the rest of the horde
+    const sx = -az * this._strafeSign, sz = ax * this._strafeSign;
+    let dx = ax * 0.85 + sx * 0.55;
+    let dz = az * 0.85 + sz * 0.55;
+    const l = Math.hypot(dx, dz);
+    if (l < 1e-5) return false;
+    this._evadeDir.set(dx / l, 0, dz / l);
+    this._evadeAmount = gd < 2.2 ? 1.0 : 0.7;
+    this._evadeRun = gd < 1.8;
+    return true;
+  }
+
+  // A melee kick when something is inside 1.4 m and the gun is reloading.
+  _meleeKick(target, dist) {
+    const G = this.G, p = G.player, W = G.weapons;
+    if (!p || !target || target === G.boss) return;
+    if (dist > 1.4) return;
+    if (!W || !W.reloading) return;
+    if (this._meleeKickT > 0) return;
+    this.intent.melee = true;
+    this._meleeKickT = 0.55;
+  }
+
+  _moveToObjective(amount) {
+    const G = this.G, p = G.player;
+    const o = G.mission && G.mission.objective;
+    if (!o || !p) { this._stopMove(); return; }
+    const dx = o.x - p.pos.x, dz = o.z - p.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 2.0) { this._stopMove(); return; }
+    this._setMoveWorld(dx, dz, amount, false);
+  }
+
   _threatNear(radius) {
     const G = this.G, p = G.player;
     if (!G.zombies || !G.zombies.list) return null;
@@ -1009,8 +1313,9 @@ export class Bot {
       if (b.heartExposed && b.rig && typeof b.rig.socket === 'function') {
         b.rig.socket('heart', out);
       } else if (b.rig && typeof b.rig.bonePos === 'function') {
-        b.rig.bonePos(dist < 18 ? 'head' : 'chest', out);
-        out.y += dist < 18 ? 0.15 : 0.5;
+        // Weak points: the exposed heart, otherwise the head.
+        b.rig.bonePos('head', out);
+        out.y += 0.08;
       } else out.copy(b.pos).setY(b.pos.y + 2.5);
       out.addScaledVector(b.vel, clamp(dist / 240, 0, 0.12));
       return out;
@@ -1083,7 +1388,8 @@ export class Bot {
     if (t.kind === 'barrel') dist = horiz(p.pos.x, p.pos.z, t.x, t.z);
     else if (t.pos) dist = horiz(p.pos.x, p.pos.z, t.pos.x, t.pos.z);
     else return 0.021;
-    return Math.max(0.021, Math.atan(0.22 / Math.max(0.5, dist)));
+    const r = this._targetRadius(t) + 0.05;
+    return Math.max(0.012, Math.atan(r / Math.max(0.5, dist)));
   }
 
   _canFire() {
@@ -1099,18 +1405,25 @@ export class Bot {
     const G = this.G, p = G.player;
     this._combatFrame = true;
     if (!p || p.mode === 'dead') { this._stopMove(); return; }
+    const bossStage = this._bossStage();
     const boss = opts.boss ? this._bossTarget() : null;
     let target = this._barrelOpportunity();
     if (!target && boss) target = boss;
-    if (!target && !opts.boss) target = this._nearestZombie(finite(opts.range, 42));
+    if (!target && !opts.boss) target = this._selectTarget(finite(opts.range, 42));
+    // Boss stage: any add inside 7 m is shot first, then the boss.
+    if (bossStage && boss && (!target || target === boss)) {
+      const add = this._selectTarget(7);
+      if (add && add !== boss) target = add;
+    }
     this._threat = target;
 
     if (!target) {
       this._burstLeft = 0;
       if (opts.keepGoal) return;
       this.lookAhead();
-      if (!opts.leash) this._stopMove();
-      else this._moveTowardLeash(opts.leash, 0.35);
+      if (opts.noMove) this._stopMove();
+      else if (opts.leash) this._moveTowardLeash(opts.leash, 0.35);
+      else this._moveToObjective(0.5);
       this._maybeHeal();
       return;
     }
@@ -1139,9 +1452,11 @@ export class Bot {
 
     const W = G.weapons;
     if (W && W.reloading) {
-      // keep backing off while the magazine goes in
+      // keep backing off while the magazine goes in, and kick anything that
+      // is already inside arm's reach
       const bx = p.pos.x - tp.x, bz = p.pos.z - tp.z;
       this._moveDir(bx, bz, 0.8, false);
+      this._meleeKick(target, dist);
       this._maybeHeal();
       return;
     }
@@ -1161,13 +1476,16 @@ export class Bot {
       }
     }
 
-    // Keep 5..9 m: advance past 9 m, retreat inside 5 m, circle in between.
+    // Keep 9..14 m from the boss, 5..9 m from infected: advance past the far
+    // edge, retreat inside the near edge, circle in between.
     let dx = 0, dz = 0, amount = 0.45, run = false;
-    const desired = boss ? 10.0 : 7.0;
-    if (dist > desired + 2.0) {
+    const desired = boss ? 11.5 : 7.0;
+    const far = boss ? 14.0 : desired + 2.0;
+    const near = boss ? 9.0 : desired - 2.0;
+    if (dist > far) {
       dx = tp.x - p.pos.x; dz = tp.z - p.pos.z;
       amount = 0.9; run = dist > 12 || (boss && dist > 16);
-    } else if (dist < desired - 2.0) {
+    } else if (dist < near) {
       dx = p.pos.x - tp.x; dz = p.pos.z - tp.z;
       amount = 0.8; run = dist < 2.2;
     } else {
@@ -1188,17 +1506,28 @@ export class Bot {
     if (this._dodgeAmount > 0) {
       dx = this._dodgeDir.x; dz = this._dodgeDir.z;
       amount = this._dodgeAmount; run = this._dodgeRun;
+    } else if (this._bossEvade(target, dist)) {
+      // Boss wind-up: sprint away; active phase: dodge roll across the line.
+      dx = 0; dz = 0; amount = 0; run = false;
+      if (opts.noMove) this._stopMove();
+    } else if (this._evadeFromGroup(target, dist)) {
+      // step back and sideways away from the nearest group while shooting
+      dx = this._evadeDir.x; dz = this._evadeDir.z;
+      amount = this._evadeAmount; run = this._evadeRun;
     }
     if (opts.noMove) this._stopMove();
-    else this._moveDir(dx, dz, amount, run);
+    else if (amount > 0) this._moveDir(dx, dz, amount, run);
+    else this._stopMove();
 
     // Shove first when something is inside arm's reach, then back off and shoot.
     if (dist < 1.3 && this._meleeCd <= 0 && !boss) {
       this.intent.melee = true;
       this._meleeCd = 0.9;
     }
+    this._meleeKick(target, dist);
     this._maybeReload();
-    this._maybeHeal();
+    if (boss && boss.actionPhase !== 'active') this._maybeHeal(true);
+    else this._maybeHeal();
     if (this._canFire() && this._losTo(aim.x, aim.y, aim.z) && !this._civilianBlock(aim.x, aim.y, aim.z)) {
       this._fireWeapon(dt, dist, target);
     }
@@ -1235,6 +1564,16 @@ export class Bot {
           return;
         }
       }
+    }
+    // Boss wind-up: roll sideways across the attack line, never away from it.
+    const b0 = G.boss;
+    if (b0 && b0.active && b0.state === 'combat' && b0.actionPhase === 'windup' &&
+        b0.action && b0.action.kind !== 'screech' && b0.action.kind !== 'roar') {
+      const bx = p.pos.x - b0.pos.x, bz = p.pos.z - b0.pos.z;
+      const bl = Math.hypot(bx, bz) || 1;
+      this._dodgeDir.set(-bz / bl * this._strafeSign, 0, bx / bl * this._strafeSign);
+      this._dodgeAmount = 1; this._dodgeRun = true;
+      return;
     }
     // Brute and boss charges are dodged sideways.
     if (target && target !== G.boss && target.state === 'charge' && dist < 13) {
@@ -1284,11 +1623,12 @@ export class Bot {
     }
   }
 
-  _maybeHeal() {
+  _maybeHeal(force) {
     const G = this.G, p = G.player;
     if (!p || p.healing || this._healCd > 0 || p.hp >= 45 || p.hp <= 0) return;
-    // Heal below 45 as soon as nothing is nearer than 5 m.
-    if (this._threatNear(5)) return;
+    // Heal below 45 as soon as nothing is nearer than 5 m, unless the boss
+    // fight forces it (the bot would otherwise never break off to heal).
+    if (!force && this._threatNear(5)) return;
     const inv = G.inventory;
     if (!inv || inv.medkits <= 0) return;
     this.intent.heal = true;
@@ -1308,19 +1648,19 @@ export class Bot {
       this._burstPause = 0.20;
       this._burstLeft = 0;
     } else if (id === 'pistol') {
-      if (this._burstLeft <= 0) this._burstLeft = 3;
+      if (this._burstLeft <= 0) this._burstLeft = 4;
       it.fire = true; it.firePressed = true;
       this._burstLeft--;
-      this._shotClock = 0.18;
-      if (this._burstLeft <= 0) this._burstPause = 0.22;
+      this._shotClock = 0.16;
+      if (this._burstLeft <= 0) this._burstPause = 0.18;
     } else {
       const first = this._burstLeft <= 0;
-      if (first) this._burstLeft = 3 + (G.rng.next() * 3 | 0);   // 3..5 round bursts
+      if (first) this._burstLeft = 4 + (G.rng.next() * 3 | 0);   // 4..6 round bursts
       it.fire = true;
       it.firePressed = first;
       this._burstLeft--;
       this._shotClock = 0.098;
-      if (this._burstLeft <= 0) this._burstPause = 0.30 + G.rng.range(0, 0.18);
+      if (this._burstLeft <= 0) this._burstPause = 0.18 + G.rng.range(0, 0.06);
     }
     if (target === G.boss && dist > 20) this._shotClock += 0.025;
   }
@@ -1459,18 +1799,48 @@ export class Bot {
   }
 
   *_autoStage5() {
-    const G = this.G, b = G.boss;
+    const G = this.G, b = G.boss, m = G.mission, p = G.player;
     if (!b || !b.active) {
-      const o = G.mission.objective;
+      const o = m.objective;
       if (o) yield* this.moveTo(o.x, o.z, { run: true, fight: true, stop: 2, timeout: this._travelTime(o.x, o.z) });
       else yield* this.idle(0.5);
       return;
     }
+    // The intro is not a fight: hold position, keep the camera on the boss,
+    // and let the director open the add clock when the landing lands.
+    if (b.introActive) {
+      this.lookAt(b.pos.x, b.pos.y + 3.2, b.pos.z);
+      this._stopMove();
+      yield;
+      return;
+    }
+    // Supply run: below 50 hp or below 45 reserve rifle rounds, walk to the
+    // nearest live cache.  The cache is re-evaluated every frame so a taken
+    // one is dropped immediately.
+    const supply = this._supplyTarget();
+    if (supply) {
+      const d = Math.hypot(p.pos.x - supply.x, p.pos.z - supply.z);
+      if (d > 1.6) {
+        yield* this.moveTo(supply.x, supply.z, { run: true, fight: true, stop: 1.4, timeout: 6 });
+      } else {
+        // Stand on the cache: the pickups are taken by walking over them.
+        this._stopMove();
+        yield* this.fight({ duration: 0.4, boss: true, leash: { x: supply.x, z: supply.z, r: 3 } });
+      }
+      return;
+    }
+    // Fight: adds inside 7 m first (handled in _combatStep), then the boss.
     yield* this.fight({ duration: 0.85, boss: true, leash: { x: 0, z: -58, r: 22 } });
-    if (b.active && b.grounded && b.state === 'combat' && G.inventory.grenades > 0 && this._autoGrenadeCd <= 0) {
+    // Throw at the boss when it lands from a dive/leap, and whenever it is
+    // grounded and we have a grenade ready.
+    const landed = b.landedT > 0 && b.landedT < 1.4;
+    if (b.active && b.grounded && b.state === 'combat' && G.inventory.grenades > 0 &&
+        this._autoGrenadeCd <= 0 && (landed || this._bossWasFlying)) {
       yield* this.throwGrenade(() => b.pos);
       this._autoGrenadeCd = 6.5;
     }
+    this._bossWasFlying = !!b.flying;
+    if (p.hp < 45 && G.inventory && G.inventory.medkits > 0) yield* this.heal();
     yield* this.collectNearby('medkit', 7);
     yield* this.collectNearby('ammo_rifle', 7);
   }
@@ -1583,6 +1953,10 @@ export class Bot {
     this.gen = null;
     this._fightOpts = null;
     this._stopMove();
+    for (let i = 0; i < this._offBoss.length; i++) {
+      try { this._offBoss[i](); } catch (e) { /* already torn down */ }
+    }
+    this._offBoss.length = 0;
   }
 }
 

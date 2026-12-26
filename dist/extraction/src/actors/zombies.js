@@ -48,7 +48,9 @@ export const TYPES = {
   walker: {
     id: 'walker',
     models: ['walker_m', 'walker_f'],
-    tints: [0x8a8f7a, 0x7a8a8f, 0x9a8a7a, 0x6f7a6a, 0x8f8378],
+    // Light tints only: they multiply the whole body, so anything darker than
+    // ~0.85 crushes the baked albedo and the infected read as grey statues.
+    tints: [0xd8d0c4, 0xdcd8cc, 0xd4d8d2, 0xdcd0d4, 0xd0d4dc],
     hp: 100, speed: [0.8, 1.4], damage: 8, reach: 1.25, stop: 1.05,
     turn: 2.4, scale: 1.0, sight: 22, fov: 110 * Math.PI / 180,
     attackWind: 0.42, attackLunge: 0.22, attackRec: 0.55, attackCd: 1.15, lungeSpeed: 2.2,
@@ -57,7 +59,7 @@ export const TYPES = {
   runner: {
     id: 'runner',
     models: ['runner'],
-    tints: [0x9a7a6a, 0x8a6a5a, 0x7a6a5a],
+    tints: [0xe4d4c8, 0xdcd0c4, 0xd8ccc0],
     hp: 70, speed: [4.8, 5.6], damage: 10, reach: 1.35, stop: 1.1,
     turn: 7.0, scale: 0.95, sight: 26, fov: 130 * Math.PI / 180,
     attackWind: 0.26, attackLunge: 0.16, attackRec: 0.34, attackCd: 0.8, lungeSpeed: 4.0,
@@ -66,7 +68,7 @@ export const TYPES = {
   brute: {
     id: 'brute',
     models: ['brute'],
-    tints: [0x6a5a4a, 0x5a4a3a],
+    tints: [0xd8ccbe, 0xccc4b8],
     hp: 900, speed: [1.9, 1.9], damage: 26, reach: 2.1, stop: 1.9,
     turn: 1.6, scale: 1.35, sight: 24, fov: 120 * Math.PI / 180,
     attackWind: 0.6, attackLunge: 0.25, attackRec: 0.7, attackCd: 2.2, lungeSpeed: 2.0,
@@ -75,7 +77,7 @@ export const TYPES = {
   spitter: {
     id: 'spitter',
     models: ['spitter'],
-    tints: [0x7a8a5a, 0x6a7a4a],
+    tints: [0xd4dcc4, 0xc8d4bc],
     hp: 140, speed: [1.1, 1.1], damage: 7, reach: 1.2, stop: 6.0,
     turn: 2.0, scale: 1.0, sight: 24, fov: 120 * Math.PI / 180,
     attackWind: 0.5, attackLunge: 0.1, attackRec: 0.4, attackCd: 3.4, lungeSpeed: 0,
@@ -84,7 +86,7 @@ export const TYPES = {
   stalker: {
     id: 'stalker',
     models: ['stalker'],
-    tints: [0x5a5a6a, 0x4a4a5a],
+    tints: [0xd0d0dc, 0xc8c8d4],
     hp: 160, speed: [6.2, 6.2], damage: 14, reach: 1.6, stop: 1.3,
     turn: 5.0, scale: 0.9, sight: 30, fov: 140 * Math.PI / 180,
     attackWind: 0.3, attackLunge: 0.2, attackRec: 0.4, attackCd: 2.0, lungeSpeed: 3.0,
@@ -1305,13 +1307,17 @@ export class Zombies {
   // -------------------------------------------------------------------------
   spawn(type, x, z, opts) {
     opts = opts || {};
+    // Safety net: callers may name a walker variant ('walker_m' / 'walker_f').
+    // The roster only has 'walker'; the variant pins the model instead.
+    let modelPin = null;
+    if (type === 'walker_m' || type === 'walker_f') { modelPin = type; type = 'walker'; }
     const cfg = TYPES[type];
     if (!cfg) return null;
     if (this.list.length >= this.maxAlive && !opts.force) {
       if (!this._makeRoom()) return null;
     }
     const G = this.G;
-    const modelName = cfg.models[G.rng.int(0, cfg.models.length - 1)];
+    const modelName = modelPin || cfg.models[G.rng.int(0, cfg.models.length - 1)];
     const tint = opts.tint !== undefined ? opts.tint : cfg.tints[G.rng.int(0, cfg.tints.length - 1)];
     const rig = this._getRig(modelName, tint, cfg.scale);
     const seed = G.rng.int(1, 0x7fffffff);

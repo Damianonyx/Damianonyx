@@ -44,7 +44,10 @@ const TR_GREY     = lin(0.250, 0.250, 0.240);
 const TR_BROWN    = lin(0.210, 0.180, 0.140);
 const TR_LIGHT    = lin(0.380, 0.360, 0.300);
 const BOOT_TAN    = lin(120 / 255, 92 / 255, 62 / 255);  // boots 120,92,62
+const BOOT_TAN_DK = lin(0.360, 0.280, 0.200);            // scuffed toe / sole
+const BOOT_SOLE   = lin(0.180, 0.165, 0.150);
 const GLOVE       = lin(0.070, 0.070, 0.080);
+const GLOVE_DK    = lin(0.052, 0.052, 0.060);
 const BALACLAVA   = lin(0.045, 0.045, 0.050);
 const GOGGLE_FR   = lin(0.050, 0.050, 0.055);
 const LENS        = lin(0.040, 0.060, 0.080);
@@ -603,7 +606,7 @@ function buildVest(sculpt, skel, refs) {
     p.add(tube(slingPath, 0.011, 0.006), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'chest', k: 0.006 });
   }
 
-  p.paint(paintWear({ wear: 0.6, dust: 0.25, grime: 0.4, mats: [5, 10, 11, 3] }));
+  p.paint(paintWear({ wear: 0.35, dust: 0.25, grime: 0.4, mats: [5, 10, 11, 3] }));
   p.paint(paintDirt({ amount: 0.6, mud: MUD }));
 }
 
@@ -624,6 +627,9 @@ function buildBelt(sculpt, skel, refs) {
   p.groove(box(0.030, 0.018, 0.014, 0.004).at(0, 0.98, 0.118), { width: 0.004, depth: 0.003, k: 0.003, mat: 10, color: [0.040, 0.042, 0.036], bone: 'hips' });
 
   // ---- five pouches of different size around the back ----
+  // Hip pouches.  These used to be mat 21 (cloth) with a light webbing colour,
+  // which read as jerky white patches against the vest; they are now the same
+  // cordura and the same colour as the carrier they hang from.
   const backPouches = [
     { a: -1.00, w: 0.028, h: 0.050, d: 0.024 },
     { a: -0.50, w: 0.024, h: 0.040, d: 0.020 },
@@ -647,14 +653,14 @@ function buildBelt(sculpt, skel, refs) {
   }
   const hx = thR[0] - 0.10, hy = 0.72, hz = thR[2] + 0.02;
   p.add(box(0.030, 0.075, 0.050, 0.010).at(hx, hy, hz), { mat: 5, color: VEST, rough: 0.88, bone: 'thighR', k: 0.005 });
-  p.add(box(0.028, 0.070, 0.045, 0.008).at(hx - 0.020, hy + 0.01, hz), { mat: 10, color: [0.060, 0.062, 0.055], rough: 0.55, bone: 'thighR', k: 0.004 });
-  p.sub(box(0.020, 0.060, 0.035, 0.006).at(hx - 0.020, hy + 0.02, hz), { k: 0.003, mat: 10, color: [0.035, 0.036, 0.032], bone: 'thighR' });
-  p.add(box(0.016, 0.040, 0.022, 0.005).rot(0.3, 0, 0).at(hx - 0.020, hy + 0.075, hz - 0.010), { mat: 10, color: [0.050, 0.050, 0.048], rough: 0.6, bone: 'thighR', k: 0.003 });
+  p.add(box(0.028, 0.070, 0.045, 0.008).at(hx - 0.020, hy + 0.01, hz), { mat: 5, color: VEST_DK, rough: 0.88, bone: 'thighR', k: 0.004 });
+  p.sub(box(0.020, 0.060, 0.035, 0.006).at(hx - 0.020, hy + 0.02, hz), { k: 0.003, mat: 5, color: VEST_DK, bone: 'thighR' });
+  p.add(box(0.016, 0.040, 0.022, 0.005).rot(0.3, 0, 0).at(hx - 0.020, hy + 0.075, hz - 0.010), { mat: 5, color: VEST_DK, rough: 0.88, bone: 'thighR', k: 0.003 });
   p.add(strap([[thR[0] - 0.06, 0.96, thR[2]], [hx - 0.01, 0.86, hz], [hx - 0.01, 0.78, hz]], 0.012, 0.004, [0, 0, 1]), { mat: 5, color: VEST, rough: 0.88, bone: 'thighR', k: 0.004 });
 
   // ---- dump pouch rear left (soft, sagging) ----
   p.add(box(0.055, 0.070, 0.040, 0.015).at(-0.13, 0.90, -0.115), { mat: 5, color: VEST, rough: 0.9, bone: 'hips', k: 0.006 });
-  p.add(box(0.058, 0.02, 0.044, 0.008).at(-0.13, 0.97, -0.115), { mat: 5, color: VEST, rough: 0.9, bone: 'hips', k: 0.004 });
+  p.add(box(0.058, 0.02, 0.044, 0.008).at(-0.13, 0.97, -0.115), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'hips', k: 0.004 });
 
   p.displace((x, y, z, d) => -0.004 * (0.5 + 0.5 * fbm3(x * 5, y * 5, z * 5, 3)) * clamp((1.0 - y) / 0.2, 0, 1), 0.004);
   p.paint(paintWear({ wear: 0.5, dust: 0.2, grime: 0.5, mats: [5, 10, 11] }));
@@ -853,7 +859,7 @@ function buildHelmet(sculpt, skel, refs) {
   p.displace((x, y, z, d) => 0.0012 * noise3(x * 40, y * 40, z * 40) + 0.0008 * (1 - Math.abs(noise3(x * 25, y * 25, z * 25))), 0.002);
 
   p.paint(paintHelmetCover());
-  p.paint(paintWear({ wear: 0.5, dust: 0.2, grime: 0.4, mats: [10, 11, 5] }));
+  p.paint(paintWear({ wear: 0.30, dust: 0.2, grime: 0.4, mats: [10, 11, 5] }));
 }
 
 // ===========================================================================
@@ -950,29 +956,58 @@ function buildGloves(sculpt, skel, refs) {
     });
     const g = handGrip(skel, side);
     const back = vsub(g.center, vscale(g.palm, 0.022));
-    p.add(frameShape(box(0.035, 0.020, 0.008, 0.004), back, g.axis, g.forward, g.palm), { mat: 10, color: [0.060, 0.060, 0.062], rough: 0.5, bone: 'hand' + side, k: 0.004 });
+    // knuckle guard and finger caps are leather, not pale polymer: the old
+    // mat 10 / 0.06 grey read as white patches on the fists
+    p.add(frameShape(box(0.035, 0.020, 0.008, 0.004), back, g.axis, g.forward, g.palm), { mat: 8, color: GLOVE_DK, rough: 0.62, bone: 'hand' + side, k: 0.004 });
     for (let i = 0; i < 4; i++) {
       const off = (i - 1.5) * 0.018;
       const c = vadd(back, vadd(vscale(g.forward, 0.03), vscale(g.axis, off)));
-      p.add(frameShape(cyl(0.010, 0.008, 0.002), c, g.axis, g.forward, g.palm), { mat: 10, color: [0.060, 0.060, 0.062], rough: 0.5, bone: 'fingers' + side, k: 0.003 });
+      p.add(frameShape(cyl(0.010, 0.008, 0.002), c, g.axis, g.forward, g.palm), { mat: 8, color: GLOVE_DK, rough: 0.62, bone: 'fingers' + side, k: 0.003 });
       const pad = vadd(c, vscale(g.palm, -0.010));
-      p.add(frameShape(cyl(0.008, 0.007, 0.002), pad, g.axis, g.forward, g.palm), { mat: 9, color: [0.040, 0.040, 0.042], rough: 0.85, bone: 'fingers' + side, k: 0.002 });
+      p.add(frameShape(cyl(0.008, 0.007, 0.002), pad, g.axis, g.forward, g.palm), { mat: 9, color: GLOVE, rough: 0.85, bone: 'fingers' + side, k: 0.002 });
     }
     p.add(frameShape(cyl(0.012, 0.030, 0.004), vsub(g.center, vscale(g.forward, 0.03)), g.axis, g.forward, g.palm), { mat: 5, color: VEST, rough: 0.88, bone: 'hand' + side, k: 0.003 });
   }
-  p.paint(paintWear({ wear: 0.6, dust: 0.2, grime: 0.5, mats: [8, 10, 5, 9] }));
+  p.paint(paintWear({ wear: 0.35, dust: 0.2, grime: 0.5, mats: [8, 9, 5] }));
 }
 
 // ===========================================================================
 // 8. BOOTS — tan combat boots
 // ===========================================================================
+// Boots: the leather is already the right value, it was only the specular that
+// was wrong -- a 0.5-ish roughness on a smooth last reads as orange plastic.
+// Everything here is rough, and the toe / sole go darker and duller still.
 function buildBoots(sculpt, skel, refs) {
   const p = sculpt.part('boots', { res: 0.003, tris: 11000 });
   for (const side of ['L', 'R']) {
     buildBoot(p, side, { skel, kind: 'combat', height: 0.24, color: BOOT_TAN, shaftR: [0.098, 0.088], seed: side === 'L' ? 21 : 22 });
   }
+  p.paint(function (x, y, z, v) {
+    if (v == null) return;
+    if (v.mat !== 8 && v.mat !== 9 && v.mat !== 0) return;
+    // matte leather: no shine anywhere on the boot
+    v.rough = 0.85;
+    if (v.metal !== undefined) v.metal = 0;
+    // scuffed toe cap and the sole edge are darker and dustier
+    const ft = (x > 0 ? refs.ftL : refs.ftR);
+    const dz = z - (ft[2] + 0.075);
+    const toe = Math.exp(-Math.pow(dz / 0.075, 2)) * (y < ft[1] + 0.075 ? 1 : 0);
+    if (toe > 0.02) {
+      const t = clamp(toe, 0, 1) * 0.55;
+      v.r = lerp(v.r, BOOT_TAN_DK[0], t);
+      v.g = lerp(v.g, BOOT_TAN_DK[1], t);
+      v.b = lerp(v.b, BOOT_TAN_DK[2], t);
+    }
+    if (y < 0.055) {
+      const t = clamp((0.055 - y) / 0.045, 0, 1) * 0.7;
+      v.r = lerp(v.r, BOOT_SOLE[0], t);
+      v.g = lerp(v.g, BOOT_SOLE[1], t);
+      v.b = lerp(v.b, BOOT_SOLE[2], t);
+      v.rough = 0.92;
+    }
+  });
   p.paint(paintDirt({ amount: 1.3, mud: MUD }));
-  p.paint(paintWear({ wear: 0.4, dust: 0.3, grime: 0.5, mats: [8, 9] }));
+  p.paint(paintWear({ wear: 0.18, dust: 0.3, grime: 0.5, mats: [8, 9] }));
 }
 
 // ===========================================================================
@@ -1006,7 +1041,7 @@ function buildPads(sculpt, skel, refs) {
       p.wrap(cyl(0.010, 0.078, 0.005).at(fa[0], y, fa[2]), { of: fore, thick: 0.008, off: 0.004, mat: 5, color: VEST, rough: 0.88, bone: 'forearm' + side, k: 0.004 });
     }
   }
-  p.paint(paintWear({ wear: 0.6, dust: 0.2, grime: 0.4, mats: [10, 5] }));
+  p.paint(paintWear({ wear: 0.35, dust: 0.2, grime: 0.4, mats: [10, 5] }));
   p.paint(paintDirt({ amount: 0.9, mud: MUD }));
 }
 

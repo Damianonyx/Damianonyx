@@ -53,6 +53,7 @@ export function buildDressing (G, batch, group) {
     buildNeon(G, group, state);
     buildPoliceTape(G, group, state);
     buildNewspapers(G, group, state, rng);
+    buildStreetCover(G, group, rng);
 
     /* crows flush on any gunshot */
     const onShot = function () { state.shotFlash = 1; };
@@ -168,12 +169,23 @@ function branch (batch, x, y, z, dx, dy, dz, len, r, depth, rng) {
 
 /* -------------------------------------------------------------- foliage ---- */
 function buildFoliage (G, group, rng) {
-    const pos = [], nor = [], uv = [], sway = [];
-    const pushTri = function (a, b, c, sa, sb, sc) {
+    const pos = [], nor = [], uv = [], sway = [], col = [];
+    /* muted olive / straw / brown palette — no pure green, no orange-red */
+    const OLIVE = [0.36, 0.36, 0.22];
+    const STRAW = [0.46, 0.41, 0.25];
+    const BROWN = [0.30, 0.24, 0.16];
+    const pick = function (t, v) {
+        let r, g, b;
+        if (t < 0.5) { const k = t * 2; r = OLIVE[0] + (STRAW[0] - OLIVE[0]) * k; g = OLIVE[1] + (STRAW[1] - OLIVE[1]) * k; b = OLIVE[2] + (STRAW[2] - OLIVE[2]) * k; }
+        else { const k = (t - 0.5) * 2; r = STRAW[0] + (BROWN[0] - STRAW[0]) * k; g = STRAW[1] + (BROWN[1] - STRAW[1]) * k; b = STRAW[2] + (BROWN[2] - STRAW[2]) * k; }
+        return [r * v, g * v, b * v];
+    };
+    const pushTri = function (a, b, c, sa, sb, sc, ca, cb, cc) {
         pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
         nor.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
         uv.push(0, 0, 1, 0, 0.5, 1);
         sway.push(sa, sb, sc);
+        col.push(ca[0], ca[1], ca[2], cb[0], cb[1], cb[2], cc[0], cc[1], cc[2]);
         /* two-sided thin geometry: grass blades / foliage cards / ivy sheets must
            survive front-face culling from either side, so emit the reversed
            winding as well (computeVertexNormals gives each its own face normal). */
@@ -181,47 +193,63 @@ function buildFoliage (G, group, rng) {
         nor.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
         uv.push(0, 0, 0.5, 1, 1, 0);
         sway.push(sa, sc, sb);
+        col.push(ca[0], ca[1], ca[2], cc[0], cc[1], cc[2], cb[0], cb[1], cb[2]);
     };
-    const pushQuad = function (a, b, c, d, sa, sb, sc, sd) {
-        pushTri(a, b, c, sa, sb, sc);
-        pushTri(a, c, d, sa, sc, sd);
+    const pushQuad = function (a, b, c, d, sa, sb, sc, sd, ca, cb, cc, cd) {
+        pushTri(a, b, c, sa, sb, sc, ca, cb, cc);
+        pushTri(a, c, d, sa, sc, sd, ca, cc, cd);
     };
 
     for (let i = 0; i < LEVEL.plants.length; i++) {
         const p = LEVEL.plants[i];
         const gy = groundY(G, p.x, p.z);
         if (p.kind === 'grass') {
-            const blades = 5;
+            const blades = 6;
             for (let b = 0; b < blades; b++) {
                 const a = rng() * TAU;
-                const h = 0.25 + rng() * 0.4;
-                const w = 0.03 + rng() * 0.02;
+                const h = 0.16 + rng() * 0.22;          /* smaller blades */
+                const w = 0.018 + rng() * 0.012;
                 const bx = p.x + (rng() - 0.5) * p.r;
                 const bz = p.z + (rng() - 0.5) * p.r;
                 const ca = Math.cos(a), sa = Math.sin(a);
                 const lx = -w / 2, rx = w / 2;
                 const A = [bx + lx * ca, gy, bz + lx * sa];
                 const B = [bx + rx * ca, gy, bz + rx * sa];
-                const C = [bx + rx * 0.3 * ca + sa * 0.06, gy + h, bz + rx * 0.3 * sa - ca * 0.06];
-                const D = [bx + lx * 0.3 * ca + sa * 0.06, gy + h, bz + lx * 0.3 * sa - ca * 0.06];
-                pushQuad(A, B, C, D, 0, 0, 1, 1);
+                const C = [bx + rx * 0.3 * ca + sa * 0.05, gy + h, bz + rx * 0.3 * sa - ca * 0.05];
+                const D = [bx + lx * 0.3 * ca + sa * 0.05, gy + h, bz + lx * 0.3 * sa - ca * 0.05];
+                const v = 0.85 + rng() * 0.3;
+                const cBase = pick(0.15, v * 0.8);
+                const cTip = pick(0.75, v);
+                pushQuad(A, B, C, D, 0, 0, 1, 1, cBase, cBase, cTip, cTip);
             }
         } else if (p.kind === 'bush') {
-            const r = p.r;
-            const cx = p.x, cy = gy + r * 0.5, cz = p.z;
-            const ico = new THREE.IcosahedronGeometry(1, 0);
-            const pa = ico.attributes.position.array;
-            for (let v = 0; v < pa.length; v += 9) {
-                const ax = cx + pa[v] * r, ay = cy + pa[v + 1] * r * 0.7, az = cz + pa[v + 2] * r;
-                const bx = cx + pa[v + 3] * r, by = cy + pa[v + 4] * r * 0.7, bz = cz + pa[v + 5] * r;
-                const cx2 = cx + pa[v + 6] * r, cy2 = cy + pa[v + 7] * r * 0.7, cz2 = cz + pa[v + 8] * r;
-                const s1 = 0.4 + pa[v + 1] * 0.5, s2 = 0.4 + pa[v + 4] * 0.5, s3 = 0.4 + pa[v + 7] * 0.5;
-                pushTri([ax, ay, az], [bx, by, bz], [cx2, cy2, cz2], s1, s2, s3);
+            /* a loose cluster of small leaf cards rather than a solid green blob */
+            const r = p.r * 0.8;
+            const cx = p.x, cy = gy + r * 0.7, cz = p.z;
+            const cards = 16;
+            for (let k = 0; k < cards; k++) {
+                const th = rng() * TAU, ph = Math.acos(2 * rng() - 1);
+                const dx = Math.sin(ph) * Math.cos(th), dy = Math.cos(ph), dz = Math.sin(ph) * Math.sin(th);
+                const px = cx + dx * r * (0.4 + rng() * 0.6);
+                const py = cy + dy * r * 0.7 * (0.4 + rng() * 0.6);
+                const pz = cz + dz * r * (0.4 + rng() * 0.6);
+                const s = 0.07 + rng() * 0.07;         /* smaller leaves */
+                const a = rng() * TAU, tilt = (rng() - 0.5) * 1.2;
+                const ca = Math.cos(a), sa = Math.sin(a);
+                const ax = ca * s, az = sa * s;
+                const wx = -sa * s * 0.5, wz = ca * s * 0.5;
+                const wy = s * (0.3 + tilt * 0.3);
+                const A = [px - ax - wx, py - wy, pz - az - wz];
+                const B = [px + ax - wx, py + wy, pz + az - wz];
+                const C = [px + ax + wx, py + wy, pz + az + wz];
+                const D = [px - ax + wx, py - wy, pz - az + wz];
+                const v = 0.8 + rng() * 0.4;
+                const c0 = pick(rng(), v);
+                const c1 = pick(rng(), v);
+                pushQuad(A, B, C, D, 0.3, 0.3, 1, 1, c0, c1, c0, c1);
             }
-            ico.dispose();
         } else if (p.kind === 'ivy') {
-            /* sheet on a wall */
-            const w = p.r * 1.6, h = 1.6 + rng() * 1.2;
+            const w = p.r * 1.3, h = 1.3 + rng() * 0.9;
             const cx = p.x, cy = gy + h / 2, cz = p.z;
             let A, B, C, D;
             if (p.wall === 'x') {
@@ -231,7 +259,9 @@ function buildFoliage (G, group, rng) {
                 A = [cx - w / 2, cy - h / 2, cz]; B = [cx + w / 2, cy - h / 2, cz];
                 C = [cx + w / 2, cy + h / 2, cz]; D = [cx - w / 2, cy + h / 2, cz];
             }
-            pushQuad(A, B, C, D, 0, 0, 1, 1);
+            const v = 0.8 + rng() * 0.3;
+            const c0 = pick(0.3, v), c1 = pick(0.6, v);
+            pushQuad(A, B, C, D, 0, 0, 1, 1, c0, c1, c1, c0);
         }
     }
 
@@ -240,8 +270,20 @@ function buildFoliage (G, group, rng) {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 1));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, G.gfx.world.foliage);
+    /* keep the shared material (its onBeforeCompile sway must survive) but drive
+       it with the muted vertex colours and soft alpha-tested leaf edges */
+    const fmat = G.gfx.world.foliage;
+    if (fmat) {
+        fmat.vertexColors = true;
+        fmat.side = THREE.DoubleSide;
+        fmat.alphaTest = 0.32;
+        fmat.transparent = false;
+        fmat.depthWrite = true;
+        fmat.needsUpdate = true;
+    }
+    const mesh = new THREE.Mesh(geo, fmat);
     mesh.castShadow = false;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -580,6 +622,178 @@ function buildLitter (G, batch, rng) {
         made++;
     }
     return made;
+}
+
+/* ============================================================ street cover */
+/* Extra cover + story along Harlan Avenue (x -6.5..6.5, z -20..74). Nothing
+   solid is placed inside the central 4 m (|x| < 2) so the evacuation route
+   stays open. Local data only — layout.js is untouched. Colliders nav:true. */
+const STREET_COVER = [
+    /* three more wrecks from the existing vehicle models, parked at angles */
+    { kind: 'vehicle', model: 'v_sedan', x: -5.8, z: 60, yaw: 0.62, tint: 0x4a4e54 },
+    { kind: 'vehicle', model: 'v_suv', x: 5.6, z: 38, yaw: -0.85, tint: 0x33383e },
+    { kind: 'vehicle', model: 'v_sedan', x: -5.4, z: 14, yaw: 1.15, tint: 0x5a5f66 },
+    /* two sandbag clusters */
+    { kind: 'sandbags', x: -6.0, z: 24, yaw: 0.25 },
+    { kind: 'sandbags', x: 6.0, z: -14, yaw: -0.35 },
+    /* bin bags + cardboard beside the storefront doors */
+    { kind: 'bags', x: -6.3, z: 36, yaw: 0.4 },
+    { kind: 'bags', x: 6.3, z: 31, yaw: -0.2 },
+    { kind: 'bags', x: -6.3, z: -10, yaw: 0.9 },
+    { kind: 'bags', x: 6.3, z: 52, yaw: -0.6 },
+    /* three puddle areas */
+    { kind: 'puddle', x: -4.6, z: 50, r: 1.5 },
+    { kind: 'puddle', x: 4.8, z: 20, r: 1.2 },
+    { kind: 'puddle', x: -3.6, z: -2, r: 1.7 },
+];
+const VEHICLE_FOOT = { v_sedan: [0.9, 2.3], v_suv: [0.975, 2.4], v_ambulance: [1.1, 3.0], v_bus: [1.3, 5.75], v_humvee: [1.15, 2.45] };
+
+function coverAcc () {
+    return {
+        p: [], n: [], c: [],
+        quad: function (a, b, c, d, n, col) {
+            const P = this.p, N = this.n, C = this.c;
+            P.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+            N.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+            C.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
+            P.push(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2]);
+            N.push(n[0], n[1], n[2], n[0], n[1], n[2], n[0], n[1], n[2]);
+            C.push(col[0], col[1], col[2], col[0], col[1], col[2], col[0], col[1], col[2]);
+        },
+        box: function (cx, cy, cz, hx, hy, hz, col, yaw) {
+            yaw = yaw || 0; const cs = Math.cos(yaw), sn = Math.sin(yaw);
+            const T = function (lx, ly, lz) { return [cx + cs * lx + sn * lz, cy + ly, cz - sn * lx + cs * lz]; };
+            const R = function (nx, ny, nz) { return [cs * nx + sn * nz, ny, -sn * nx + cs * nz]; };
+            const F = [
+                [[1, 0, 0], [[hx, -hy, -hz], [hx, -hy, hz], [hx, hy, hz], [hx, hy, -hz]]],
+                [[-1, 0, 0], [[-hx, -hy, hz], [-hx, -hy, -hz], [-hx, hy, -hz], [-hx, hy, hz]]],
+                [[0, 1, 0], [[-hx, hy, -hz], [hx, hy, -hz], [hx, hy, hz], [-hx, hy, hz]]],
+                [[0, -1, 0], [[-hx, -hy, hz], [hx, -hy, hz], [hx, -hy, -hz], [-hx, -hy, -hz]]],
+                [[0, 0, 1], [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]]],
+                [[0, 0, -1], [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]]]
+            ];
+            for (let i = 0; i < 6; i++) {
+                const n = R(F[i][0][0], F[i][0][1], F[i][0][2]); const v = F[i][1];
+                this.quad(T(v[0][0], v[0][1], v[0][2]), T(v[1][0], v[1][1], v[1][2]), T(v[2][0], v[2][1], v[2][2]), T(v[3][0], v[3][1], v[3][2]), n, col);
+            }
+        },
+        build: function () {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
+            g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+            g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
+            return g;
+        }
+    };
+}
+
+function coverMaterial (G) {
+    const w = (G.gfx && G.gfx.world) || {};
+    const src = w.concrete || w.metal || w.wood || null;
+    let m;
+    if (src && src.isMaterial) m = src.clone();
+    else m = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.05 });
+    m.vertexColors = true; m.side = THREE.DoubleSide; m.needsUpdate = true;
+    return m;
+}
+
+function buildStreetCover (G, group, rng) {
+    const acc = coverAcc ();
+    const mat = coverMaterial (G);
+    const phys = G.physics;
+    const addCol = function (x, y, z, hx, hy, hz, yaw, m) {
+        if (phys && phys.addBox) phys.addBox({ x: x, y: y, z: z, hx: hx, hy: hy, hz: hz, yaw: yaw || 0, mat: m || 'concrete', nav: true });
+    };
+    const TAN = [0.55, 0.50, 0.38], TAN2 = [0.48, 0.43, 0.32];
+    const BAG = [0.10, 0.11, 0.12], BAG2 = [0.16, 0.17, 0.18];
+    const CARD = [0.45, 0.36, 0.22], CARD2 = [0.38, 0.30, 0.18];
+    const PAPER = [0.80, 0.79, 0.74], GLASS = [0.55, 0.70, 0.78];
+
+    for (let i = 0; i < STREET_COVER.length; i++) {
+        const e = STREET_COVER[i];
+        const gy = groundY (G, e.x, e.z);
+        if (e.kind === 'vehicle') {
+            const M = G.models && G.models.get ? G.models.get (e.model) : null;
+            if (M && M.lods && M.lods.length) {
+                const smat = (G.gfx.surface && G.gfx.surface.get) ? G.gfx.surface.get ({ skinned: false }) : null;
+                const mesh = new THREE.Mesh (M.lods[0], smat);
+                mesh.position.set (e.x, gy, e.z);
+                mesh.rotation.y = e.yaw;
+                mesh.castShadow = true; mesh.receiveShadow = true;
+                group.add (mesh);
+            }
+            const f = VEHICLE_FOOT[e.model] || [0.9, 2.3];
+            addCol (e.x, gy + 0.5, e.z, f[0], 0.5, f[1], e.yaw, 'metal');
+            addCol (e.x, gy + 1.1, e.z, f[0] * 0.9, 0.35, f[1] * 0.5, e.yaw, 'metal');
+        } else if (e.kind === 'sandbags') {
+            const yaw = e.yaw || 0;
+            for (let row = 0; row < 2; row++) {
+                for (let k = 0; k < 3; k++) {
+                    const lx = -0.55 + k * 0.55 + (row ? 0.27 : 0);
+                    const lz = row * 0.32;
+                    const cs = Math.cos (yaw), sn = Math.sin (yaw);
+                    const wx = e.x + cs * lx + sn * lz, wz = e.z - sn * lx + cs * lz;
+                    const col = (k + row) % 2 ? TAN : TAN2;
+                    acc.box (wx, gy + 0.16 + row * 0.30, wz, 0.28, 0.15, 0.18, col, yaw);
+                }
+            }
+            addCol (e.x, gy + 0.3, e.z, 0.95, 0.3, 0.5, yaw, 'fabric');
+        } else if (e.kind === 'bags') {
+            const yaw = e.yaw || 0;
+            for (let k = 0; k < 4; k++) {
+                const a = yaw + k * 1.7, d = 0.15 + rng () * 0.35;
+                const wx = e.x + Math.cos (a) * d, wz = e.z + Math.sin (a) * d;
+                const s = 0.10 + rng () * 0.08;
+                acc.box (wx, gy + s * 0.6, wz, s, s * 0.6, s * 0.9, k % 2 ? BAG : BAG2, a);
+                acc.box (wx, gy + s * 1.25, wz, s * 0.35, s * 0.2, s * 0.35, BAG, a);
+            }
+            /* flattened cardboard beside the bags */
+            acc.box (e.x + 0.4, gy + 0.012, e.z + 0.2, 0.28, 0.012, 0.22, CARD, yaw + 0.5);
+            acc.box (e.x - 0.3, gy + 0.02, e.z - 0.25, 0.22, 0.02, 0.18, CARD2, yaw - 0.3);
+            addCol (e.x, gy + 0.18, e.z, 0.45, 0.18, 0.45, yaw, 'fabric');
+        } else if (e.kind === 'puddle') {
+            /* flat glossy quad, no collider */
+            const r = e.r || 1.4;
+            const pg = new THREE.BufferGeometry ();
+            const pp = [], pn = [];
+            const seg = 10;
+            for (let k = 0; k < seg; k++) {
+                const a0 = (k / seg) * TAU, a1 = ((k + 1) / seg) * TAU;
+                const r0 = r * (0.7 + 0.3 * Math.sin (k * 2.3 + e.x)), r1 = r * (0.7 + 0.3 * Math.sin ((k + 1) * 2.3 + e.x));
+                const x0 = e.x + Math.cos (a0) * r0, z0 = e.z + Math.sin (a0) * r0;
+                const x1 = e.x + Math.cos (a1) * r1, z1 = e.z + Math.sin (a1) * r1;
+                pp.push (e.x, gy + 0.006, e.z, x0, gy + 0.006, z0, x1, gy + 0.006, z1);
+                pn.push (0, 1, 0, 0, 1, 0, 0, 1, 0);
+            }
+            pg.setAttribute ('position', new THREE.Float32BufferAttribute (pp, 3));
+            pg.setAttribute ('normal', new THREE.Float32BufferAttribute (pn, 3));
+            const pm = (G.gfx.world.glass) ? G.gfx.world.glass.clone () : new THREE.MeshStandardMaterial ({ color: 0x0a0d12, roughness: 0.08, metalness: 0.5, transparent: true, opacity: 0.7 });
+            pm.color = new THREE.Color (0x0a0d12); pm.opacity = 0.7; pm.roughness = 0.05; pm.metalness = 0.4;
+            pm.transparent = true; pm.depthWrite = false; pm.side = THREE.DoubleSide; pm.needsUpdate = true;
+            const puddle = new THREE.Mesh (pg, pm);
+            puddle.renderOrder = 1;
+            group.add (puddle);
+        }
+    }
+
+    /* scattered paper + glass along both kerbs, never in the central 4 m */
+    for (let i = 0; i < 90; i++) {
+        const side = rng () < 0.5 ? -1 : 1;
+        const x = side * (2.2 + rng () * 4.1);
+        const z = -20 + rng () * 94;
+        const gy = groundY (G, x, z);
+        const a = rng () * TAU;
+        if (rng () < 0.6) {
+            acc.box (x, gy + 0.004, z, 0.07 + rng () * 0.05, 0.004, 0.09 + rng () * 0.06, PAPER, a);
+        } else {
+            const s = 0.03 + rng () * 0.04;
+            acc.box (x, gy + 0.006, z, s, 0.006, s * 0.7, GLASS, a);
+        }
+    }
+
+    const mesh = new THREE.Mesh (acc.build (), mat);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add (mesh);
 }
 
 /* ---------------------------------------------------------------- update --- */

@@ -576,8 +576,8 @@ export class Demo {
     this._setupCommon(0);
     this._setPlayer(1.5, 70, Math.PI, { pitch: -0.06, light: false });
     this._setEnvironment(0.25, 0.85, 0.55, 'music_tension');
-    const a = this._spawnZ('walker_m', -2.5, 52, { yaw: 0.4, state: 'wander', alert: 0 });
-    const b = this._spawnZ('walker_f', 3.0, 48, { yaw: -0.7, state: 'wander', alert: 0 });
+    const a = this._spawnZ('walker', -2.5, 52, { yaw: 0.4, state: 'wander', alert: 0 });
+    const b = this._spawnZ('walker', 3.0, 48, { yaw: -0.7, state: 'wander', alert: 0 });
     if (a) { a.wanderTarget.set(-7, 0, 46); a.wanderT = 9; a.baseSpeed = 0.55; }
     if (b) { b.wanderTarget.set(7, 0, 42); b.wanderT = 9; b.baseSpeed = 0.5; }
   }
@@ -588,7 +588,7 @@ export class Demo {
     this._setEnvironment(0.2, 0.6, 0.3, 'music_tension');
     this._marketAmmo = this._spawnPickup('ammo_rifle', -19, 36.5, 30);
     this._marketMedkit = this._spawnPickup('medkit', -23, 35.0, 1);
-    this._marketZombie = this._spawnZ('walker_m', -26, 36.2, { yaw: Math.PI / 2, state: 'dormant', alert: 0, pose: 'stand' });
+    this._marketZombie = this._spawnZ('walker', -26, 36.2, { yaw: Math.PI / 2, state: 'dormant', alert: 0, pose: 'stand' });
   }
 
   _setupStreet() {
@@ -602,7 +602,7 @@ export class Demo {
       [4, 11], [-5, 6], [3, 5],
     ];
     for (let i = 0; i < walkers.length; i++) {
-      const z = this._spawnZ(i % 3 === 0 ? 'walker_f' : 'walker_m', walkers[i][0], walkers[i][1], { yaw: Math.PI, state: 'chase', alert: 1 });
+      const z = this._spawnZ('walker', walkers[i][0], walkers[i][1], { yaw: Math.PI, state: 'chase', alert: 1 });
       if (z) { z.target = this.G.player; z.memory = 6; z.lastSeen.copy(this.G.player.pos); }
     }
     const r1 = this._spawnZ('runner', -3, 2, { yaw: Math.PI, state: 'chase', alert: 1 });
@@ -624,8 +624,8 @@ export class Demo {
       maya.yaw = Math.PI / 2;
       if (maya.rig && maya.rig.root) maya.rig.root.position.copy(maya.pos);
     }
-    this._spawnZ('walker_m', -10, -32, { yaw: 0, state: 'idle', alert: 0 });
-    this._spawnZ('walker_f', -14, -36, { yaw: 0, state: 'idle', alert: 0 });
+    this._spawnZ('walker', -10, -32, { yaw: 0, state: 'idle', alert: 0 });
+    this._spawnZ('walker', -14, -36, { yaw: 0, state: 'idle', alert: 0 });
   }
 
   _setupInteraction() {

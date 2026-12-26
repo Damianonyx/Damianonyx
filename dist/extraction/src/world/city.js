@@ -513,6 +513,8 @@ export function buildCity (G, group) {
   /* 7. OUTDOOR FURNITURE (LEVEL.furniture)                                */
   /* ====================================================================== */
   function furniture (f) {
+    /* breakable street furniture is owned by props.js (single drawer + collider) */
+    if (f.kind === 'barricade' || f.kind === 'jersey' || f.kind === 'hesco' || f.kind === 'fence') return;
     const x = f.x, z = f.z, yaw = f.yaw || 0;
     const w = f.w || 1, d = f.d || 1, h = f.h || 1;
     const cs = Math.cos(yaw), sn = Math.sin(yaw);
@@ -874,65 +876,10 @@ export function buildCity (G, group) {
   /* ====================================================================== */
   /* 10. TREES + PLANTS + TRASH                                            */
   /* ====================================================================== */
-  function buildTrees () {
-    for (const t of LEVEL.trees) {
-      const h = t.h || 8;
-      const r = 0.18 + h * 0.02;
-      batch.cyl(L.wood, [t.x, 0, t.z], [t.x, h * 0.55, t.z], r, r * 0.7, 7, { caps: true, color: [0.42, 0.36, 0.28], grime: 0.4 });
-      const nb = 4;
-      for (let i = 0; i < nb; i++) {
-        const a = (i / nb) * TAU + t.seed;
-        const y = h * (0.4 + i * 0.06);
-        batch.cyl(L.wood, [t.x, y, t.z], [t.x + Math.cos(a) * h * 0.18, y + h * 0.22, t.z + Math.sin(a) * h * 0.18],
-          r * 0.5, r * 0.2, 5, { caps: false, color: [0.40, 0.34, 0.26], grime: 0.4 });
-      }
-      const nc = 5;
-      for (let i = 0; i < nc; i++) {
-        const a = (i / nc) * TAU + t.seed * 0.7;
-        const d = i === 0 ? 0 : h * 0.16;
-        const cx = t.x + Math.cos(a) * d;
-        const cz = t.z + Math.sin(a) * d;
-        const cy = h * (0.68 + (i === 0 ? 0.12 : 0)) + rng.range(-0.3, 0.3);
-        const s = h * (i === 0 ? 0.26 : 0.20);
-        const geo = new THREE.IcosahedronGeometry(1, 0);
-        const m = new THREE.Matrix4().makeScale(s, s * 0.8, s);
-        m.setPosition(cx, cy, cz);
-        batch.geom(L.soil, geo, m, { color: [0.30, 0.38, 0.22], grime: 0.35, uvScale: 0.5 });
-        geo.dispose();
-      }
-      if (phys) addBox(t.x, h * 0.3, t.z, r, h * 0.3, r, { mat: 'wood' });
-    }
-  }
+  /* buildTrees removed — dressing.js builds the recursive bare trees and the
+     single trunk collider. The old icosahedron-crown version is not reintroduced. */
 
-  function buildPlants () {
-    for (const p of LEVEL.plants) {
-      const n = p.kind === 'grass' ? 7 : 4;
-      for (let i = 0; i < n; i++) {
-        const a = rng.range(0, TAU), d = rng.range(0, p.r);
-        const x = p.x + Math.cos(a) * d, z = p.z + Math.sin(a) * d;
-        const s = rng.range(0.12, 0.35);
-        if (p.kind === 'ivy' && p.wall) {
-          const y = rng.range(0.3, 3.5);
-          const nx = p.wall === 'x' ? 1 : 0, nz = p.wall === 'z' ? 1 : 0;
-          batch.quad(L.soil,
-            [x - nz * s, y - s, z - nx * s], [x + nz * s, y - s, z + nx * s],
-            [x + nz * s, y + s, z + nx * s], [x - nz * s, y + s, z - nx * s],
-            { color: [0.26, 0.36, 0.18], grime: 0.3, n: [nx, 0, nz], twoSided: true });
-        } else {
-          batch.box(L.soil, x, s * 0.5, z, s * 0.4, s * 0.5, s * 0.4, { yaw: rng.range(0, TAU), bevel: 0.02, color: [0.32, 0.42, 0.20], grime: 0.3 });
-        }
-      }
-    }
-    for (const t of LEVEL.trash) {
-      for (let i = 0; i < t.n; i++) {
-        const a = rng.range(0, TAU), d = Math.sqrt(rng.next()) * t.r;
-        const x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
-        const s = rng.range(0.1, 0.35);
-        const layer = rng.chance(0.5) ? L.soil : L.fabric;
-        batch.box(layer, x, s * 0.3, z, s * 0.5, s * 0.3, s * 0.5, { yaw: rng.range(0, TAU), bevel: 0.02, color: [0.5, 0.48, 0.42], grime: 0.6 });
-      }
-    }
-  }
+  /* buildPlants removed — dressing.js buildFoliage / buildTrash own plants + litter. */
 
   /* ====================================================================== */
   /* BUILD                                                                 */
@@ -949,8 +896,6 @@ export function buildCity (G, group) {
   buildTrafficLight();
   buildStreetFurniture();
   buildDecals();
-  buildTrees();
-  buildPlants();
 
   const mats = findMaterials(G);
   const stats = batch.build(group, mats);

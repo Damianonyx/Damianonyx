@@ -12,14 +12,14 @@ function dirFromAzEl(azDeg, elDeg, out){
 }
 
 export const TOD_KEYS = [
-  { t: 0.0, sunAz: 60, sunEl: 32, sunColor: lc(0xfff4e0), sunIntensity: 3.0,
+  { t: 0.0, sunAz: 60, sunEl: 26, sunColor: lc(0xffe9c8), sunIntensity: 4.2,
     moonAz: -40, moonEl: 40, moonColor: lc(0xa8c4ff), moonIntensity: 0.0,
-    lightColor: lc(0xfff4e0), lightIntensity: 3.0,
+    lightColor: lc(0xffe9c8), lightIntensity: 4.2,
     zenith: lc(0x8fb4dc), horizon: lc(0xc2d4e6), glow: lc(0xe8eef4),
     cloudLit: lc(0xffffff), cloudBelly: lc(0xb8c2cc), cover: 0.30, stars: 0.0, moon: 0.0,
     fogColor: lc(0xb9c8d8), fogDensity: 0.0018,
-    hemiSky: lc(0x9fc0e8), hemiGround: lc(0x6a6258), hemiIntensity: 1.1,
-    envIntensity: 1.0, exposure: 0.95, lampLevel: 0.0, windowLevel: 0.0 },
+    hemiSky: lc(0xb4bcc6), hemiGround: lc(0x6e6456), hemiIntensity: 0.7,
+    envIntensity: 0.75, exposure: 0.95, lampLevel: 0.0, windowLevel: 0.0 },
   { t: 0.5, sunAz: 85, sunEl: 9, sunColor: lc(0xff8a4a), sunIntensity: 2.4,
     moonAz: -40, moonEl: 40, moonColor: lc(0xa8c4ff), moonIntensity: 0.0,
     lightColor: lc(0xff8a4a), lightIntensity: 2.4,
@@ -290,6 +290,21 @@ vec3 skyColor(vec3 d){
 // street reflections are not pure sky.  One bake per time-of-day keyframe.
 export function makeEnv(renderer, state, storm, pmrem){
   const scene = new THREE.Scene();
+  /* The visible sky dome stays fully saturated, but the probe that lights every
+     PBR surface must not: a blue zenith bakes a royal-blue wash into all shade.
+     For the day key only, pull the probe colours 45 % toward their own luma so
+     the environment contributes neutral daylight while the sky keeps its hue. */
+  const envGrey = (c) => {
+    const g = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    return c.clone().lerp(new THREE.Color(g, g, g), 0.45);
+  };
+  const dayKey = Math.abs((state.t !== undefined ? state.t : 0) - TOD_KEYS[0].t) < 1e-4;
+  const eZenith = dayKey ? envGrey(state.zenith) : state.zenith.clone();
+  const eHorizon = dayKey ? envGrey(state.horizon) : state.horizon.clone();
+  const eGlow = dayKey ? envGrey(state.glow) : state.glow.clone();
+  const eCloudLit = dayKey ? envGrey(state.cloudLit) : state.cloudLit.clone();
+  const eCloudBelly = dayKey ? envGrey(state.cloudBelly) : state.cloudBelly.clone();
+  const eHemiSky = dayKey ? envGrey(state.hemiSky) : state.hemiSky.clone();
   const skyGeo = new THREE.SphereGeometry(200, 24, 12);
   const U = {
     uSkyTime: { value: 12.0 },
@@ -301,17 +316,17 @@ export function makeEnv(renderer, state, storm, pmrem){
     uMoonCol: { value: state.moonColor.clone().multiplyScalar(state.moonIntensity) },
     uLightDir: { value: state.lightDir.clone() },
     uLightCol: { value: state.lightColor.clone().multiplyScalar(state.lightIntensity) },
-    uZenith: { value: state.zenith.clone() },
-    uHorizon: { value: state.horizon.clone() },
-    uGlow: { value: state.glow.clone() },
-    uCloudLit: { value: state.cloudLit.clone() },
-    uCloudBelly: { value: state.cloudBelly.clone() },
+    uZenith: { value: eZenith },
+    uHorizon: { value: eHorizon },
+    uGlow: { value: eGlow },
+    uCloudLit: { value: eCloudLit },
+    uCloudBelly: { value: eCloudBelly },
     uCover: { value: state.cover },
     uStars: { value: state.stars },
     uMoon: { value: state.moon },
     uFogColor: { value: state.fogColor.clone() },
     uFogDensity: { value: state.fogDensity },
-    uHemiSky: { value: state.hemiSky.clone() },
+    uHemiSky: { value: eHemiSky },
     uHemiGround: { value: state.hemiGround.clone() },
     uHemiIntensity: { value: state.hemiIntensity },
     uEnvIntensity: { value: state.envIntensity },

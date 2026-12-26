@@ -13,6 +13,22 @@ const PI = Math.PI;
 const BORE = 0.040;
 const WORN = [0.72, 0.74, 0.76];
 
+// The palette in _gun.mjs is authored in sRGB.  The baker writes these
+// straight through, so they have to be converted to LINEAR here or the
+// furniture comes out two stops too bright.  Only the magazine keeps any tan:
+// everything else is near-black.
+const S2L = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+// NB: the sRGB->linear helper is `LC`, not `C` -- `C` is the _gun.mjs palette.
+const LC = (r, g, b) => [S2L(r), S2L(g), S2L(b)];
+const POLY_BLK = LC(0.13, 0.13, 0.14);   // near-black polymer furniture
+const POLY_BLK2 = LC(0.105, 0.105, 0.115);
+const POLY_BLK3 = LC(0.080, 0.080, 0.088);
+const MAG_TAN = LC(0.30, 0.27, 0.22);    // the magazine only, slightly tan
+const MAG_TAN2 = LC(0.255, 0.230, 0.185);
+const MAG_TAN3 = LC(0.200, 0.180, 0.145);
+const RUBBER_DK = LC(0.055, 0.055, 0.058);
+const SLING_DK = LC(0.115, 0.105, 0.090);
+
 // Keep the wear pass explicit at every part boundary.  In particular, bare
 // metal is brighter than the anodised substrate and becomes smoother at the
 // same time as the crevice dust becomes rougher.
@@ -37,6 +53,8 @@ export function build() {
     gripRAxis: [0, -0.955, -0.296],
     gripLAxis: [0, -0.970, 0.243],
     length: 0.810,
+    // linear-space furniture colours, for the material/LOD pass
+    polyBlack: POLY_BLK, magTan: MAG_TAN,
   };
   const sc = makeSculpt('w_rifle', sockets, extra);
 
@@ -175,22 +193,22 @@ export function build() {
     [-0.060, -0.018], [-0.055, 0.030], [-0.075, 0.052], [-0.145, 0.055],
   ];
   stk.add(S.poly(stkProfile, 0.019, 0.0016, 'x'),
-    { mat: M.POLYMER, color: C.tan, rough: 0.60, metal: 0, k: 0.0012 });
+    { mat: M.POLYMER, color: POLY_BLK, rough: 0.60, metal: 0, k: 0.0012 });
   stk.add(zcyl(0.072, 0.0165).at(0, 0.034, -0.092),
     { mat: M.GUNMETAL, color: C.anod2, rough: 0.40, metal: 0.90, k: 0.0007 });
 
   // Two through-windows make this a collapsible carbine stock, not a block.
   stk.sub(S.box(0.030, 0.013, 0.032, 0.003).at(0, 0.005, -0.115),
-    { k: 0.0007, mat: M.POLYMER, color: C.tan3, rough: 0.70, metal: 0 });
+    { k: 0.0007, mat: M.POLYMER, color: POLY_BLK3, rough: 0.70, metal: 0 });
   stk.sub(S.box(0.030, 0.008, 0.022, 0.002).at(0, -0.020, -0.090),
-    { k: 0.0006, mat: M.POLYMER, color: C.tan3, rough: 0.70, metal: 0 });
+    { k: 0.0006, mat: M.POLYMER, color: POLY_BLK3, rough: 0.70, metal: 0 });
 
   // Diagonal side struts bridge the windows and remain after the through-cuts.
   for (let s = -1; s <= 1; s += 2) {
     stk.add(S.tube([
       [s * 0.014, -0.025, -0.155], [s * 0.014, -0.010, -0.110], [s * 0.014, 0.020, -0.070],
     ], [0.0030, 0.0026, 0.0024], 0.0005),
-      { mat: M.POLYMER, color: C.tan2, rough: 0.64, metal: 0, k: 0.0006 });
+      { mat: M.POLYMER, color: POLY_BLK2, rough: 0.64, metal: 0, k: 0.0006 });
   }
 
   // Separate cheek weld with a shallow top channel.
@@ -199,19 +217,19 @@ export function build() {
     [-0.065, 0.058], [-0.075, 0.050], [-0.140, 0.052],
   ];
   stk.add(S.poly(cheekProfile, 0.016, 0.0014, 'x'),
-    { mat: M.POLYMER, color: C.tan2, rough: 0.63, metal: 0, k: 0.0010 });
+    { mat: M.POLYMER, color: POLY_BLK2, rough: 0.63, metal: 0, k: 0.0010 });
   stk.sub(S.box(0.010, 0.0020, 0.070).at(0, 0.071, -0.118),
-    { k: 0.0005, mat: M.POLYMER, color: C.tan3, rough: 0.72, metal: 0 });
+    { k: 0.0005, mat: M.POLYMER, color: POLY_BLK3, rough: 0.72, metal: 0 });
 
   // Rubber butt pad, adjustment lever and rear sling eye.
   stk.add(S.box(0.020, 0.040, 0.006).at(0, 0.005, -0.176),
-    { mat: M.RUBBER, color: C.rubber, rough: 0.85, metal: 0, k: 0.0008 });
+    { mat: M.RUBBER, color: RUBBER_DK, rough: 0.85, metal: 0, k: 0.0008 });
   for (let i = 0; i < 5; i++) {
     stk.sub(S.box(0.021, 0.0016, 0.0065).at(0, -0.015 + i * 0.012, -0.176),
       { k: 0.00035, mat: M.RUBBER, color: C.black, rough: 0.90, metal: 0 });
   }
   stk.add(S.box(0.008, 0.004, 0.018).at(0, -0.030, -0.075),
-    { mat: M.POLYMER, color: C.tan3, rough: 0.66, metal: 0, k: 0.0007 });
+    { mat: M.POLYMER, color: POLY_BLK3, rough: 0.66, metal: 0, k: 0.0007 });
   stk.add(zcyl(0.006, 0.020).at(0, 0.034, -0.055),
     { mat: M.GUNMETAL, color: C.anod3, rough: 0.46, metal: 0.84, k: 0.0006 });
   slingLoop(stk, 0, -0.022, -0.158, [0, 0, -1], 0.005);
@@ -226,14 +244,14 @@ export function build() {
     [-0.014, -0.012],
   ];
   grp.add(S.poly(gripProfile, 0.0155, 0.0020, 'x'),
-    { mat: M.POLYMER, color: C.tan, rough: 0.62, metal: 0, k: 0.0012 });
+    { mat: M.POLYMER, color: POLY_BLK, rough: 0.62, metal: 0, k: 0.0012 });
   for (let i = 0; i < 3; i++) {
     const y = -0.042 - i * 0.022;
     const z = 0.024 - i * 0.008;
     grp.sub(xcyl(0.020, 0.0042).at(0, y, z), { k: 0.0008 });
   }
   grp.add(S.box(0.010, 0.003, 0.018).at(0, -0.116, -0.026),
-    { mat: M.POLYMER, color: C.tan3, rough: 0.68, metal: 0, k: 0.0007 });
+    { mat: M.POLYMER, color: POLY_BLK3, rough: 0.68, metal: 0, k: 0.0007 });
   stipple(grp, { amp: 0.00045, scale: 700 });
   screw(grp, 0, -0.117, -0.026, [0, -1, 0], 0.0030);
   finish(grp, 31, 0.38, 0.42);
@@ -243,7 +261,7 @@ export function build() {
   curvedMag(mag, {
     z0: 0.058, z1: 0.118, yTop: -0.040, yBot: -0.200,
     curve: 0.034, curveBack: 0.026, width: 0.0115,
-    mat: M.POLYMER, color: C.tan, ribs: 4,
+    mat: M.POLYMER, color: MAG_TAN, ribs: 4,
   });
   // Small pressed witness recesses on both flanks, kept inside the curved body.
   for (let i = 0; i < 3; i++) {
@@ -251,7 +269,7 @@ export function build() {
     const z = 0.091 + i * 0.004;
     for (let s = -1; s <= 1; s += 2) {
       mag.sub(S.box(0.0012, 0.0020, 0.0040).at(s * 0.0112, y, z),
-        { k: 0.0003, mat: M.POLYMER, color: C.tan3, rough: 0.74, metal: 0 });
+        { k: 0.0003, mat: M.POLYMER, color: MAG_TAN3, rough: 0.74, metal: 0 });
     }
   }
   finish(mag, 41, 0.34, 0.46);
@@ -301,7 +319,7 @@ export function build() {
   peq.add(S.box(0.020, 0.003, 0.034).at(0, 0.084, 0.285),
     { mat: M.GUNMETAL, color: C.anod3, rough: 0.48, metal: 0.80, k: 0.0006 });
   peq.add(S.box(0.018, 0.012, 0.028).at(0, 0.096, 0.285),
-    { mat: M.POLYMER, color: C.anod, rough: 0.58, metal: 0.18, k: 0.0010 });
+    { mat: M.POLYMER, color: POLY_BLK, rough: 0.58, metal: 0.18, k: 0.0010 });
   peq.add(S.box(0.020, 0.002, 0.030).at(0, 0.103, 0.285),
     { mat: M.GUNMETAL, color: C.anod2, rough: 0.44, metal: 0.82, k: 0.0005 });
   peq.add(zcyl(0.0015, 0.0060).at(-0.0065, 0.097, 0.300),
@@ -323,7 +341,7 @@ export function build() {
     [0.268, 0.006], [0.312, 0.006], [0.336, -0.058], [0.312, -0.070], [0.276, -0.056],
   ];
   fg.add(S.poly(fgProfile, 0.014, 0.0022, 'x'),
-    { mat: M.POLYMER, color: C.tan, rough: 0.62, metal: 0, k: 0.0012 });
+    { mat: M.POLYMER, color: POLY_BLK, rough: 0.62, metal: 0, k: 0.0012 });
   fg.add(S.box(0.016, 0.006, 0.024).at(0, 0.004, 0.290),
     { mat: M.GUNMETAL, color: C.anod, rough: 0.43, metal: 0.82, k: 0.0007 });
   screw(fg, 0.016, 0.004, 0.290, [1, 0, 0], 0.0024);
@@ -358,7 +376,7 @@ export function build() {
     ]);
   }
   sl.add(S.strap(slingPts, 0.009, 0.0012, [1, 0, 0]),
-    { mat: M.CLOTH, color: C.tan2, rough: 0.92, metal: 0, k: 0.0008 });
+    { mat: M.CLOTH, color: SLING_DK, rough: 0.92, metal: 0, k: 0.0008 });
   finish(sl, 81, 0.22, 0.55);
 
   return sc;
