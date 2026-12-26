@@ -163,9 +163,10 @@ class Rain {
     const u = this.uniforms;
     u.uTime.value = G.time;
     u.uCamPos.value.copy(G.camera.position);
-    const storm = G.gfx && G.gfx.storm !== undefined ? G.gfx.storm : 1;
+    const storm = G.gfx && G.gfx.storm !== undefined ? G.gfx.storm : 0;
     const wet = G.gfx && G.gfx.wet !== undefined ? G.gfx.wet : 1;
-    u.uIntensity.value = clamp(wet * (0.55 + 0.45 * storm), 0, 1);
+    const rainAmt = (G.gfx && G.gfx.rain !== undefined) ? G.gfx.rain : clamp(wet * (0.55 + 0.45 * storm), 0, 1);
+    u.uIntensity.value = clamp(rainAmt, 0, 1);
     u.uWind.value = 1.0 + storm * 1.6;
     /* interior boxes */
     const lvl = G.level;
@@ -311,15 +312,16 @@ export class Weather {
     const G = this.G;
     this.rain.update(dt, G);
     this.mist.update(dt, G);
-    const storm = G.gfx && G.gfx.storm !== undefined ? G.gfx.storm : 1;
+    const storm = G.gfx && G.gfx.storm !== undefined ? G.gfx.storm : 0;
     const wet = G.gfx && G.gfx.wet !== undefined ? G.gfx.wet : 1;
+    const rainAmt = (G.gfx && G.gfx.rain !== undefined) ? G.gfx.rain : clamp(wet * (0.55 + 0.45 * storm), 0, 1);
     const cam = G.camera.position;
     const r = this.rng;
     const p = G.fx ? G.fx._p : null;
 
     /* rain splash crowns near the camera */
-    if (G.fx && wet > 0.05) {
-      this.splashAcc += dt * 60 * wet;
+    if (G.fx && rainAmt > 0.02) {
+      this.splashAcc += dt * 60 * rainAmt;
       let n = this.splashAcc | 0;
       this.splashAcc -= n;
       n = Math.min(n, 8);

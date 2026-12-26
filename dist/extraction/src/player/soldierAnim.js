@@ -110,7 +110,7 @@ class QuatSpring {
     p[0].to(this.target.x, dt); p[1].to(this.target.y, dt); p[2].to(this.target.z, dt); p[3].to(this.target.w, dt);
     this.value.set(p[0].value, p[1].value, p[2].value, p[3].value);
     const l = this.value.length();
-    if (!isFinite(l) || l < 1e-8) this.value.identity(); else this.value.multiplyScalar(1 / l);
+    if (!isFinite(l) || l < 1e-8) this.value.identity(); else this.value.normalize();
     return this.value;
   }
 }
@@ -223,9 +223,8 @@ export class SoldierAnim {
 
   _makeWeaponMaterial() {
     const surf = this.G.gfx && this.G.gfx.surface;
-    if (surf) {
-      if (typeof surf.weapon === 'function') return surf.weapon({ skinned: false, kind: 'weapon' });
-      if (typeof surf.gun === 'function') return surf.gun({ skinned: false });
+    if (surf && typeof surf.get === 'function') {
+      try { return surf.get({ skinned: false }); } catch (e) { /* fall through */ }
     }
     return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.42 });
   }
@@ -438,7 +437,7 @@ export class SoldierAnim {
     rig.hipsPos.set(bind.x + lateral, bind.y - drop + bob + this.groundComp - this.landSpring.value * 0.1, bind.z + move * 0.015 + this.climbK * 0.025);
     const hipYaw = this.hipYawTarget + num(p.torsoTwist, 0) * 0.06;
     const hipRoll = (this.gait === 'stand' ? (weight - 0.5) * 2 : Math.sin(this.phase) * 3 * move) * D2R;
-    rig.q.hips.copy(lookQuat(hipYaw, -lean * 0.18, hipRoll));
+    rig.q.hips.copy(lookQuat(hipYaw, -lean * 0.18, hipRoll, _q3));
     const torsoYaw = clamp(num(p.torsoTwist, 0), -80 * D2R, 80 * D2R);
     const aimW = clamp(this.poseW.aim + this.poseW.hip + this.poseW.reload * 0.7 + this.poseW.switch * 0.5, 0, 1);
     const pitch = num(p.aimPitch, 0) * aimW;
@@ -446,16 +445,16 @@ export class SoldierAnim {
     this._breath = breath;
     const chestPitch = -lean * 0.72 + pitch * 0.78 + (breath - 0.5) * 1 * D2R;
     this._chestPitch = chestPitch;
-    rig.q.spine.copy(lookQuat(torsoYaw * 0.35 - hipYaw * 0.35, -lean * 0.42 + pitch * 0.32, -hipRoll * 0.25));
-    rig.q.chest.copy(lookQuat(torsoYaw - hipYaw * 0.08, chestPitch, -hipRoll * 0.15));
+    rig.q.spine.copy(lookQuat(torsoYaw * 0.35 - hipYaw * 0.35, -lean * 0.42 + pitch * 0.32, -hipRoll * 0.25, _q3));
+    rig.q.chest.copy(lookQuat(torsoYaw - hipYaw * 0.08, chestPitch, -hipRoll * 0.15, _q3));
     const headYawTotal = clamp(angDiff(p.yaw, p.aimYaw), -65 * D2R, 65 * D2R);
     const resYaw = clamp(headYawTotal - torsoYaw, -65 * D2R, 65 * D2R);
     const lookPitch = num(p.aimPitch, 0) * (0.35 + 0.65 * aimW);
     const resPitch = clamp(lookPitch - chestPitch, -65 * D2R, 65 * D2R);
     const headRoll = -12 * D2R * this.poseW.aim + Math.sin(this.phase) * 1 * D2R * move + num(p.flinch, 0) * 0.04;
     this._headRoll = headRoll;
-    rig.q.neck.copy(lookQuat(torsoYaw + resYaw * 0.4, chestPitch + resPitch * 0.4, headRoll * 0.35));
-    rig.q.head.copy(lookQuat(torsoYaw + resYaw, chestPitch + resPitch, headRoll));
+    rig.q.neck.copy(lookQuat(torsoYaw + resYaw * 0.4, chestPitch + resPitch * 0.4, headRoll * 0.35, _q3));
+    rig.q.head.copy(lookQuat(torsoYaw + resYaw, chestPitch + resPitch, headRoll, _q3));
     const jawOpen = 0.025 + 0.035 * move + 0.06 * num(p.hurt, 0);
     _q1.setFromAxisAngle(_axisX, jawOpen);
     rig.q.jaw.copy(rig.q.head).multiply(_q1);
@@ -551,7 +550,7 @@ export class SoldierAnim {
       let footYaw = Math.atan2(dir.x, dir.z) + side * 5 * D2R;
       if (this.standK > 0.5) footYaw = lerp(footYaw, side * 5 * D2R, this.standK);
       const footRoll = Math.sin(this.phase + i * Math.PI) * 1.5 * D2R * this.moveFactor;
-      this.footQuat[i].copy(lookQuat(footYaw, -pitch, footRoll));
+      this.footQuat[i].copy(lookQuat(footYaw, -pitch, footRoll, _q3));
       this.footPitch[i] = pitch;
       const pole = _v1.set(side * 0.08, 0, 1);
       if (swing > 0) pole.y = 0.16 * swing;

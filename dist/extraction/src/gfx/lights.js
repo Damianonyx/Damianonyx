@@ -15,6 +15,7 @@ export class LightPool {
     this._fogPool.count = 0;
     this._seed = 1;
     this._time = 0;
+    this.level = 1;
     for (let i = 0; i < this.n; i++){
       const l = new THREE.PointLight(0xffffff, 0, 1, 2);
       l.castShadow = false;
@@ -36,6 +37,7 @@ export class LightPool {
       radius: o.radius !== undefined ? o.radius : 8,
       flicker: o.flicker !== undefined ? o.flicker : 0,
       fog: o.fog !== undefined ? o.fog : 1,
+      fixed: o.fixed !== undefined ? o.fixed : false,
       on: true,
       seed,
       level: 0,
@@ -102,7 +104,8 @@ export class LightPool {
       if (L.flicker > 0) fl = this._flicker(L.seed, time, L.flicker);
       let lifeMul = 1.0;
       if (L.maxLife > 0) lifeMul = Math.min(1, L.life / (L.maxLife * 0.5));
-      L.score = L.intensity * fall * fl * lifeMul;
+      const mul = L.fixed ? 1.0 : this.level;
+      L.score = L.intensity * fall * fl * lifeMul * mul;
     }
     if (dead) this.lights = list.filter(L => !L.dead);
     for (let i = 0; i < this.lights.length; i++){
@@ -128,10 +131,11 @@ export class LightPool {
       if (L.flicker > 0) fl = this._flicker(L.seed, time, L.flicker);
       let lifeMul = 1.0;
       if (L.maxLife > 0) lifeMul = Math.min(1, L.life / (L.maxLife * 0.5));
+      const mul = L.fixed ? 1.0 : this.level;
       slot.visible = true;
       slot.position.set(L.x, L.y, L.z);
       slot.color.copy(L.color);
-      slot.intensity = L.intensity * L.level * fl * lifeMul;
+      slot.intensity = L.intensity * L.level * fl * lifeMul * mul;
       slot.distance = L.radius;
       slot.decay = 2;
     }
@@ -147,7 +151,10 @@ export class LightPool {
       if (L.dead || !L.on || L.fog <= 0 || L.level <= 0.01) continue;
       idx.push(i);
     }
-    idx.sort((a, b) => (list[b].intensity * list[b].fog * list[b].level) - (list[a].intensity * list[a].fog * list[a].level));
+    idx.sort((a, b) => {
+      const ma = list[a].fixed ? 1 : this.level, mb = list[b].fixed ? 1 : this.level;
+      return (list[b].intensity * list[b].fog * list[b].level * mb) - (list[a].intensity * list[a].fog * list[a].level * ma);
+    });
     const cnt = Math.min(max, idx.length, pool.length);
     for (let k = 0; k < cnt; k++){
       const L = list[idx[k]];
@@ -155,7 +162,8 @@ export class LightPool {
       o.x = L.x; o.y = L.y; o.z = L.z; o.r = L.radius;
       let fl = 1.0;
       if (L.flicker > 0) fl = this._flicker(L.seed, this._time, L.flicker);
-      const kk = L.intensity * L.level * fl;
+      const mul = L.fixed ? 1.0 : this.level;
+      const kk = L.intensity * L.level * fl * mul;
       o.cr = L.color.r * kk; o.cg = L.color.g * kk; o.cb = L.color.b * kk;
     }
     pool.count = cnt;

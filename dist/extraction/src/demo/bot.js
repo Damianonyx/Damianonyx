@@ -1160,7 +1160,7 @@ export class Bot {
     const G = this.G;
     this._setStatus('autoplay');
     let guard = 0;
-    while (G.state === 'play' && guard++ < 12000) {
+    while (G.state === 'play' && guard++ < 60000) {
       const m = G.mission;
       if (!m) { yield* this.idle(1); continue; }
       const stage = m.stage;
@@ -1308,6 +1308,11 @@ export class Bot {
       if (d * d < bd) { bd = d * d; best = e; }
     }
     if (best) yield* this.use(best, { hold: 0.3, timeout: 2.5, fight: true });
+  }
+
+  startAutoplay() {
+    this.script(this.autoplay);
+    return this;
   }
 
   dispose() {

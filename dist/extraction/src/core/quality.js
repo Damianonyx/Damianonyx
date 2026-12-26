@@ -95,6 +95,17 @@ export function pickQuality(opts) {
   const p = PRESETS[name];
   const out = {};
   for (const k in p) out[k] = p[k];
+  // URL overrides used by the recorder / end-to-end tests:
+  //   ?tex=128  tiny procedural textures for fast headless boot
+  //   ?scale=1  fixed resolution scale
+  if (opts.tex != null) {
+    const t = parseInt(opts.tex, 10);
+    if (t > 0) { out.textureSize = t; out.detailSize = t; }
+  }
+  if (opts.scale != null) {
+    const s = parseFloat(opts.scale);
+    if (s > 0) out.scale = s;
+  }
   return out;
 }
 

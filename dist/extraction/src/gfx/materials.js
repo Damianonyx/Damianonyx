@@ -28,6 +28,9 @@ float wxFbm2(vec2 p){
   for (int i = 0; i < 3; i++){ s += a * wxNoise2(p); p = p * 2.03 + 17.17; a *= 0.5; }
   return s;
 }
+vec3 wxToLinear(vec3 c){
+  return mix(pow(c * 0.9478672986 + vec3(0.0521327014), vec3(2.4)), c * 0.0773993808, vec3(lessThanEqual(c, vec3(0.04045))));
+}
 `;
 
 // Interior boxes: uBoxA = (cx,cy,cz,hx)  uBoxB = (hy,hz,openX,openZ)
@@ -71,6 +74,17 @@ float interiorMul(vec3 wp){
   }
   return mul;
 }
+
+bool insideInterior(vec3 wp){
+  for (int i = 0; i < 16; i++){
+    if (i >= uBoxCount) break;
+    vec3 c = uBoxA[i].xyz;
+    vec3 h = vec3(uBoxA[i].w, uBoxB[i].x, uBoxB[i].y);
+    vec3 d = h - abs(wp - c);
+    if (min(min(d.x, d.y), d.z) > 0.0) return true;
+  }
+  return false;
+}
 `;
 
 // Wetness. Requires NOISE_GLSL + INTERIOR_GLSL first.
@@ -102,6 +116,9 @@ export function getSharedUniforms(gfx) {
   def('uSunView', new THREE.Vector3(0, 1, 0));
   def('uSunColor', new THREE.Vector3(1, 0.8, 0.6));
   def('uFlash', 0);
+  def('uLampLevel', 0);
+  def('uWindowLevel', 0);
+  def('uSkyReflect', new THREE.Vector3(0.5, 0.6, 0.7));
   return S;
 }
 
@@ -164,6 +181,7 @@ export class WorldMaterials {
       shader.uniforms.uSizes = { value: T.sizes };
       shader.uniforms.uLayerCount = { value: T.count };
       shader.uniforms.uBump = { value: 1.0 };
+      shader.uniforms.uDetailRes = { value: 512.0 };
       shader.uniforms.uTime = S.uTime;
       shader.uniforms.uWet = S.uWet;
       shader.uniforms.uBoxA = S.uBoxA;
@@ -218,6 +236,7 @@ export class WorldMaterials {
           uniform float uSizes[32];
           uniform int uLayerCount;
           uniform float uBump;
+          uniform float uDetailRes;
           varying vec3 vWPos;
           varying vec3 vWNrm;
           varying vec2 vUvW;
@@ -230,13 +249,25 @@ export class WorldMaterials {
           float wxTile = max(uSizes[wxLayer], 0.001);
           vec2 wxMuv = vUvW / wxTile;
 
+          // derivatives outside any branch so the LOD / mips are well defined
+          vec2 wxMuvDx = dFdx(wxMuv);
+          vec2 wxMuvDy = dFdy(wxMuv);
           vec4 wxA0 = texture(uAlbedo, vec3(wxMuv, wxLf));
-          vec3 wxAlb = sRGBToLinear(wxA0.rgb);
-          vec4 wxD0 = texture(uDetail, vec3(wxMuv, wxLf));
+          vec3 wxAlb = wxToLinear(wxA0.rgb);
+          /* baked albedos average 0.03..0.15 linear, far too dark for a sunlit
+             street: lift before the vertex tint, clamped so nothing blows out */
+          wxAlb = min(wxAlb * 1.7, vec3(0.85));
+          // GLSL ES 3.00 has no textureGrad for sampler2DArray: derive the LOD by hand.
+          float wxLodW = log2(max(max(length(wxMuvDx), length(wxMuvDy)) * uDetailRes, 1.0));
+          vec4 wxD0 = textureLod(uDetail, vec3(wxMuv, wxLf), wxLodW);
           float wxHeight = wxD0.r;
           float wxRoughMod = wxD0.g;
           float wxDetailAO = wxD0.b;
           float wxDetailAlb = wxD0.a;
+
+          // pixel footprint in detail texels; fade sub-pixel bump to stop sparkle
+          float wxFoot = length(vec2(length(wxMuvDx), length(wxMuvDy))) * uDetailRes;
+          float wxBumpFade = 1.0 - smoothstep(0.75, 2.5, wxFoot);
 
           // low-frequency tone breakup: rotated uv at 0.27x
           vec2 wxRot = vec2(0.8910, 0.4540);
@@ -251,7 +282,7 @@ export class WorldMaterials {
           wxAlb *= mix(vec3(0.82, 0.86, 0.92), vec3(1.06, 1.0, 0.94), wxMacro);
 
           // vertex tint (sRGB) + grime
-          vec3 wxTint = sRGBToLinear(vColW.rgb);
+          vec3 wxTint = wxToLinear(vColW.rgb);
           float wxGrimeV = clamp(1.0 - vColW.a, 0.0, 1.0);
           wxAlb *= wxTint;
           wxAlb *= 0.6 + 0.8 * wxDetailAlb;
@@ -306,12 +337,13 @@ export class WorldMaterials {
         `)
         .replace('#include <color_fragment>', '')
         .replace('#include <roughnessmap_fragment>', `
-          float roughness = clamp(0.85 + (wxRoughMod - 0.5) * 0.5, 0.05, 1.0);
-          roughness = mix(roughness, 0.12, wxWet);
-          roughness = mix(roughness, 0.03, wxPud);
+          float roughnessFactor = clamp(0.85 + (wxRoughMod - 0.5) * 0.5, 0.05, 1.0);
+          roughnessFactor = clamp(roughnessFactor + (1.0 - wxBumpFade) * 0.18, 0.05, 1.0);
+          roughnessFactor = mix(roughnessFactor, 0.12, wxWet);
+          roughnessFactor = mix(roughnessFactor, 0.03, wxPud);
         `)
         .replace('#include <metalnessmap_fragment>', `
-          float metalness = 0.0;
+          float metalnessFactor = 0.0;
         `)
         .replace('#include <normal_fragment_begin>', `
           float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
@@ -335,9 +367,17 @@ export class WorldMaterials {
           float wxHx = dFdx(wxHeight) * wxSgn;
           float wxHy = dFdy(wxHeight) * wxSgn;
           vec3 wxGrad = wxT * wxHx + wxB * wxHy;
-          vec3 wxPert = normalize(wxN - wxGrad * uBump * 2.0);
+          float wxGl = length(wxGrad);
+          wxGrad *= min(1.0, 1.5 / max(wxGl, 1e-5));
+          vec3 wxPert = normalize(wxN - wxGrad * uBump * 2.0 * wxBumpFade);
           normal = normalize((viewMatrix * vec4(wxPert, 0.0)).xyz) * faceDirection;
           nonPerturbedNormal = normalize((viewMatrix * vec4(wxN, 0.0)).xyz) * faceDirection;
+          // geometric specular AA (Tokuyoshi / Kaplanyan)
+          vec3 wxNdX = dFdx(normal);
+          vec3 wxNdY = dFdy(normal);
+          float wxVar = dot(wxNdX, wxNdX) + dot(wxNdY, wxNdY);
+          float wxR2 = roughnessFactor * roughnessFactor + min(2.0 * wxVar, 0.18);
+          roughnessFactor = clamp(sqrt(wxR2), 0.03, 1.0);
         `)
         .replace('#include <aomap_fragment>', `
           float wxAO = clamp(wxDetailAO, 0.0, 1.0);
@@ -353,7 +393,7 @@ export class WorldMaterials {
           reflectedLight.indirectSpecular *= wxIMul;
         `);
     };
-    mat.customProgramCacheKey = () => 'wx-world-v1';
+    mat.customProgramCacheKey = () => 'wx-world-v2';
     return this._track(mat);
   }
 
@@ -369,6 +409,8 @@ export class WorldMaterials {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = S.uTime;
       shader.uniforms.uKind = { value: ki };
+      shader.uniforms.uWindowLevel = S.uWindowLevel;
+      shader.uniforms.uSkyReflect = S.uSkyReflect;
 
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `
@@ -405,6 +447,8 @@ export class WorldMaterials {
           ${NOISE_GLSL}
           uniform float uTime;
           uniform float uKind;
+          uniform float uWindowLevel;
+          uniform vec3 uSkyReflect;
           varying vec3 vWPos;
           varying vec3 vWNrm;
           varying vec2 vUvW;
@@ -497,7 +541,7 @@ export class WorldMaterials {
 
           float wxSeed = vSeed;
           float wxRoomId = floor(wxSeed * 14.0);
-          float wxLit = (wxRoomId < 0.5) ? 1.0 : 0.0;
+          float wxLit = (wxRoomId < 0.5) ? uWindowLevel : 0.0;
           float wxFlick = 1.0;
           if (wxLit > 0.5) {
             float wxPh = wxSeed * 100.0;
@@ -533,13 +577,15 @@ export class WorldMaterials {
           wxCol += wxCrack * 0.25;
           wxCol = mix(wxCol, wxRoom * 0.6, wxHole);
           wxCol *= vec3(0.9, 0.95, 1.0);
+          float wxFresW = pow(1.0 - abs(dot(normalize(vWNrm), normalize(cameraPosition - vWPos))), 3.0);
+          wxCol += uSkyReflect * wxFresW * (1.0 - wxLit) * 0.85;
 
           diffuseColor.rgb = wxCol;
           diffuseColor.a = 1.0;
         `)
         .replace('#include <color_fragment>', '')
-        .replace('#include <roughnessmap_fragment>', `float roughness = 0.08;`)
-        .replace('#include <metalnessmap_fragment>', `float metalness = 0.0;`)
+        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = 0.08;`)
+        .replace('#include <metalnessmap_fragment>', `float metalnessFactor = 0.0;`)
         .replace('#include <normal_fragment_begin>', `
           float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
           vec3 normal = normalize((viewMatrix * vec4(vWNrm, 0.0)).xyz) * faceDirection;
@@ -566,6 +612,9 @@ export class WorldMaterials {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = S.uTime;
       shader.uniforms.uWet = S.uWet;
+      shader.uniforms.uBoxA = S.uBoxA;
+      shader.uniforms.uBoxB = S.uBoxB;
+      shader.uniforms.uBoxCount = S.uBoxCount;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `
           #include <common>
@@ -590,6 +639,7 @@ export class WorldMaterials {
         .replace('#include <common>', `
           #include <common>
           ${NOISE_GLSL}
+          ${INTERIOR_GLSL}
           ${WET_GLSL}
           varying vec3 vWPos;
           varying vec3 vWNrm;
@@ -605,8 +655,8 @@ export class WorldMaterials {
           diffuseColor.rgb = vec3(0.85, 0.9, 0.95) * (1.0 - wxDirt * 0.3);
         `)
         .replace('#include <color_fragment>', '')
-        .replace('#include <roughnessmap_fragment>', `float roughness = 0.08;`)
-        .replace('#include <metalnessmap_fragment>', `float metalness = 0.0;`)
+        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = 0.08;`)
+        .replace('#include <metalnessmap_fragment>', `float metalnessFactor = 0.0;`)
         .replace('#include <normal_fragment_begin>', `
           float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
           vec3 normal = normalize((viewMatrix * vec4(vWNrm, 0.0)).xyz) * faceDirection;
@@ -631,6 +681,15 @@ export class WorldMaterials {
       mat.emissive = new THREE.Color(color);
       mat.emissiveMap = atlas;
       mat.emissiveIntensity = 2.0;
+      const S = this.S;
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uLampLevel = S.uLampLevel;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float uLampLevel;')
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          totalEmissiveRadiance *= (0.08 + 0.92 * uLampLevel);
+        `);
+      };
     }
     mat.customProgramCacheKey = () => (glow ? 'wx-signGlow-v1' : 'wx-sign-v1');
     return this._track(mat);
@@ -649,6 +708,9 @@ export class WorldMaterials {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uWet = S.uWet;
       shader.uniforms.uTime = S.uTime;
+      shader.uniforms.uBoxA = S.uBoxA;
+      shader.uniforms.uBoxB = S.uBoxB;
+      shader.uniforms.uBoxCount = S.uBoxCount;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\nvarying vec3 vWPos;\nvarying vec3 vWNrm;\n`)
         .replace('#include <worldpos_vertex>', `
@@ -669,6 +731,7 @@ export class WorldMaterials {
         .replace('#include <common>', `
           #include <common>
           ${NOISE_GLSL}
+          ${INTERIOR_GLSL}
           ${WET_GLSL}
           varying vec3 vWPos;
           varying vec3 vWNrm;
@@ -682,7 +745,7 @@ export class WorldMaterials {
           diffuseColor.rgb *= mix(1.0, 0.55, wxWet);
         `)
         .replace('#include <roughnessmap_fragment>', `
-          float roughness = mix(0.6, 0.1, wxWet);
+          float roughnessFactor = mix(0.6, 0.1, wxWet);
         `);
     };
     mat.customProgramCacheKey = () => 'wx-tarmark-v1';
@@ -747,8 +810,8 @@ export class WorldMaterials {
           float wxBack = pow(max(dot(-wxVv, normalize(uSunView)), 0.0), 2.0);
           diffuseColor.rgb += diffuseColor.rgb * wxBack * 0.35;
         `)
-        .replace('#include <roughnessmap_fragment>', `float roughness = 0.85;`)
-        .replace('#include <metalnessmap_fragment>', `float metalness = 0.0;`);
+        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = 0.85;`)
+        .replace('#include <metalnessmap_fragment>', `float metalnessFactor = 0.0;`);
     };
     mat.customProgramCacheKey = () => 'wx-foliage-v1';
     return this._track(mat);
@@ -866,8 +929,8 @@ export class WorldMaterials {
           diffuseColor.rgb = vec3(0.55, 0.58, 0.62);
         `)
         .replace('#include <color_fragment>', '')
-        .replace('#include <roughnessmap_fragment>', `float roughness = 0.45;`)
-        .replace('#include <metalnessmap_fragment>', `float metalness = 0.85;`);
+        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = 0.45;`)
+        .replace('#include <metalnessmap_fragment>', `float metalnessFactor = 0.85;`);
     };
     mat.customProgramCacheKey = () => 'wx-chain-v1';
     return this._track(mat);
@@ -875,11 +938,20 @@ export class WorldMaterials {
 
   // ------------------------------------------------------ lampGlow ------
   _makeLampGlow(color, strength) {
+    const S = this.S;
     const mat = new THREE.MeshStandardMaterial({
       color: 0x000000, emissive: new THREE.Color(color), emissiveIntensity: strength,
       roughness: 0.5, metalness: 0.0,
     });
     mat.name = 'wx-lampGlow';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uLampLevel = S.uLampLevel;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uLampLevel;')
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          totalEmissiveRadiance *= (0.08 + 0.92 * uLampLevel);
+        `);
+    };
     mat.customProgramCacheKey = () => 'wx-lampGlow-v1';
     return this._track(mat);
   }

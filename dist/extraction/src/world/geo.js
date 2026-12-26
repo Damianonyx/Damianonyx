@@ -20,10 +20,15 @@ const vlen = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
 const vnorm = (a) => { const l = vlen(a); return l < 1e-9 ? [0, 0, 1] : [a[0] / l, a[1] / l, a[2] / l]; };
 function uvAxes (n) { let u = vcross(n, UP); if (vlen(u) < 1e-4) u = [1, 0, 0]; u = vnorm(u); return [u, vnorm(vcross(u, n))]; }
 function colOf (c) {
+  /* Always returns LINEAR-FLOAT components in 0..1. Every emitter (box, cyl,
+     prism, quad, poly, sweep, geom, sign) hands those floats to _vert, which is
+     the single place that quantises them into the normalized Uint8 attribute. */
   if (c == null) return [1, 1, 1];
   if (typeof c === 'number') return [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
   return c;
 }
+/* float 0..1 -> byte. Called once per channel, from VBuf.vert only. */
+const toByte = (x) => (x <= 0 ? 0 : x >= 1 ? 255 : (x * 255 + 0.5) | 0);
 
 /* ------------------------------------------------------------------ VBuf -- */
 class VBuf {
@@ -54,7 +59,9 @@ class VBuf {
     this.p[i * 3] = px; this.p[i * 3 + 1] = py; this.p[i * 3 + 2] = pz;
     this.nr[i * 3] = nx; this.nr[i * 3 + 1] = ny; this.nr[i * 3 + 2] = nz;
     this.u[i * 2] = uu; this.u[i * 2 + 1] = vv;
-    this.c[i * 4] = r; this.c[i * 4 + 1] = g; this.c[i * 4 + 2] = b; this.c[i * 4 + 3] = a;
+    /* r,g,b arrive as 0..1 floats (colOf) and a as 0..1 (clamp01(1-grime));
+       the attribute is read normalized, so quantise exactly once, here. */
+    this.c[i * 4] = toByte(r); this.c[i * 4 + 1] = toByte(g); this.c[i * 4 + 2] = toByte(b); this.c[i * 4 + 3] = toByte(a);
     this.l[i] = layer;
     return i;
   }
@@ -246,9 +253,14 @@ export class GeoBatch {
   /* ------------------------------------------------------------ quad ---- */
   quad (layer, a, b, c, d, o) {
     o = o || {};
-    const n = vnorm(vcross(vsub(b, a), vsub(c, a)));
+    /* o.n = desired world-space normal: force the winding to face it so callers
+       that pass clockwise points still produce outward-facing geometry. */
+    const n = o.n ? vnorm(o.n) : vnorm(vcross(vsub(b, a), vsub(c, a)));
     const buf = this._b(layer, (a[0] + c[0]) * 0.5, (a[2] + c[2]) * 0.5);
-    this._quad(buf, [a, b, c, d], n, colOf(o.color), o.grime || 0, layer, o.uvRot || 0);
+    const col = colOf(o.color), grime = o.grime || 0, uvRot = o.uvRot || 0;
+    this._quad(buf, [a, b, c, d], n, col, grime, layer, uvRot);
+    /* twoSided: emit the reversed winding too (thin cloth / posters / cards) */
+    if (o.twoSided) this._quad(buf, [a, b, c, d], [-n[0], -n[1], -n[2]], col, grime, layer, uvRot);
   }
 
   /* ------------------------------------------------------------ poly ---- */
@@ -263,7 +275,13 @@ export class GeoBatch {
       ny += (p[2] - q[2]) * (p[0] + q[0]);
       nz += (p[0] - q[0]) * (p[1] + q[1]);
     }
-    const nrm = vnorm([nx, ny, nz]);
+    let nrm = vnorm([nx, ny, nz]);
+    if (o.n) {
+      /* desired normal: reverse the outline when its derived normal opposes it */
+      const dn = vnorm(o.n);
+      if (vdot(nrm, dn) < 0) points = points.slice().reverse();
+      nrm = dn;
+    }
     const buf = this._b(layer, points[0][0], points[0][2]);
     const col = colOf(o.color), grime = o.grime || 0, uvRot = o.uvRot || 0;
     for (let i = 1; i < n - 1; i++) {

@@ -145,7 +145,7 @@ export function buildInteriors (G, batch, group) {
         const layer = f.mat === 'tile' ? 'floor_vinyl' : 'concrete';
         batch.quad(layer,
             [f.x0, y, f.z1], [f.x1, y, f.z1], [f.x1, y, f.z0], [f.x0, y, f.z0],
-            { color: [1, 1, 1] });
+            { color: [1, 1, 1], n: [0, 1, 0] });
     }
 
     /* furniture */

@@ -18,7 +18,8 @@ const PICKUP_DEFS = {
 function modelMaterial(G, model) {
   const gfx = G.gfx;
   if (!gfx || !gfx.surface) return null;
-  return gfx.surface.materialFor(model);
+  if (typeof gfx.surface.get !== 'function') return null;
+  return gfx.surface.get({ skinned: false });
 }
 
 export class Pickups {

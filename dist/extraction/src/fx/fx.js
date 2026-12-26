@@ -505,6 +505,9 @@ export class Fx {
     this._v2 = new THREE.Vector3();
     this._c = new THREE.Color();
     this._land = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0, kind: 0, size: 0, r: 0, g: 0, b: 0 };
+    // ParticleSystem.update() receives this as a bare function, so it must be
+    // bound once here — otherwise `this` is undefined inside the callback.
+    this._onLand = this._onLand.bind(this);
 
     /* debris pools */
     const shellGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.045, 6, 1);
@@ -529,6 +532,7 @@ export class Fx {
       wood: 0x6b4a2a, concrete: 0x6b6459, metal: 0x8a8f96, flesh: 0x5a1414, glass: 0x9fb6c4, dirt: 0x4a3f30
     };
     this._chunkMat = chunkMat;
+    this._fxLights = [];
   }
 
   /* ---------------- helpers ---------------- */
@@ -537,13 +541,14 @@ export class Fx {
   _light(x, y, z, color, intensity, radius, life) {
     const L = this.G.gfx && this.G.gfx.lights;
     if (!L) return null;
-    if (L.flash) { try { return L.flash(x, y, z, color, intensity, radius, life); } catch (e) { /* noop */ } }
-    if (L.add) {
-      const h = L.add({ x, y, z, color, intensity, radius, flicker: 0 });
+    let h = null;
+    if (L.flash) { try { h = L.flash(x, y, z, color, intensity, radius, life); } catch (e) { h = null; } }
+    if (!h && L.add) {
+      h = L.add({ x, y, z, color, intensity, radius, flicker: 0 });
       if (h) { this.timers.push({ t: life || 0.1, fn: () => h.remove && h.remove() }); }
-      return h;
     }
-    return null;
+    if (h) this._fxLights.push(h);
+    return h;
   }
 
   _after(t, fn) { this.timers.push({ t, fn }); }
@@ -671,7 +676,7 @@ export class Fx {
         p.frame = FR.shard; p.alpha = 1; p.aIn = 0.01; p.aOut = 0.6;
         p.soft = 0.2; p.stretch = 0.6; p.rot = r.range(0, TAU); p.rotV = (r.next() - 0.5) * 20;
         p.fire = 0; p.turb = 0;
-        this.smoke.spawn(p);
+        this.smokeSys.spawn(p);
       }
     };
 
@@ -1043,7 +1048,7 @@ export class Fx {
       p.frame = FR.shard; p.alpha = 0.9; p.aIn = 0.0; p.aOut = 0.8;
       p.soft = 0.2; p.stretch = 0.8; p.rot = r.range(0, TAU); p.rotV = (r.next() - 0.5) * 20;
       p.fire = 0; p.turb = 0;
-      this.smoke.spawn(p);
+      this.smokeSys.spawn(p);
     }
   }
 
@@ -1189,6 +1194,7 @@ export class Fx {
       this.decals.add('acid', L.x, L.y, L.z, 0, 1, 0, clamp(L.size * 5, 0.1, 0.4), {
         frame: DF.acid, alpha: 0.8, rough: 0.3, grow: 0.8
       });
+      // smoke(x, y, z, size, life, rise) — signature verified on this class
       this.smoke(L.x, L.y + 0.05, L.z, 0.3, 0.8, 0.6);
     } else if (L.kind === KIND.SPARK) {
       /* tiny hot spot */
@@ -1226,6 +1232,80 @@ export class Fx {
         this.timers.pop();
         n--; i--;
       }
+    }
+  }
+
+  clear() {
+    const clearParticles = (sys) => {
+      if (!sys) return;
+      if (typeof sys.clear === 'function') { try { sys.clear(); return; } catch (e) { /* fall through */ } }
+      if (Array.isArray(sys.items)) {
+        for (let i = 0; i < sys.items.length; i++) {
+          const it = sys.items[i];
+          if (it) it.alive = false;
+        }
+      }
+      if (typeof sys.count === 'number') sys.count = 0;
+      if (typeof sys.cursor === 'number') sys.cursor = 0;
+      if (sys.mesh && sys.mesh.isInstancedMesh) {
+        const m = new THREE.Matrix4().makeScale(0, 0, 0);
+        for (let i = 0; i < sys.mesh.count; i++) sys.mesh.setMatrixAt(i, m);
+        sys.mesh.instanceMatrix.needsUpdate = true;
+      }
+    };
+    clearParticles(this.smokeSys);
+    clearParticles(this.glow);
+
+    if (this.decals) {
+      const d = this.decals;
+      for (let i = 0; i < d.cap; i++) {
+        const it = d.items[i];
+        if (it && it.alive) {
+          it.alive = false;
+          d._m.makeScale(0, 0, 0);
+          d.mesh.setMatrixAt(i, d._m);
+          d.aAlpha.array[i] = 0;
+        }
+      }
+      d.count = 0;
+      d.cursor = 0;
+      d.mesh.instanceMatrix.needsUpdate = true;
+      d.aAlpha.needsUpdate = true;
+    }
+
+    if (this.fires) {
+      for (let i = 0; i < this.fires.length; i++) {
+        const h = this.fires[i];
+        if (h && typeof h.remove === 'function') { try { h.remove(); } catch (e) { /* noop */ } }
+      }
+      this.fires.length = 0;
+    }
+
+    const clearDebris = (sys) => {
+      if (!sys) return;
+      for (let i = 0; i < sys.cap; i++) {
+        const it = sys.items[i];
+        if (it && it.alive) {
+          it.alive = false;
+          sys.mesh.setMatrixAt(i, sys._zero);
+        }
+      }
+      sys.count = 0;
+      sys.cursor = 0;
+      sys.mesh.instanceMatrix.needsUpdate = true;
+    };
+    clearDebris(this.shells);
+    clearDebris(this.shards);
+    clearDebris(this.chunks);
+
+    if (this.timers) this.timers.length = 0;
+
+    if (this._fxLights) {
+      for (let i = 0; i < this._fxLights.length; i++) {
+        const h = this._fxLights[i];
+        if (h && typeof h.remove === 'function') { try { h.remove(); } catch (e) { /* noop */ } }
+      }
+      this._fxLights.length = 0;
     }
   }
 

@@ -38,10 +38,11 @@ const PROP_SPEC = {
   p_ammo: { hx: 0.25, hz: 0.2, h: 0.3, kind: 'prop', hp: Infinity },
 };
 
-function modelMaterial(G, model) {
+function modelMaterial(G, model, tint) {
   const gfx = G.gfx;
   if (!gfx || !gfx.surface) return null;
-  return gfx.surface.materialFor(model);
+  if (typeof gfx.surface.get !== 'function') return null;
+  return gfx.surface.get({ skinned: false, tint: tint || null });
 }
 
 export class Props {
@@ -84,8 +85,8 @@ export class Props {
     return m[name] || null;
   }
 
-  _matFor(model) {
-    return modelMaterial(this.G, model) || this.matModel;
+  _matFor(model, tint) {
+    return modelMaterial(this.G, model, tint) || this.matModel;
   }
 
   _mesh(name, opts) {
@@ -94,8 +95,13 @@ export class Props {
     const model = this._model(name);
     let mesh;
     if (model && model.lods && model.lods[0]) {
-      let mat = this._matFor(model);
-      if (opts.tint !== undefined) { mat = mat.clone(); mat.color.setHex(opts.tint); }
+      let mat;
+      if (opts.tint !== undefined) {
+        const c = new THREE.Color(opts.tint);
+        mat = this._matFor(model, [c.r, c.g, c.b]);
+      } else {
+        mat = this._matFor(model);
+      }
       mesh = new THREE.Mesh(model.lods[0], mat);
     } else {
       const w = opts.w || 1, h = opts.h || 1, d = opts.d || 1;
@@ -143,7 +149,27 @@ export class Props {
     }
     for (let i = 0; i < L.lamps.length; i++) this._addLightFixture(L.lamps[i], true);
     for (let i = 0; i < L.lights.length; i++) this._addLightFixture(L.lights[i], false);
+    this._buildNav();
   }
+
+  // The nav grid is baked once at boot from the live collider set, so it has
+  // to happen after every prop (and every nav flag) exists. Doors register
+  // with nav:false and are therefore skipped by NavGrid._markCollider.
+  _buildNav() {
+    const G = this.G;
+    const nav = G.nav || (G.navgrid && G.navgrid.grid);
+    if (!nav) return;
+    if (typeof nav.build === 'function') { nav.build(); return; }
+    if (typeof nav.refresh === 'function') {
+      const b = (G.level && G.level.bounds) || {};
+      const cx = ((b.minX !== undefined ? b.minX : (b.x0 !== undefined ? b.x0 : -62)) + (b.maxX !== undefined ? b.maxX : (b.x1 !== undefined ? b.x1 : 62))) * 0.5;
+      const cz = ((b.minZ !== undefined ? b.minZ : (b.z0 !== undefined ? b.z0 : -86)) + (b.maxZ !== undefined ? b.maxZ : (b.z1 !== undefined ? b.z1 : 84))) * 0.5;
+      nav.refresh(cx, cz, 200);
+    }
+  }
+
+  // Called by the game when a door leaf is destroyed / removed for good.
+  rebuildNav() { this._buildNav(); }
 
   _addBarrel(b) {
     const G = this.G;
@@ -324,7 +350,11 @@ export class Props {
       nx: uz, nz: -ux,
       angle: 0, angVel: 0, dead: false, colId: -1, colSpec: null, mesh: mesh,
     };
-    e.colSpec = { x: cx, y: y0 + height * 0.5, z: cz, hx: width * 0.5, hy: height * 0.5, hz: thick * 0.5, yaw: yaw, mat: 'wood', tag: e.id };
+    // nav: false — a hinged door must never wall off a room in the nav grid.
+    // The grid is baked once at boot from the collider set, and doors swing
+    // open as actors approach, so marking it as an obstacle would permanently
+    // seal the storeroom / wards / pharmacy / hospital / supermarket.
+    e.colSpec = { x: cx, y: y0 + height * 0.5, z: cz, hx: width * 0.5, hy: height * 0.5, hz: thick * 0.5, yaw: yaw, mat: 'wood', tag: e.id, nav: false };
     e.colId = G.physics.addBox(e.colSpec);
     this._register(e);
   }
@@ -464,8 +494,47 @@ export class Props {
       if (Math.abs(e.angle) < 0.01 && Math.abs(e.angVel) < 0.05) { e.angle = 0; e.angVel = 0; }
       e.mesh.rotation.y = e.yaw + e.angle;
       if (Math.abs(e.angle) > 0.6 && e.colId >= 0) { G.physics.remove(e.colId); e.colId = -1; }
-      else if (Math.abs(e.angle) <= 0.6 && e.colId < 0) { e.colId = G.physics.addBox(e.colSpec); }
+      else if (Math.abs(e.angle) <= 0.6 && e.colId < 0 && !this._doorBlocked(e)) { e.colId = G.physics.addBox(e.colSpec); }
     }
+  }
+
+  // True when the player, a zombie or a civilian is standing in the door's
+  // swing / closing volume. The collider must stay removed in that case or
+  // the door would spawn inside a body and trap (or shove) the actor.
+  _doorBlocked(e) {
+    const G = this.G;
+    const p = G.player;
+    if (p && p.pos && p.mode !== 'dead' && this._doorNear(e, p.pos.x, p.pos.z, p.pos.y)) return true;
+    const zl = G.zombies && G.zombies.list;
+    if (zl) {
+      for (let k = 0; k < zl.length; k++) {
+        const z = zl[k];
+        if (!z || z.state === 'dead' || !z.pos) continue;
+        if (this._doorNear(e, z.pos.x, z.pos.z, z.pos.y)) return true;
+      }
+    }
+    const cl = G.civilians && (G.civilians.list || G.civilians.ents);
+    if (cl) {
+      for (let k = 0; k < cl.length; k++) {
+        const c = cl[k];
+        if (!c || c.dead || c.state === 'dead' || !c.pos) continue;
+        if (this._doorNear(e, c.pos.x, c.pos.z, c.pos.y)) return true;
+      }
+    }
+    return false;
+  }
+
+  _doorNear(e, x, z, y) {
+    if (y !== undefined && Math.abs(y - e.y) > 2.0) return false;
+    const dx = x - e.x, dz = z - e.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > 0.9 * 0.9) return false;
+    // distance to the door's centre line (the leaf plane), not just its origin
+    const tx = dx * e.nx + dz * e.nz;
+    const lx = dx - tx * e.nx, lz = dz - tx * e.nz;
+    const along2 = lx * lx + lz * lz;
+    const half = (e.hx || 0) + 0.45;
+    return along2 <= half * half;
   }
 
   _updateGlass(dt) {

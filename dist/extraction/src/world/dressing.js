@@ -103,6 +103,13 @@ function buildFoliage (G, group, rng) {
         nor.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
         uv.push(0, 0, 1, 0, 0.5, 1);
         sway.push(sa, sb, sc);
+        /* two-sided thin geometry: grass blades / foliage cards / ivy sheets must
+           survive front-face culling from either side, so emit the reversed
+           winding as well (computeVertexNormals gives each its own face normal). */
+        pos.push(a[0], a[1], a[2], c[0], c[1], c[2], b[0], b[1], b[2]);
+        nor.push(0, 0, 1, 0, 0, 1, 0, 0, 1);
+        uv.push(0, 0, 0.5, 1, 1, 0);
+        sway.push(sa, sc, sb);
     };
     const pushQuad = function (a, b, c, d, sa, sb, sc, sd) {
         pushTri(a, b, c, sa, sb, sc);

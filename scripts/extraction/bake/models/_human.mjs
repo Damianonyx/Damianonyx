@@ -2,6 +2,15 @@
 // Metres, Y up, +Z front, left = +X. Bind pose = A-pose, height 1.80.
 // All joint positions and lengths come from the skeleton; the small anatomical
 // constants below are ratios of those lengths, not world-space guesses.
+//
+// Revision notes (shared base):
+//  * cloth folds are oriented, warped ridge fields in each limb's own frame,
+//    masked to ~6 cm around the joint, with large smooth gates between them;
+//  * deltoid flows into the upper arm, sleeves carry more volume, head is 6 %
+//    smaller, neck is thicker and merged into the trapezius;
+//  * eyes are 12 mm balls set 4 mm deeper under thin almond lids;
+//  * hair is a real volume of 60-120 tapered clumps with a hairline edge;
+//  * hands have a continuous wrist bridge (60 mm) into the palm.
 import {
   TAU, clamp, lerp, smin, smax,
   sphere, ellipsoid, capsule, cone, box, cyl, torus, tube, strap, poly,
@@ -21,6 +30,7 @@ function vcross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * 
 function vdot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 function dist3(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
 function sideSign(side) { return side === 'L' ? 1 : -1; }
+function sstep(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
 
 // Deterministic local RNG (mulberry32), never Math.random.
 function rngFrom(seed) {
@@ -54,6 +64,10 @@ function skelScale(skel) {
   const h = skel.head.pos[1] - skel.hips.pos[1];
   return h > 1e-4 ? h / 0.625 : 1;
 }
+// Heads read 6 % smaller than the raw skeleton: every head-local offset below
+// is multiplied by this, while the skeleton itself is untouched.
+const HEAD_SHRINK = 0.94;
+function hscale(skel) { return skelScale(skel) * HEAD_SHRINK; }
 function bp(skel, name) { return skel[name].pos; }
 
 // Local x -> ax, y -> ay, z -> az. The bounding sphere is preserved by rotation.
@@ -190,27 +204,33 @@ function anatomyShapes(skel, o) {
       [sgn * ribX * 0.58, Sp[1] + 0.04 * s, Sp[2] - ribZ * 0.34], 0.050 * s, 0.035 * s), 'torso', 'chest', 0.028);
     add(ellipsoid(0.050 * s, 0.070 * s, 0.020 * s).rot(0, 0, sgn * 0.30)
       .at(sgn * ribX * 0.45, Ch[1] + 0.10 * s, Ch[2] - ribZ * 0.72), 'torso', 'chest', 0.020);
+    // Trapezius: a sloped sheet from the neck root out to the shoulder, blended
+    // into both so the neck never reads as a cylinder stuck into a ball.
     add(cone([sgn * shoulderHalf * 0.76, Nk[1] - 0.035 * s, Nk[2] - 0.010 * s],
-      [sgn * shoulderHalf * 0.16, Nk[1] + 0.045 * s, Nk[2] - 0.015 * s], 0.038 * s, 0.050 * s), 'torso', 'chest', 0.028);
+      [sgn * shoulderHalf * 0.16, Nk[1] + 0.045 * s, Nk[2] - 0.015 * s], 0.046 * s, 0.056 * s), 'torso', 'chest', 0.032);
+    add(ellipsoid(0.078 * s, 0.046 * s, 0.056 * s).rot(0, 0, sgn * 0.34)
+      .at(sgn * shoulderHalf * 0.46, Nk[1] - 0.004 * s, Nk[2] - 0.030 * s), 'torso', 'chest', 0.032);
     add(capsule([sgn * 0.020 * s, Nk[1] - 0.050 * s, Nk[2] + 0.080 * s],
       [sgn * shoulderHalf * 0.80, Nk[1] - 0.060 * s, Nk[2] + 0.020 * s], 0.011 * s * (1 + 0.25 * G)), 'torso', 'chest', 0.014);
   }
 
-  // Neck: the garment neckline is cut at its base, never up to the chin.
+  // Neck: thicker, and its base is swallowed by the trapezius above.
   add(cone([Nk[0], Nk[1] - 0.030 * s, Nk[2] - 0.005 * s],
-    [Hd[0], Hd[1] + 0.015 * s, Hd[2] - 0.004 * s], 0.062 * s * (1 + 0.08 * M + 0.08 * F), 0.056 * s), 'neck', 'neck', 0.028);
+    [Hd[0], Hd[1] + 0.015 * s, Hd[2] - 0.004 * s], 0.071 * s * (1 + 0.08 * M + 0.08 * F), 0.063 * s), 'neck', 'neck', 0.032);
 
   for (const side of ['L', 'R']) {
     const sgn = sideSign(side);
     const zone = 'arm' + side, boneU = 'upperArm' + side, boneF = 'forearm' + side;
     const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
     const upperLen = dist3(ua, fa), foreLen = dist3(fa, ha);
-    const rU = clamp(upperLen * 0.205, 0.044 * s, 0.066 * s) * (1 + 0.10 * M + 0.08 * F);
-    const rF = clamp(foreLen * 0.165, 0.034 * s, 0.050 * s) * (1 + 0.08 * M);
+    const rU = clamp(upperLen * 0.215, 0.046 * s, 0.070 * s) * (1 + 0.10 * M + 0.08 * F);
+    const rF = clamp(foreLen * 0.175, 0.036 * s, 0.053 * s) * (1 + 0.08 * M);
     const rW = clamp(foreLen * 0.105, 0.027 * s, 0.036 * s);
-    const outward = [sgn, 0, 0];
-    add(ellipsoid(0.062 * s, 0.078 * s, 0.062 * s).at(ua[0] + sgn * 0.012 * s, ua[1] - 0.026 * s, ua[2] + 0.008 * s), zone, boneU, 0.026);
-    add(cone(ua, fa, rU, rU * 0.78), zone, boneU, 0.028);
+    // Deltoid flows into the upper arm: a sloped cone from the shoulder girdle
+    // into a large deltoid mass, then a continuous upper-arm cone. No ball.
+    add(cone([sgn * shoulderHalf * 0.60, sgY - 0.010 * s, Ch[2] - 0.005 * s], ua, 0.062 * s, 0.060 * s), zone, boneU, 0.032);
+    add(ellipsoid(0.070 * s, 0.086 * s, 0.070 * s).at(ua[0] + sgn * 0.010 * s, ua[1] - 0.020 * s, ua[2] + 0.006 * s), zone, boneU, 0.032);
+    add(cone(vlerp(ua, fa, -0.10), fa, rU * 1.02, rU * 0.78), zone, boneU, 0.030);
     const b0 = vlerp(ua, fa, 0.16), b1 = vlerp(ua, fa, 0.66);
     add(cone([b0[0], b0[1], b0[2] + 0.018 * s], [b1[0], b1[1], b1[2] + 0.018 * s], rU * 0.56, rU * 0.62), zone, boneU, 0.020);
     add(cone([b0[0], b0[1], b0[2] - 0.022 * s], [b1[0], b1[1], b1[2] - 0.020 * s], rU * 0.64, rU * 0.52), zone, boneU, 0.020);
@@ -362,7 +382,13 @@ export function garmentCore(skel, opts) {
     if (kind === 'trousers') keep = it.zone === 'pelvis' || (legs > 0 && it.zone.startsWith('leg'));
     else if (kind === 'skirt') keep = it.zone === 'pelvis' || it.zone === 'torso';
     else keep = it.zone === 'torso' || it.zone === 'pelvis' || (sleeves > 0 && it.zone.startsWith('arm'));
-    if (keep) shapes.push(it.shape.round(pad));
+    if (!keep) continue;
+    // Sleeves need real cloth volume: a jacket carries ~25 % more than the
+    // anatomy, a shirt a little less. Legs get a modest extra ease.
+    let pd = pad;
+    if (it.zone.startsWith('arm')) pd = pad * (kind === 'jacket' ? 1.70 : kind === 'shirt' ? 1.35 : 1.15);
+    else if (it.zone.startsWith('leg')) pd = pad * 1.20;
+    shapes.push(it.shape.round(pd));
   }
   if (kind === 'skirt') {
     const Hp = bp(skel, 'hips'), Sp = bp(skel, 'spine');
@@ -386,8 +412,6 @@ export function clothLayer(part, o) {
   const skel = skelMapOf(o.skel);
   const s = skelScale(skel);
   const kind = o.kind || 'shirt';
-  const thick = (o.thickness === undefined ? 0.006 : o.thickness) * s;
-  const looseness = (o.looseness === undefined ? 0.01 : o.looseness) * s;
   const mat = o.mat === undefined ? 21 : o.mat;
   const col = o.color || [0.3, 0.3, 0.32];
   const rough = o.rough === undefined ? 0.85 : o.rough;
@@ -397,65 +421,125 @@ export function clothLayer(part, o) {
   const sleeves = o.sleeves === undefined ? 1 : o.sleeves;
   const legs = o.legs === undefined ? 1 : o.legs;
   const Hp = bp(skel, 'hips'), Sp = bp(skel, 'spine'), Ch = bp(skel, 'chest'), Nk = bp(skel, 'neck');
+  const shoulderHalf = Math.abs(skel.upperArmL.pos[0] - skel.upperArmR.pos[0]) * 0.5;
+  const isJacket = kind === 'jacket';
+  const chestHalf = (isJacket ? 0.19 : 0.175) * s;
+  const waistHalf = (isJacket ? 0.165 : 0.150) * s;
+  const hemHalf = (o.hemHalf === undefined ? (isJacket ? 0.20 : 0.175) : o.hemHalf) * s;
+  const depthF = 0.70;
+  const hemY = Hp[1] - (isJacket ? 0.09 : 0.025) * s;
+  const waistY = Hp[1] + 0.02 * s;
+  const chestY = Ch[1] + 0.02 * s;
+  const neckY = Nk[1] - 0.02 * s;
+  const shoulderY = Ch[1] + (Nk[1] - Ch[1]) * 0.55;
+  const shapes = [];
+  const addShape = (sh) => { if (sh) shapes.push(sh); };
+  const Rd = (o.sleeveR ? o.sleeveR[0] : (isJacket ? 0.068 : 0.058)) * s;
+  const Re = (o.sleeveR ? o.sleeveR[1] : (isJacket ? 0.060 : 0.050)) * s;
+  const Rw = (o.sleeveR ? o.sleeveR[2] : (isJacket ? 0.047 : 0.040)) * s;
+  const Rt = (o.legR ? o.legR[0] : 0.095) * s;
+  const Rk = (o.legR ? o.legR[1] : 0.078) * s;
+  const Rc = (o.legR ? o.legR[2] : 0.068) * s;
 
-  const core = garmentCore(skel, { kind, sleeves, legs, build: o.build, sex: o.sex, ease: o.ease, looseness: o.looseness });
-  const drape = [core];
   if (kind === 'shirt' || kind === 'jacket') {
-    const y0 = Hp[1] - (kind === 'jacket' ? 0.09 : 0.025) * s;
-    const y1 = Nk[1] - 0.020 * s;
-    // Shirts hang from chest/shoulders; the abdomen is not painted onto the body.
-    drape.push(coneY(0, y0, Hp[2], y1, 0.185 * s, 0.145 * s, 0.78));
-    drape.push(ellipsoid(0.190 * s, 0.155 * s, 0.118 * s).at(Ch[0], Ch[1] + 0.015 * s, Ch[2]));
-    if (kind === 'jacket') drape.push(coneY(0, y0 - 0.055 * s, Hp[2], y0 + 0.08 * s, 0.205 * s, 0.190 * s, 0.80));
+    // Torso: narrow waist, straight hem, sloped shoulders. The arm meets the
+    // torso at the armpit with a small blend only, so there is a real crease.
+    addShape(coneY(0, hemY, 0, waistY, hemHalf, waistHalf, depthF));
+    addShape(coneY(0, waistY, 0, chestY, waistHalf, chestHalf, depthF));
+    addShape(ellipsoid(chestHalf * 0.98, 0.11 * s, chestHalf * depthF * 0.98).at(0, chestY, 0));
+    for (const sgn of [1, -1]) {
+      addShape(cone([0, neckY - 0.01 * s, 0], [sgn * shoulderHalf * 0.92, shoulderY, 0], 0.055 * s, 0.045 * s));
+    }
+    if (sleeves > 0) {
+      for (const side of ['L', 'R']) {
+        const sgn = side === 'L' ? 1 : -1;
+        const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
+        const ua0 = vlerp(ua, fa, -0.12);
+        const girdle = [sgn * shoulderHalf * 0.55, shoulderY, 0];
+        addShape(cone(girdle, ua, Rd * 0.92, Rd));
+        if (sleeves <= 0.5) {
+          const end = vlerp(ua, fa, sleeves * 2);
+          addShape(cone(ua0, end, Rd, lerp(Rd, Re, sleeves * 2)));
+        } else {
+          addShape(cone(ua0, fa, Rd, Re));
+          const end = vlerp(fa, ha, (sleeves - 0.5) * 2);
+          addShape(cone(fa, end, Re, lerp(Re, Rw, (sleeves - 0.5) * 2)));
+        }
+        addShape(ellipsoid(Rd * 0.95, Rd * 0.85, Rd * 0.95).at(ua[0], ua[1] - 0.01 * s, ua[2]));
+      }
+    }
   } else if (kind === 'trousers') {
-    drape.push(ellipsoid(0.180 * s, 0.130 * s, 0.125 * s).at(Hp[0], Hp[1] - 0.010 * s, Hp[2]));
+    addShape(ellipsoid(0.155 * s, 0.125 * s, 0.115 * s).at(Hp[0], Hp[1] - 0.01 * s, Hp[2]));
     for (const side of ['L', 'R']) {
       const th = bp(skel, 'thigh' + side), sh = bp(skel, 'shin' + side), ft = bp(skel, 'foot' + side);
       const end = vlerp(sh, ft, legs);
-      drape.push(cone(th, sh, 0.105 * s, 0.078 * s));
-      if (legs > 0) drape.push(cone(sh, end, 0.078 * s, 0.062 * s));
+      addShape(cone(th, sh, Rt, Rk));
+      if (legs > 0) addShape(cone(sh, end, Rk, Rc));
     }
   } else if (kind === 'skirt') {
-    drape.push(cone([0, Sp[1], 0], [0, Hp[1] - 0.25 * s, 0], 0.16 * s, 0.28 * s).stretch(1, 1, 0.86));
+    // One skirt from the waist to the hem; vertical folds come from folds().
+    const yTop = Hp[1] + 0.02 * s;
+    const yBot = (o.hemY === undefined ? (bp(skel, 'shinL')[1] - 0.04 * s) : o.hemY);
+    addShape(cone([0, yTop, Hp[2]], [0, yBot, Hp[2]], 0.17 * s, 0.26 * s).stretch(1, 1, 0.85));
   }
-  const garment = unionShape(drape, 0.035 * s);
+
+  const garment = unionShape(shapes, 0.018 * s);
   part.add(garment, { k: 0.008 * s, mat, color: col, rough, bone });
 
   const edgeR = (o.edge === undefined ? 0.005 : o.edge) * s;
   const edgeCol = [col[0] * 0.92, col[1] * 0.92, col[2] * 0.92];
-  if (kind === 'shirt' || kind === 'jacket' || kind === 'skirt') {
-    // Neckline: a real opening at the base of the neck, with a rolled edge.
+  if (kind === 'shirt' || kind === 'jacket') {
     const neckR = 0.072 * s;
     const necklineY = Nk[1] - 0.035 * s;
     part.sub(cyl(0.18 * s, neckR, 0.002 * s).at(Nk[0], necklineY + 0.18 * s, Nk[2]), { k: 0.003 * s });
     part.add(ringOnAxis([Nk[0], necklineY, Nk[2]], [0, 1, 0], neckR + 0.002 * s, edgeR, s, 0.08),
       { k: 0.003 * s, mat, color: edgeCol, rough, bone: 'neck' });
 
-    const hemY = kind === 'skirt' ? Hp[1] - 0.25 * s : Hp[1] - (kind === 'jacket' ? 0.09 : 0.025) * s;
     part.sub(box(0.60 * s, 0.25 * s, 0.60 * s).at(0, hemY - 0.25 * s, 0), { k: 0.003 * s });
-    part.add(ringOnAxis([0, hemY, Hp[2]], [0, 1, 0], (kind === 'skirt' ? 0.28 : 0.185) * s, edgeR, s, 0.10, kind === 'skirt' ? 0.86 : 0.78),
+    part.add(ringOnAxis([0, hemY, Hp[2]], [0, 1, 0], hemHalf, edgeR, s, 0.10, depthF),
       { k: 0.003 * s, mat, color: edgeCol, rough, bone });
     if (o.openFront) {
-      part.sub(box(0.012 * s, 0.22 * s, 0.025 * s, 0.002 * s).at(0, (hemY + Nk[1]) * 0.5, 0.145 * s), { k: 0.002 * s });
+      // Narrow V opening with folded lapels, not a rectangle cut out of the chest.
+      const vTop = Nk[1] - 0.06 * s, vBot = Hp[1] + 0.10 * s;
+      part.sub(cone([0, vTop, 0.16 * s], [0, vBot, 0.16 * s], 0.030 * s, 0.004 * s), { k: 0.003 * s });
+      for (const sgn of [1, -1]) {
+        part.add(box(0.018 * s, 0.070 * s, 0.008 * s, 0.004 * s).rot(0.15, sgn * 0.35, sgn * 0.18)
+          .at(sgn * 0.045 * s, (vTop + vBot) * 0.5, 0.150 * s),
+          { k: 0.004, mat, color: edgeCol, rough, bone: 'chest' });
+      }
     }
     if (o.torn > 0) {
       for (let i = 0; i < 4; i++) {
         const a = rng() * TAU;
-        const rr = (kind === 'skirt' ? 0.25 : 0.17) * s;
-        part.sub(ellipsoid(0.018 * s, 0.025 * s, 0.015 * s).at(Math.cos(a) * rr, hemY + rng() * 0.025 * s, Math.sin(a) * rr * 0.8), { k: 0.004 * s });
+        part.sub(ellipsoid(0.018 * s, 0.025 * s, 0.015 * s).at(Math.cos(a) * hemHalf, hemY + rng() * 0.025 * s, Math.sin(a) * hemHalf * 0.85), { k: 0.004 * s });
+      }
+    }
+  } else if (kind === 'skirt') {
+    const yBot = (o.hemY === undefined ? (bp(skel, 'shinL')[1] - 0.04 * s) : o.hemY);
+    part.sub(box(0.60 * s, 0.25 * s, 0.60 * s).at(0, yBot - 0.25 * s, 0), { k: 0.003 * s });
+    part.add(ringOnAxis([0, yBot, Hp[2]], [0, 1, 0], 0.26 * s, edgeR, s, 0.10, 0.85),
+      { k: 0.003 * s, mat, color: edgeCol, rough, bone });
+    if (o.torn > 0) {
+      for (let i = 0; i < 6; i++) {
+        const a = rng() * TAU;
+        part.sub(ellipsoid(0.018 * s, 0.025 * s, 0.015 * s).at(Math.cos(a) * 0.25 * s, yBot + rng() * 0.025 * s, Math.sin(a) * 0.25 * s * 0.85), { k: 0.004 * s });
       }
     }
   }
 
+  // Clean cuffs: a flat cut, no floating rings at the wrist.
   if ((kind === 'shirt' || kind === 'jacket') && sleeves > 0) {
     for (const side of ['L', 'R']) {
-      const fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
-      const end = vlerp(fa, ha, sleeves);
-      const dir = vnorm(vsub(ha, fa));
-      cutBeyond(part, end, dir, 0.085 * s, s);
-      const cuffR = lerp(0.060, 0.040, sleeves) * s + 0.006 * s;
-      part.add(ringOnAxis(end, dir, cuffR, edgeR, s, 0.07),
-        { k: 0.003 * s, mat, color: edgeCol, rough, bone: 'forearm' + side });
+      const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
+      let end, dir;
+      if (sleeves <= 0.5) {
+        end = vlerp(ua, fa, sleeves * 2);
+        dir = vnorm(vsub(fa, ua));
+      } else {
+        end = vlerp(fa, ha, (sleeves - 0.5) * 2);
+        dir = vnorm(vsub(ha, fa));
+      }
+      cutBeyond(part, end, dir, 0.130 * s, s);
     }
   }
   if (kind === 'trousers' && legs > 0) {
@@ -463,63 +547,179 @@ export function clothLayer(part, o) {
       const sh = bp(skel, 'shin' + side), ft = bp(skel, 'foot' + side);
       const end = vlerp(sh, ft, legs);
       const dir = vnorm(vsub(ft, sh));
-      cutBeyond(part, end, dir, 0.090 * s, s);
-      part.add(ringOnAxis(end, dir, 0.064 * s, edgeR, s, 0.08),
-        { k: 0.003 * s, mat, color: edgeCol, rough, bone: 'shin' + side });
-      // Two or three stacked compression folds over the shoe, not vertical ribs.
-      for (let i = 0; i < 3; i++) {
-        const c = vadd(end, vscale(dir, -(0.014 + i * 0.018) * s));
-        part.add(ringOnAxis(c, dir, (0.064 - i * 0.002) * s, 0.0032 * s, s, 0.13),
-          { k: 0.003 * s, mat, color: col, rough, bone: 'shin' + side });
-      }
+      cutBeyond(part, end, dir, 0.120 * s, s);
     }
   }
 }
 
-// Cloth folds: circumferential compression at joints/waist, diagonal tension
-// elsewhere. Angular frequency never exceeds 2 around a limb.
+// Cloth folds: a few warped, oriented ridge fields in each limb's own frame.
+//
+// Every compression centre is evaluated in (along, around) coordinates of the
+// limb: t = distance along the bone axis, ang = angle around it. The phase is
+//   freq * (t + diag * r * sin(ang + twist)) + helix * ang + warp
+// so crests run diagonally from the outside of the joint to the inside instead
+// of forming horizontal tyres. A Gaussian window confines them to ~6 cm around
+// the joint, an optional inner-side mask keeps them on the antecubital /
+// popliteal side, and a shared low-frequency gate opens large SMOOTH areas
+// between fold patches. Crests are sharp (pow 9), valleys wide (pow 2).
 export function folds(o) {
   o = o || {};
+  const seed = o.seed === undefined ? 1 : o.seed;
+  const wrap = [];
   const centres = o.compression || o.centres || [];
-  const cs = [];
   for (let i = 0; i < centres.length; i++) {
     const c = centres[i];
     const ax = vnorm(c.axis);
     const ref = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
     const u = vnorm(vcross(ax, ref));
     const v = vnorm(vcross(ax, u));
-    let freq = c.freq === undefined ? TAU / 0.035 : c.freq;
-    if (freq < 20) freq = TAU / 0.035; // legacy centres used a small angular frequency
-    cs.push({ pos: c.pos, ax, u, v, r: c.r, amp: c.amp === undefined ? 0.006 : c.amp,
-      freq, width: c.width === undefined ? 0.045 : c.width, twist: c.twist || 0 });
+    const spacing = c.spacing === undefined ? 0.05 : c.spacing;
+    wrap.push({
+      p: c.pos, ax, u, v,
+      r: c.r === undefined ? 0.06 : c.r,
+      amp: c.amp === undefined ? 0.009 : c.amp,
+      freq: TAU / spacing,
+      width: Math.max(0.09, c.width === undefined ? 0.09 : c.width),
+      span: c.span === undefined ? 0.06 : c.span,
+      diag: c.diag === undefined ? 0.55 : c.diag,
+      helix: c.helix === undefined ? 0.9 : c.helix,
+      twist: c.twist || 0,
+      phase: c.phase === undefined ? (seed * 0.73 + i * 1.37) : c.phase,
+      inner: c.inner || null,
+      gateAmt: c.gate === undefined ? 0.85 : c.gate,
+      jitter: c.jitter === undefined ? 1.1 : c.jitter,
+      sharp: c.sharp === undefined ? 9 : c.sharp,
+    });
   }
-  const ts = [];
-  const tension = o.tension || [];
-  for (let i = 0; i < tension.length; i++) {
-    const t = tension[i];
+  const hang = [];
+  const hs = o.hang || [];
+  for (let i = 0; i < hs.length; i++) {
+    const h = hs[i];
+    const ax = vnorm(h.axis);
+    const ref = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = vnorm(vcross(ax, ref));
+    const v = vnorm(vcross(ax, u));
+    hang.push({
+      p: h.pos, ax, u, v,
+      r: h.r === undefined ? 0.15 : h.r,
+      amp: h.amp === undefined ? 0.008 : h.amp,
+      n: h.n === undefined ? 8 : h.n,
+      span: h.span === undefined ? 0.25 : h.span,
+      width: Math.max(0.09, h.width === undefined ? 0.09 : h.width),
+      phase: h.phase === undefined ? i * 1.1 : h.phase,
+      diag: h.diag === undefined ? 0.25 : h.diag,
+    });
+  }
+  const tension = [];
+  const ts = o.tension || [];
+  for (let i = 0; i < ts.length; i++) {
+    const t = ts[i];
     const ab = vsub(t.b, t.a);
-    ts.push({ a: t.a, ab, l2: vdot(ab, ab) || 1, amp: t.amp === undefined ? 0.003 : t.amp, width: t.width === undefined ? 0.018 : t.width });
+    tension.push({
+      a: t.a, ab, l2: vdot(ab, ab) || 1,
+      amp: (t.amp === undefined ? 0.006 : t.amp * 1.7),
+      width: t.width === undefined ? 0.018 : t.width,
+    });
   }
-  const drapeAmp = o.drape && o.drape.amp !== undefined ? o.drape.amp : 0.0018;
-  const drapeFreq = o.drape && o.drape.freq !== undefined ? o.drape.freq : 4;
+  const drape = [];
+  const ds = o.drape || [];
+  for (let i = 0; i < ds.length; i++) {
+    const d = ds[i];
+    const ax = vnorm(d.axis);
+    const ref = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = vnorm(vcross(ax, ref));
+    const v = vnorm(vcross(ax, u));
+    drape.push({
+      p: d.pos, ax, u, v,
+      r: d.r === undefined ? 0.10 : d.r,
+      amp: d.amp === undefined ? 0.006 : d.amp,
+      n: d.n === undefined ? 4 : d.n,
+      freq: d.freq === undefined ? TAU / 0.07 : d.freq,
+      span: d.span === undefined ? 0.20 : d.span,
+      width: Math.max(0.09, d.width === undefined ? 0.09 : d.width),
+      phase: d.phase === undefined ? i * 1.3 : d.phase,
+      diag: d.diag === undefined ? 0.5 : d.diag,
+      twist: d.twist || 0,
+    });
+  }
+  const dn = o.drapeNoise || {};
+  const drapeAmp = dn.amp === undefined ? 0.0018 : dn.amp;
+  const drapeFreq = dn.freq === undefined ? 4 : dn.freq;
+  const gseed = seed * 0.37;
   return function (x, y, z) {
     let disp = drapeAmp * fbm3(x * drapeFreq, y * drapeFreq, z * drapeFreq, 3);
-    const slow = 0.72 + 0.28 * noise3(x * 2.7 + 4.1, y * 2.7 - 1.3, z * 2.7 + 7.2);
-    for (let i = 0; i < cs.length; i++) {
-      const c = cs[i];
-      const px = x - c.pos[0], py = y - c.pos[1], pz = z - c.pos[2];
-      const t = px * c.ax[0] + py * c.ax[1] + pz * c.ax[2];
-      const rx = px - c.ax[0] * t, ry = py - c.ax[1] * t, rz = pz - c.ax[2] * t;
-      const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
-      const ang = Math.atan2(rx * c.u[0] + ry * c.u[1] + rz * c.u[2], rx * c.v[0] + ry * c.v[1] + rz * c.v[2]);
-      const phase = t * c.freq + c.twist * t + 0.68 * Math.sin(ang * 2) + 0.20 * Math.sin(ang * 2 + t * 5);
-      const crest = Math.pow(0.5 + 0.5 * Math.cos(phase), 7);
-      const valley = Math.pow(0.5 + 0.5 * Math.cos(phase + 0.85), 2);
-      const fall = Math.exp(-Math.pow((r - c.r) / c.width, 2));
-      disp += c.amp * slow * fall * (crest - 0.28 * valley);
+    // One shared gate: where the slow noise is low the whole garment is smooth.
+    const gn = noise3(x * 2.1 + gseed, y * 2.1, z * 2.1);
+    let gate = clamp((gn - 0.02) * 3.2, 0, 1);
+    gate = 0.35 + 0.65 * gate;
+    if (gate > 0.001) {
+      for (let i = 0; i < wrap.length; i++) {
+        const c = wrap[i];
+        const px = x - c.p[0], py = y - c.p[1], pz = z - c.p[2];
+        const t = px * c.ax[0] + py * c.ax[1] + pz * c.ax[2];
+        const fall = Math.exp(-(t * t) / (c.span * c.span));
+        if (fall < 0.01) continue;
+        const rx = px - c.ax[0] * t, ry = py - c.ax[1] * t, rz = pz - c.ax[2] * t;
+        const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (r < 1e-5) continue;
+        const rf = Math.exp(-Math.pow((r - c.r) / c.width, 2));
+        if (rf < 0.02) continue;
+        let am = 1;
+        if (c.inner) {
+          const d = (rx * c.inner[0] + ry * c.inner[1] + rz * c.inner[2]) / r;
+          am = sstep(-0.15, 0.75, d);
+          if (am < 0.01) continue;
+        }
+        const ang = Math.atan2(rx * c.u[0] + ry * c.u[1] + rz * c.u[2],
+          rx * c.v[0] + ry * c.v[1] + rz * c.v[2]);
+        const warp = 0.55 * Math.sin(ang * 2 + t * 4 + c.phase) + 0.35 * noise3(x * 9 + c.phase, y * 9, z * 9);
+        const ph = c.freq * (t + c.diag * r * Math.sin(ang + c.twist)) + c.helix * ang + warp + c.phase
+          + c.jitter * noise3(t * 14, ang * 0.7, c.phase);
+        const crest = Math.pow(0.5 + 0.5 * Math.cos(ph), c.sharp);
+        const valley = Math.pow(0.5 + 0.5 * Math.cos(ph + 0.9), 2);
+        disp += c.amp * fall * rf * am * gate * (crest - 0.30 * valley);
+      }
+      for (let i = 0; i < hang.length; i++) {
+        const h = hang[i];
+        const px = x - h.p[0], py = y - h.p[1], pz = z - h.p[2];
+        const t = px * h.ax[0] + py * h.ax[1] + pz * h.ax[2];
+        const fall = Math.exp(-(t * t) / (h.span * h.span));
+        if (fall < 0.01) continue;
+        const rx = px - h.ax[0] * t, ry = py - h.ax[1] * t, rz = pz - h.ax[2] * t;
+        const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (r < 1e-5) continue;
+        const rf = Math.exp(-Math.pow((r - h.r) / h.width, 2));
+        if (rf < 0.02) continue;
+        const ang = Math.atan2(rx * h.u[0] + ry * h.u[1] + rz * h.u[2],
+          rx * h.v[0] + ry * h.v[1] + rz * h.v[2]);
+        const warp = 0.6 * Math.sin(t * 3 + h.phase) + 0.4 * noise3(x * 7 + h.phase, y * 7, z * 7);
+        const ph = h.n * ang + h.diag * t * 10 + warp + h.phase;
+        const crest = Math.pow(0.5 + 0.5 * Math.cos(ph), 7);
+        const valley = Math.pow(0.5 + 0.5 * Math.cos(ph + 0.8), 2);
+        disp += h.amp * fall * rf * gate * (crest - 0.30 * valley);
+      }
+      for (let i = 0; i < drape.length; i++) {
+        const d = drape[i];
+        const px = x - d.p[0], py = y - d.p[1], pz = z - d.p[2];
+        const t = px * d.ax[0] + py * d.ax[1] + pz * d.ax[2];
+        const fall = Math.exp(-(t * t) / (d.span * d.span));
+        if (fall < 0.01) continue;
+        const rx = px - d.ax[0] * t, ry = py - d.ax[1] * t, rz = pz - d.ax[2] * t;
+        const r = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (r < 1e-5) continue;
+        const rf = Math.exp(-Math.pow((r - d.r) / d.width, 2));
+        if (rf < 0.02) continue;
+        const ang = Math.atan2(rx * d.u[0] + ry * d.u[1] + rz * d.u[2],
+          rx * d.v[0] + ry * d.v[1] + rz * d.v[2]);
+        const warp = 0.55 * Math.sin(ang * 2 + t * 4 + d.phase) + 0.35 * noise3(x * 9 + d.phase, y * 9, z * 9);
+        const ph = d.n * ang + d.freq * t + d.diag * r * Math.sin(ang + d.twist) + warp + d.phase;
+        const crest = Math.pow(0.5 + 0.5 * Math.cos(ph), 3);
+        const valley = Math.pow(0.5 + 0.5 * Math.cos(ph + 0.8), 2);
+        disp += d.amp * fall * rf * gate * (crest - 0.30 * valley);
+      }
     }
-    for (let i = 0; i < ts.length; i++) {
-      const t = ts[i];
+    for (let i = 0; i < tension.length; i++) {
+      const t = tension[i];
       const px = x - t.a[0], py = y - t.a[1], pz = z - t.a[2];
       let h = (px * t.ab[0] + py * t.ab[1] + pz * t.ab[2]) / t.l2;
       h = h < 0 ? 0 : h > 1 ? 1 : h;
@@ -527,7 +727,8 @@ export function folds(o) {
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const ridge = Math.exp(-Math.pow(d / t.width, 2));
       const valley = Math.exp(-Math.pow((d - t.width * 1.8) / (t.width * 0.8), 2));
-      disp += t.amp * slow * (ridge - 0.30 * valley);
+      const g2 = clamp(noise3(x * 3.1 + i, y * 3.1, z * 3.1) * 3, 0, 1);
+      disp += t.amp * g2 * (ridge - 0.30 * valley);
     }
     return disp;
   };
@@ -538,97 +739,121 @@ export function standardFolds(skel, which) {
   const s = skelScale(skel);
   const compression = [];
   const tension = [];
-  const add = (pos, axis, r, amp, spacing, width, twist) => compression.push({ pos, axis, r, amp, freq: TAU / spacing, width, twist: twist || 0 });
+  const hang = [];
+  const add = (pos, axis, r, amp, spacing, width, twist, extra) => compression.push(Object.assign({
+    pos, axis, r, amp: amp * 1.3, spacing, width: Math.max(0.09, width), twist: twist || 0, span: 0.06,
+  }, extra || {}));
   const w = which || 'all';
   if (w === 'sleeves' || w === 'all') {
     for (const side of ['L', 'R']) {
+      const sgn = sideSign(side);
       const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
-      add(fa, vsub(ha, fa), 0.052 * s, 0.007 * s, 0.032, 0.050 * s, 0.35);
-      add(vlerp(fa, ha, 0.82), vsub(ha, fa), 0.035 * s, 0.0045 * s, 0.028, 0.035 * s, 0.20);
-      add(ua, vsub(fa, ua), 0.060 * s, 0.004 * s, 0.040, 0.055 * s, 0.15);
+      // Inner elbow: tight zig-zag compression only within ~5 cm, on the
+      // antecubital side, dragged diagonally from outside to inside.
+      add(fa, vsub(ha, fa), 0.052 * s, 0.007 * s, 0.045, 0.050 * s, 0.35,
+        { span: 0.055, inner: vnorm([-sgn * 0.5, 0, 0.85]), diag: 0.70, helix: 1.10 });
+      add(vlerp(fa, ha, 0.82), vsub(ha, fa), 0.035 * s, 0.0045 * s, 0.035, 0.035 * s, 0.20,
+        { span: 0.040, inner: vnorm([-sgn * 0.4, 0, 0.90]), diag: 0.60 });
+      add(ua, vsub(fa, ua), 0.060 * s, 0.004 * s, 0.055, 0.055 * s, 0.15,
+        { span: 0.070, diag: 0.50, helix: 0.80 });
+      tension.push({ a: ua, b: [0, bp(skel, 'chest')[1] + 0.02 * s, bp(skel, 'chest')[2] + 0.10 * s], amp: 0.0035 * s, width: 0.020 * s });
+      tension.push({ a: bp(skel, 'upperArm' + (side === 'L' ? 'R' : 'L')), b: [0, bp(skel, 'chest')[1] - 0.03 * s, bp(skel, 'chest')[2] + 0.10 * s], amp: 0.0030 * s, width: 0.018 * s });
     }
-    tension.push({ a: bp(skel, 'upperArmL'), b: [0, bp(skel, 'chest')[1] + 0.02 * s, bp(skel, 'chest')[2] + 0.10 * s], amp: 0.0035 * s, width: 0.020 * s });
-    tension.push({ a: bp(skel, 'upperArmR'), b: [0, bp(skel, 'chest')[1] - 0.03 * s, bp(skel, 'chest')[2] + 0.10 * s], amp: 0.0030 * s, width: 0.018 * s });
   }
   if (w === 'trousers' || w === 'all') {
     for (const side of ['L', 'R']) {
+      const sgn = sideSign(side);
       const th = bp(skel, 'thigh' + side), sh = bp(skel, 'shin' + side), ft = bp(skel, 'foot' + side);
-      add(sh, vsub(th, sh), 0.064 * s, 0.008 * s, 0.035, 0.055 * s, 0.45);
-      add(ft, vsub(ft, sh), 0.050 * s, 0.006 * s, 0.028, 0.040 * s, 0.30);
-      add(vlerp(th, sh, 0.88), vsub(sh, th), 0.060 * s, 0.005 * s, 0.038, 0.050 * s, 0.25);
-      tension.push({ a: [bp(skel, 'hips')[0] + sideSign(side) * 0.04 * s, bp(skel, 'hips')[1] - 0.03 * s, bp(skel, 'hips')[2] + 0.06 * s],
-        b: [sh[0] + sideSign(side) * 0.055 * s, sh[1] + 0.02 * s, sh[2] + 0.04 * s], amp: 0.0035 * s, width: 0.020 * s });
+      // Behind the knee: popliteal side only.
+      add(sh, vsub(th, sh), 0.064 * s, 0.008 * s, 0.050, 0.055 * s, 0.45,
+        { span: 0.060, inner: [0, 0, -1], diag: 0.70, helix: 1.20 });
+      // Above the boot / cuff.
+      add(ft, vsub(ft, sh), 0.050 * s, 0.006 * s, 0.040, 0.040 * s, 0.30,
+        { span: 0.050, inner: [0, 0, 1], diag: 0.55 });
+      add(vlerp(th, sh, 0.88), vsub(sh, th), 0.060 * s, 0.005 * s, 0.050, 0.050 * s, 0.25,
+        { span: 0.060, diag: 0.45 });
+      tension.push({ a: [bp(skel, 'hips')[0] + sgn * 0.04 * s, bp(skel, 'hips')[1] - 0.03 * s, bp(skel, 'hips')[2] + 0.06 * s],
+        b: [sh[0] + sgn * 0.055 * s, sh[1] + 0.02 * s, sh[2] + 0.04 * s], amp: 0.0035 * s, width: 0.020 * s });
+      // Crotch -> hip tension line.
+      tension.push({ a: [sgn * 0.03 * s, bp(skel, 'hips')[1] - 0.02 * s, bp(skel, 'hips')[2] + 0.06 * s],
+        b: [sgn * 0.10 * s, bp(skel, 'hips')[1] + 0.06 * s, bp(skel, 'hips')[2] + 0.02 * s], amp: 0.0030 * s, width: 0.018 * s });
+      // Long vertical-ish hanging folds down the thigh.
+      hang.push({ pos: vlerp(th, sh, 0.5), axis: vsub(sh, th), r: 0.10 * s, n: 5, amp: 0.008 * s,
+        span: 0.22, width: 0.09, phase: side === 'L' ? 0.7 : 2.4, diag: 0.20 });
     }
-    add(bp(skel, 'hips'), [0, 1, 0], 0.16 * s, 0.006 * s, 0.040, 0.065 * s, 0.20);
+    add(bp(skel, 'hips'), [0, 1, 0], 0.16 * s, 0.006 * s, 0.060, 0.065 * s, 0.20, { span: 0.070 });
   }
   if (w === 'torso' || w === 'all') {
-    add(bp(skel, 'spine'), [0, 1, 0], 0.145 * s, 0.0055 * s, 0.040, 0.060 * s, 0.25);
-    add(bp(skel, 'chest'), [0, 1, 0], 0.160 * s, 0.0035 * s, 0.045, 0.065 * s, 0.15);
+    add(bp(skel, 'spine'), [0, 1, 0], 0.145 * s, 0.0055 * s, 0.060, 0.060 * s, 0.25, { span: 0.080 });
+    add(bp(skel, 'chest'), [0, 1, 0], 0.160 * s, 0.0035 * s, 0.065, 0.065 * s, 0.15, { span: 0.080 });
     tension.push({ a: bp(skel, 'upperArmL'), b: [0, bp(skel, 'chest')[1] - 0.06 * s, bp(skel, 'chest')[2] + 0.11 * s], amp: 0.003 * s, width: 0.018 * s });
+    // Long hanging folds on the shirt front and back (vertical-ish, not rings).
+    hang.push({ pos: [0, 1.20, 0.02], axis: [0, 1, 0], r: 0.16 * s, n: 9, amp: 0.008 * s,
+      span: 0.30, width: 0.09, phase: 0.3, diag: 0.18 });
+    hang.push({ pos: [0, 1.20, -0.02], axis: [0, 1, 0], r: 0.16 * s, n: 7, amp: 0.008 * s,
+      span: 0.28, width: 0.09, phase: 2.1, diag: 0.18 });
   }
-  return { compression, centres: compression, tension, drape: { amp: 0.0018 * s, freq: 4 }, seed: 1 };
+  // Broad diagonal drape folds: 3-5 per limb and per torso side.
+  const drape = [];
+  const addDrape = (pos, axis, r, n, freq, span, amp, diag, twist, phase) =>
+    drape.push({ pos, axis, r, n, freq, span, amp, diag, twist, phase });
+  for (const side of ['L', 'R']) {
+    const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
+    const th = bp(skel, 'thigh' + side), sh = bp(skel, 'shin' + side), ft = bp(skel, 'foot' + side);
+    const ph = side === 'L' ? 0.7 : 2.4;
+    addDrape(vlerp(ua, fa, 0.5), vsub(fa, ua), 0.060 * s, 3, TAU / 0.07, 0.16, 0.006 * s, 0.5, 0.3, ph);
+    addDrape(vlerp(fa, ha, 0.5), vsub(ha, fa), 0.045 * s, 3, TAU / 0.06, 0.14, 0.006 * s, 0.5, 0.3, ph + 0.4);
+    addDrape(vlerp(th, sh, 0.5), vsub(sh, th), 0.100 * s, 4, TAU / 0.08, 0.24, 0.006 * s, 0.4, 0.2, ph + 0.8);
+    addDrape(vlerp(sh, ft, 0.5), vsub(ft, sh), 0.070 * s, 3, TAU / 0.07, 0.20, 0.006 * s, 0.4, 0.2, ph + 1.2);
+  }
+  addDrape([0.15 * s, 1.20, 0.02], [0, 1, 0], 0.15 * s, 3, TAU / 0.08, 0.30, 0.006 * s, 0.4, 0.2, 0.3);
+  addDrape([-0.15 * s, 1.20, -0.02], [0, 1, 0], 0.15 * s, 3, TAU / 0.08, 0.30, 0.006 * s, 0.4, 0.2, 2.1);
+  return { compression, centres: compression, tension, hang, drape, drapeNoise: { amp: 0.0018 * s, freq: 4 }, seed: 1 };
 }
 
 // ---------------------------------------------------------------------------
 // 3. HEAD, EYES, TEETH, HAIR
+// Eye centre: 12 mm ball set 4 mm deeper than the old bulge.
 function eyeCentre(skel, side) {
-  const s = skelScale(skel), Hd = bp(skel, 'head'), sgn = sideSign(side);
-  return [Hd[0] + sgn * 0.0315 * s, Hd[1] + 0.109 * s, Hd[2] + 0.0775 * s];
+  const s = hscale(skel), Hd = bp(skel, 'head'), sgn = sideSign(side);
+  return [Hd[0] + sgn * 0.0315 * s, Hd[1] + 0.109 * s, Hd[2] + 0.0735 * s];
 }
+// Thin soft lid that follows the ball: a 13.6 mm shell, 1.2 mm thick, cut by a
+// 27 x 10 mm almond. The upper lid drops 1.8 mm so it covers the top of the iris.
 function lidShape(E, s, side, upper) {
   const sgn = sideSign(side);
-  const R = 0.0140 * s, t = 0.0018 * s;
-  const halfW = 0.015 * s, openHalf = 0.0055 * s;
+  const R = 0.0136 * s, t = 0.0012 * s;
+  const halfW = 0.0135 * s, openHalf = 0.0050 * s;
   return fn(function (x, y, z) {
     const dx = x - E[0], dy = y - E[1], dz = z - E[2];
     const rr = Math.sqrt(dx * dx + dy * dy + dz * dz);
     const shell = Math.abs(rr - R) - t * 0.5;
-    const xx = dx, zz = dz;
-    const q = Math.abs(xx) / halfW;
+    const q = Math.abs(dx) / halfW;
     const arch = Math.sqrt(Math.max(0, 1 - q * q));
-    // Almond fissure: 11 mm high, 30 mm wide, inner canthus 2 mm lower.
-    const edge = openHalf * arch + sgn * 0.12 * xx + 0.12 * zz;
+    const drop = upper ? 0.0018 * s : 0;
+    const edge = openHalf * arch - drop + sgn * 0.10 * dx + 0.10 * dz;
     const region = upper ? -(dy - edge) : (dy - edge);
-    return smax(shell, region, 0.0004 * s);
+    return smax(shell, region, 0.0006 * s);
   }, E, R + 0.004 * s);
 }
 function buildEye(part, skel, side, o) {
-  const s = skelScale(skel), E = eyeCentre(skel, side), sgn = sideSign(side);
+  const s = hscale(skel), E = eyeCentre(skel, side), sgn = sideSign(side);
   const skin = o.skin || [0.62, 0.46, 0.38];
-  const eyeR = 0.0122 * s;
-  part.add(sphere(eyeR).at(E[0], E[1], E[2]), { k: 0.0008 * s, mat: 0, color: [0.82, 0.80, 0.75], rough: 0.08, bone: 'head' });
+  const eyeR = 0.012 * s;
+  // Sclera is grey-pink, never pure white.
+  part.add(sphere(eyeR).at(E[0], E[1], E[2]), { k: 0.0008 * s, mat: 0, color: [0.80, 0.76, 0.74], rough: 0.08, bone: 'head' });
   part.add(lidShape(E, s, side, true), { k: 0.0005 * s, mat: 0, color: skin, rough: 0.50, bone: 'head' });
   part.add(lidShape(E, s, side, false), { k: 0.0005 * s, mat: 0, color: skin, rough: 0.50, bone: 'head' });
-
-  const R = 0.0140 * s, halfW = 0.015 * s, openHalf = 0.0055 * s;
-  const lash = [];
-  const crease = [];
-  for (let i = 0; i <= 10; i++) {
-    const x = lerp(-halfW * 0.98, halfW * 0.98, i / 10);
-    const q = Math.abs(x) / halfW;
-    const arch = Math.sqrt(Math.max(0, 1 - q * q));
-    const edge = openHalf * arch + sgn * 0.12 * x;
-    const z = Math.sqrt(Math.max(0.000001, R * R - x * x - edge * edge));
-    lash.push([E[0] + x, E[1] + edge, E[2] + z + 0.0003 * s]);
-    const cy = edge + 0.004 * s;
-    const cz = Math.sqrt(Math.max(0.000001, R * R - x * x - cy * cy));
-    crease.push([E[0] + x * 0.82, E[1] + cy, E[2] + cz]);
-  }
-  part.add(tube(lash, 0.00045 * s, 0.0002 * s), { k: 0.0003 * s, mat: 15, color: [0.035, 0.025, 0.022], rough: 0.65, bone: 'head' });
-  part.groove(tube(crease, 0.0008 * s, 0.0003 * s), { width: 0.0010 * s, depth: 0.0010 * s, k: 0.0008 * s, mat: 1, color: [skin[0] * 0.72, skin[1] * 0.72, skin[2] * 0.72], rough: 0.6, bone: 'head' });
-  const lower = [];
-  for (let i = 0; i <= 8; i++) {
-    const x = lerp(-halfW * 0.90, halfW * 0.90, i / 8);
-    const q = Math.abs(x) / halfW;
-    const arch = Math.sqrt(Math.max(0, 1 - q * q));
-    const edge = -openHalf * arch + sgn * 0.12 * x;
-    const z = Math.sqrt(Math.max(0.000001, R * R - x * x - edge * edge));
-    lower.push([E[0] + x, E[1] + edge, E[2] + z + 0.0002 * s]);
-  }
-  part.add(tube(lower, 0.00025 * s, 0.00015 * s), { k: 0.0002 * s, mat: 1, color: [skin[0] * 0.70, skin[1] * 0.68, skin[2] * 0.68], rough: 0.6, bone: 'head' });
+  // Tear duct at the inner canthus.
+  const innerX = E[0] - sgn * 0.0125 * s;
+  part.add(ellipsoid(0.0035 * s, 0.0025 * s, 0.0030 * s).at(innerX, E[1] - 0.001 * s, E[2] + 0.006 * s),
+    { k: 0.001 * s, mat: 0, color: [0.62, 0.42, 0.40], rough: 0.50, bone: 'head' });
+  // Soft lower bag.
+  part.add(ellipsoid(0.014 * s, 0.005 * s, 0.008 * s).at(E[0], E[1] - 0.012 * s, E[2] + 0.002 * s),
+    { k: 0.003 * s, mat: 0, color: skin, rough: 0.55, bone: 'head' });
 }
 function makeEyePaint(skel, o) {
-  const s = skelScale(skel), Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
+  const s = hscale(skel), Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
   const eyeColor = o.eyeColor || [0.35, 0.28, 0.20];
   const EL = eyeCentre(skel, 'L'), ER = eyeCentre(skel, 'R');
   const iris = Z > 0.3 ? [0.55, 0.62, 0.64] : eyeColor;
@@ -638,46 +863,39 @@ function makeEyePaint(skel, o) {
       const E = i === 0 ? EL : ER;
       const dx = x - E[0], dy = y - E[1], dz = z - E[2];
       const rr = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const eyeR = 0.0122 * s;
+      const eyeR = 0.012 * s;
       if (dz < 0.001 * s || Math.abs(rr - eyeR) > eyeR * 0.20) continue;
       const theta = Math.atan2(Math.hypot(dx, dy), Math.max(0.000001, dz));
       const phi = Math.atan2(dy, dx);
-      const pupilR = Z > 0.3 ? 0.10 : 0.17;
-      if (theta < pupilR) {
+      // Upper-lid shadow on the ball.
+      const shade = dy > 0.001 * s ? 0.12 : 0;
+      if (theta < 0.13) {
+        // Pupil ~3 mm, painted on the ball facing forward.
         const p = Z > 0.3 ? 0.075 : 0.020;
         v.r = p; v.g = p; v.b = p;
-      } else if (theta < 0.48) {
+      } else if (theta < 0.46) {
+        // Iris 11 mm with a dark limbal ring.
         const radial = 0.86 + 0.14 * Math.sin(phi * 18 + noise3(x * 700, y * 700, z * 700) * 4);
-        const limbal = clamp((theta - 0.39) / 0.09, 0, 1) * 0.55;
+        const limbal = clamp((theta - 0.39) / 0.07, 0, 1) * 0.55;
         v.r = lerp(iris[0] * radial, 0.08, limbal);
         v.g = lerp(iris[1] * radial, 0.10, limbal);
         v.b = lerp(iris[2] * radial, 0.11, limbal);
       } else {
+        // Grey-pink sclera with a few fine veins toward the corners.
         const corner = clamp((Math.abs(dx) / (eyeR * 0.95) - 0.40) / 0.60, 0, 1);
         const vein = Math.pow(Math.max(0, ridge3(x * 850, y * 850, z * 850, 2) - 0.52), 1.4) * corner;
-        const sr = Z > 0.3 ? 0.64 : 0.84, sg = Z > 0.3 ? 0.59 : 0.82, sb = Z > 0.3 ? 0.46 : 0.77;
+        const sr = Z > 0.3 ? 0.64 : 0.80, sg = Z > 0.3 ? 0.59 : 0.76, sb = Z > 0.3 ? 0.46 : 0.74;
         v.r = lerp(sr, 0.48, clamp(vein * 2.2 + (Z > 0.3 ? corner * 0.25 : 0), 0, 1));
         v.g = lerp(sg, 0.12, clamp(vein * 2.0, 0, 1));
         v.b = lerp(sb, 0.10, clamp(vein * 2.0, 0, 1));
       }
+      v.r = lerp(v.r, 0.0, shade); v.g = lerp(v.g, 0.0, shade); v.b = lerp(v.b, 0.0, shade);
       v.rough = 0.08;
       return;
     }
   };
 }
 
-function taperedTooth(w, h, d, taper) {
-  const r = Math.min(w, h, d) * 0.16;
-  return fn(function (x, y, z) {
-    const t = clamp(y / h + 0.5, 0, 1);
-    const q = lerp(1, taper, t);
-    const qx = Math.abs(x) - w * 0.5 * q;
-    const qy = Math.abs(y) - h * 0.5;
-    const qz = Math.abs(z) - d * 0.5 * q;
-    const mx = Math.max(qx, 0), my = Math.max(qy, 0), mz = Math.max(qz, 0);
-    return Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(qx, qy, qz), 0) - r;
-  }, [0, 0, 0], Math.hypot(w, h, d));
-}
 // Arc-length sampled parabola: 48 mm wide, 42 mm deep at s=1.
 function dentalArch(count, width, depth) {
   const n = 240;
@@ -703,9 +921,21 @@ function dentalArch(count, width, depth) {
   }
   return out;
 }
+function taperedTooth(w, h, d, taper) {
+  const r = Math.min(w, h, d) * 0.16;
+  return fn(function (x, y, z) {
+    const t = clamp(y / h + 0.5, 0, 1);
+    const q = lerp(1, taper, t);
+    const qx = Math.abs(x) - w * 0.5 * q;
+    const qy = Math.abs(y) - h * 0.5;
+    const qz = Math.abs(z) - d * 0.5 * q;
+    const mx = Math.max(qx, 0), my = Math.max(qy, 0), mz = Math.max(qz, 0);
+    return Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(qx, qy, qz), 0) - r;
+  }, [0, 0, 0], Math.hypot(w, h, d));
+}
 export function buildTeeth(part, o) {
   const skel = skelMapOf(o.skel);
-  const s = skelScale(skel), Hd = bp(skel, 'head');
+  const s = hscale(skel), Hd = bp(skel, 'head');
   const Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
   const jawOpen = o.jawOpen === undefined ? 0 : o.jawOpen;
   const rng = rngFrom(o.seed === undefined ? 77 : o.seed);
@@ -753,8 +983,12 @@ export function buildTeeth(part, o) {
   });
 }
 
+// Hair: a real volume 12-25 mm above the scalp with a clear hairline edge,
+// built of 60-120 overlapping tapered clumps that follow a flow direction.
+// Styles: short, messy, long, pony, bald. Long hair falls as thick connected
+// sheets over the ears and down the neck to the shoulders, never free strands.
 function hairClumpShape(skel, o) {
-  const s = skelScale(skel), Hd = bp(skel, 'head');
+  const s = hscale(skel), Hd = bp(skel, 'head');
   const style = (o.hair && o.hair.style) || 'short';
   const Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
   const rng = rngFrom((o.seed === undefined ? 1 : o.seed) + 991);
@@ -765,24 +999,65 @@ function hairClumpShape(skel, o) {
     segs.push({ ax: a[0], ay: a[1], az: a[2], dx, dy, dz, l2: dx * dx + dy * dy + dz * dz || 1e-9, r0, r1 });
     if (r0 > maxR) maxR = r0; if (r1 > maxR) maxR = r1;
   };
-  const count = style === 'long' ? 96 : style === 'bun' ? 72 : 64;
+  const cranC = [Hd[0], Hd[1] + 0.130 * s, Hd[2] - 0.008 * s];
+  const rx = 0.077 * s, ry = 0.093 * s, rz = 0.097 * s;
+  const count = style === 'long' ? 110 : style === 'pony' ? 90 : style === 'messy' ? 100 : 80;
+  const gather = style === 'pony' ? [Hd[0], Hd[1] + 0.10 * s, Hd[2] - 0.10 * s] : null;
   for (let i = 0; i < count; i++) {
-    const a = (i / count) * TAU + (rng() - 0.5) * 0.10;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    if (Z > 0.3 && rng() < 0.24) continue; // thinning and missing patches
-    const rad = (0.050 + rng() * 0.022) * s;
-    const top = [Hd[0] + (rng() - 0.5) * 0.025 * s, Hd[1] + (0.180 + rng() * 0.012) * s, Hd[2] - 0.010 * s + (rng() - 0.5) * 0.020 * s];
-    const mid = [Hd[0] + ca * rad, Hd[1] + (0.120 + rng() * 0.035) * s, Hd[2] + sa * rad - 0.015 * s];
-    let endY = 0.035 + rng() * 0.040;
-    if (style === 'long') endY = -0.10 - rng() * 0.08;
-    else if (style === 'bun') endY = -0.025 - rng() * 0.05;
-    else if (style === 'buzz') endY = 0.105 + rng() * 0.025;
-    if (Z > 0.3) endY += 0.025 * rng();
-    const bot = [Hd[0] + ca * (rad + 0.015 * s), Hd[1] + endY * s, Hd[2] + sa * (rad + 0.015 * s) - 0.025 * s];
-    const r0 = (style === 'buzz' ? 0.0020 : 0.0032 + rng() * 0.0008) * s;
-    const r1 = r0 * 0.72, r2 = r0 * 0.20;
-    addSeg(top, mid, r0, r1);
-    addSeg(mid, bot, r1, r2);
+    if (Z > 0.3 && rng() < 0.18) continue; // thinning and missing patches
+    const a = rng() * TAU;
+    const el = lerp(0.10, 1.30, rng());
+    const ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(el), se = Math.sin(el);
+    const dir = [ca * ce, se, sa * ce];
+    // Hairline: no clumps on the face below the forehead.
+    if (dir[2] > 0.55 && dir[1] < 0.55 && rng() < 0.7) continue;
+    const root = [cranC[0] + dir[0] * rx * 0.9, cranC[1] + dir[1] * ry * 0.9, cranC[2] + dir[2] * rz * 0.9];
+    let flow;
+    if (style === 'long') flow = [dir[0] * 0.6, -0.9, dir[2] * 0.6 - 0.2];
+    else if (style === 'pony') flow = [gather[0] - root[0], gather[1] - root[1], gather[2] - root[2]];
+    else {
+      flow = [dir[0] * 0.8, -0.25 - rng() * 0.3, dir[2] * 0.8];
+      if (style === 'messy') flow = [flow[0] + (rng() - 0.5) * 0.8, flow[1] + (rng() - 0.5) * 0.6, flow[2] + (rng() - 0.5) * 0.8];
+    }
+    flow = vnorm(flow);
+    const len = style === 'long' ? lerp(0.10, 0.22, rng()) : style === 'pony' ? lerp(0.06, 0.12, rng()) : lerp(0.035, 0.085, rng());
+    const r0 = (style === 'long' ? 0.009 : style === 'messy' ? 0.007 : 0.006) * s * (0.8 + rng() * 0.5);
+    const r1 = r0 * 0.55, r2 = r0 * 0.22;
+    const lift = (0.012 + rng() * 0.013) * s;
+    const p0 = [root[0] + flow[0] * lift * 0.3, root[1] + flow[1] * lift * 0.3 + lift * 0.4, root[2] + flow[2] * lift * 0.3];
+    const p1 = [p0[0] + flow[0] * len * 0.5, p0[1] + flow[1] * len * 0.5, p0[2] + flow[2] * len * 0.5];
+    const p2 = [p0[0] + flow[0] * len, p0[1] + flow[1] * len, p0[2] + flow[2] * len];
+    if (style === 'long') {
+      // Keep the sheet against the head and shoulders.
+      const side = Math.sign(p2[0] - Hd[0]) || 1;
+      p2[0] = Hd[0] + side * lerp(0.07, 0.10, rng()) * s;
+      p2[1] = Math.max(p2[1], Hd[1] - 0.16 * s);
+      p2[2] = Hd[2] - lerp(0.02, 0.07, rng()) * s;
+      p1[0] = lerp(p1[0], p2[0], 0.4); p1[2] = lerp(p1[2], p2[2], 0.4);
+    }
+    addSeg(p0, p1, r0, r1);
+    addSeg(p1, p2, r1, r2);
+  }
+  // Pony tail: a gathered bundle, not loose strands.
+  if (style === 'pony' && gather) {
+    const tie = [gather[0], gather[1] - 0.01 * s, gather[2] - 0.01 * s];
+    const end = [gather[0] + (rng() - 0.5) * 0.02 * s, gather[1] - 0.16 * s, gather[2] - 0.06 * s];
+    for (let i = 0; i < 10; i++) {
+      const off = [(rng() - 0.5) * 0.02 * s, (rng() - 0.5) * 0.02 * s, (rng() - 0.5) * 0.02 * s];
+      addSeg([tie[0] + off[0], tie[1] + off[1], tie[2] + off[2]],
+        [end[0] + off[0] * 2, end[1] + off[1], end[2] + off[2]], 0.010 * s, 0.004 * s);
+    }
+  }
+  // Long back sheet: thick connected clumps down the back of the head/neck.
+  if (style === 'long') {
+    for (let i = 0; i < 16; i++) {
+      const x = Hd[0] + lerp(-0.085, 0.085, i / 15) * s;
+      const top = [x, Hd[1] + 0.10 * s, Hd[2] - 0.075 * s];
+      const mid = [x, Hd[1] - 0.02 * s, Hd[2] - 0.095 * s];
+      const bot = [x, Hd[1] - 0.15 * s, Hd[2] - 0.075 * s];
+      addSeg(top, mid, 0.012 * s, 0.010 * s);
+      addSeg(mid, bot, 0.010 * s, 0.006 * s);
+    }
   }
   let R = 0.20 * s;
   for (let i = 0; i < segs.length; i++) {
@@ -798,7 +1073,7 @@ function hairClumpShape(skel, o) {
       const h = clamp((px * c.dx + py * c.dy + pz * c.dz) / c.l2, 0, 1);
       const qx = px - c.dx * h, qy = py - c.dy * h, qz = pz - c.dz * h;
       const dd = Math.sqrt(qx * qx + qy * qy + qz * qz) - lerp(c.r0, c.r1, h);
-      d = smin(d, dd, 0.0025 * s);
+      d = smin(d, dd, 0.003 * s);
     }
     return d;
   }, [Hd[0], Hd[1] + 0.08 * s, Hd[2]], R);
@@ -806,37 +1081,48 @@ function hairClumpShape(skel, o) {
 function buildHair(part, skel, o) {
   const hair = o.hair;
   if (!hair || hair.style === 'bald') return;
-  const s = skelScale(skel), Hd = bp(skel, 'head');
+  const s = hscale(skel), Hd = bp(skel, 'head');
   const Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
   const style = hair.style;
   const hc = hair.color || [0.08, 0.06, 0.05];
   const rng = rngFrom((o.seed === undefined ? 1 : o.seed) + 313);
   const cran = ellipsoid(0.077 * s, 0.093 * s, 0.097 * s).at(Hd[0], Hd[1] + 0.130 * s, Hd[2] - 0.008 * s);
   const skullOf = { distAt(x, y, z) { return cran.dist(x, y, z); }, computeBounds() { return cran.bb; } };
-  const hairRegion = fn(function (x, y, z) {
+  // Scalp region expanded 12-25 mm, cut by a hairline plane at the forehead.
+  const scalpRegion = fn(function (x, y, z) {
     const lx = (x - Hd[0]) / s, ly = (y - Hd[1]) / s, lz = (z - Hd[2]) / s;
-    const ex = lx / 0.090, ey = (ly - 0.125) / 0.105, ez = (lz + 0.005) / 0.110;
+    const ex = lx / 0.092, ey = (ly - 0.125) / 0.112, ez = (lz + 0.005) / 0.115;
     const ds = (Math.sqrt(ex * ex + ey * ey + ez * ez) - 1) * 0.09;
     const face = (0.45 * (ly - 0.10) + (lz - 0.075)) / 1.096;
     const top = 0.16 - ly;
     return smax(ds, Math.min(face, top), 0.012);
   }, [Hd[0], Hd[1] + 0.13 * s, Hd[2]], 0.20 * s);
+  let hairRegion = scalpRegion;
+  if (style === 'long') {
+    const back = ellipsoid(0.095 * s, 0.16 * s, 0.05 * s).at(Hd[0], Hd[1] - 0.02 * s, Hd[2] - 0.075 * s);
+    hairRegion = fn(function (x, y, z) { return smin(scalpRegion.dist(x, y, z), back.dist(x, y, z), 0.02); },
+      [Hd[0], Hd[1] + 0.02 * s, Hd[2] - 0.04 * s], 0.24 * s);
+  } else if (style === 'pony') {
+    const g = ellipsoid(0.04 * s, 0.05 * s, 0.05 * s).at(Hd[0], Hd[1] + 0.10 * s, Hd[2] - 0.10 * s);
+    hairRegion = fn(function (x, y, z) { return smin(scalpRegion.dist(x, y, z), g.dist(x, y, z), 0.015); },
+      [Hd[0], Hd[1] + 0.10 * s, Hd[2] - 0.05 * s], 0.22 * s);
+  }
   const bias = function (x, y, z) {
     let b = 0.0035 * noise3(x * 60, y * 60, z * 60) + 0.0018 * noise3(x * 140, y * 140, z * 140);
     if (style === 'patchy' || Z > 0.3) b -= Math.max(0, noise3(x * 30, y * 30, z * 30) - 0.10) * 0.030;
     return b;
   };
-  const thick = (style === 'buzz' ? 0.003 : style === 'long' ? 0.010 : 0.007) * s;
-  part.wrap(hairRegion, { of: skullOf, bias, thick, off: 0.003 * s, k: 0.005, mat: 15, color: hc, rough: 0.62, bone: 'head' });
-  part.add(hairClumpShape(skel, o), { k: 0.003 * s, mat: 15, color: hc, rough: 0.62, bone: 'head' });
-  // Fine scalp streaks, cut into the thin cap rather than painted on a balloon.
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * TAU + 0.2;
+  const thick = (style === 'buzz' ? 0.004 : style === 'long' ? 0.014 : 0.010) * s;
+  part.wrap(hairRegion, { of: skullOf, bias, thick, off: 0.004 * s, k: 0.005, mat: 15, color: hc, rough: 0.62, bone: 'head' });
+  part.add(hairClumpShape(skel, o), { k: 0.004 * s, mat: 15, color: hc, rough: 0.62, bone: 'head' });
+  // Deep grooves along the flow, cut into the volume (never sub-cell).
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * TAU + 0.2;
     const ca = Math.cos(a), sa = Math.sin(a);
     const pts = [[Hd[0] + ca * 0.015 * s, Hd[1] + 0.185 * s, Hd[2] + sa * 0.015 * s],
       [Hd[0] + ca * 0.055 * s, Hd[1] + 0.145 * s, Hd[2] + sa * 0.055 * s - 0.010 * s],
       [Hd[0] + ca * 0.080 * s, Hd[1] + 0.090 * s, Hd[2] + sa * 0.080 * s - 0.020 * s]];
-    part.groove(tube(pts, 0.0012 * s, 0.001), { width: 0.0015 * s, depth: 0.0015 * s, k: 0.001, mat: 15, color: [hc[0] * 0.55, hc[1] * 0.55, hc[2] * 0.55], rough: 0.7, bone: 'head' });
+    part.groove(tube(pts, 0.0025 * s, 0.002), { width: 0.0030 * s, depth: 0.0020 * s, k: 0.001, mat: 15, color: [hc[0] * 0.55, hc[1] * 0.55, hc[2] * 0.55], rough: 0.7, bone: 'head' });
   }
   if (Z > 0.3) {
     for (let i = 0; i < 6; i++) {
@@ -845,20 +1131,25 @@ function buildHair(part, skel, o) {
         { k: 0.002 * s, mat: 1, color: [0.25, 0.12, 0.10], rough: 0.85, bone: 'head' });
     }
   }
+  // Darker roots, strand highlights, grey streaks.
   part.paint(function (x, y, z, v) {
     if (v == null || v.mat !== 15) return;
+    const d = cran.dist(x, y, z);
+    const root = clamp(1 - d / (0.030 * s), 0, 1);
     const n = fbm3(x * 90, y * 90, z * 90, 3) * 0.5 + 0.5;
     const t = 0.20 + n * 0.35;
     v.r = lerp(v.r, hc[0] * 1.8 + 0.03, t);
     v.g = lerp(v.g, hc[1] * 1.8 + 0.025, t);
     v.b = lerp(v.b, hc[2] * 1.8 + 0.020, t);
+    v.r = lerp(v.r, hc[0] * 0.35, root * 0.6);
+    v.g = lerp(v.g, hc[1] * 0.35, root * 0.6);
+    v.b = lerp(v.b, hc[2] * 0.35, root * 0.6);
   });
 }
 
 function addFaceLines(part, skel, o) {
-  const s = skelScale(skel), Hd = bp(skel, 'head');
+  const s = hscale(skel), Hd = bp(skel, 'head');
   const Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
-  const female = o.sex === 'f';
   const G = clamp(o.gaunt === undefined ? 0 : o.gaunt, 0, 1);
   const skin = o.skin || [0.62, 0.46, 0.38];
   const lineCol = [skin[0] * 0.70, skin[1] * 0.70, skin[2] * 0.70];
@@ -889,14 +1180,14 @@ function addFaceLines(part, skel, o) {
   Gr(capsule(L(-0.018, 0.015, 0.090), L(0.018, 0.015, 0.090), 0.0010 * s), { width: 0.0015 * s, depth: 0.0012 * s });
   // Philtrum columns and vermilion border are geometry, not a painted dot.
   for (const sgn of [1, -1]) {
-    part.add(capsule(L(sgn * 0.004, 0.062, 0.100), L(sgn * 0.005, 0.052, 0.104), 0.0015 * s), { k: 0.001 * s, mat: 0, color: skin, rough: 0.5, bone: 'head' });
+    part.add(capsule(L(sgn * 0.004, 0.062, 0.100), L(sgn * 0.005, 0.052, 0.104), 0.0025 * s), { k: 0.001 * s, mat: 0, color: skin, rough: 0.5, bone: 'head' });
   }
 }
 
 export function buildHead(part, o) {
   const skel = skelMapOf(o.skel);
-  const s = skelScale(skel);
-  const Hd = bp(skel, 'head'), Ht = skel.head.tail;
+  const s = hscale(skel);
+  const Hd = bp(skel, 'head');
   const J = bp(skel, 'jaw'), Jt = skel.jaw.tail;
   const female = (o.sex || 'm') === 'f';
   const G = clamp(o.gaunt === undefined ? 0 : o.gaunt, 0, 1);
@@ -955,21 +1246,22 @@ export function buildHead(part, o) {
     A(ellipsoid(0.008 * s, 0.011 * s, 0.006 * s).at(p[0], p[1], p[2] - 0.006 * s), { k: 0.003, mat: 2, color: [0.34, 0.06, 0.06], rough: 0.6, bone: 'head' });
   }
 
+  // Softer cheek bones, continuous jaw line.
   for (const sgn of [1, -1]) {
     const asym = Z > 0.3 ? sgn * 0.002 * s : 0;
-    A(ellipsoid(0.028 * s, 0.018 * s, 0.022 * s).rot(0, 0, sgn * 0.3).at(...L(sgn * 0.050, 0.087 + asym / s, 0.066)), { k: 0.018, bone: 'head' });
-    A(ellipsoid(0.030 * s, 0.035 * s, 0.025 * s).at(...L(sgn * 0.040, 0.055, 0.070)), { k: 0.018, bone: 'head' });
+    A(ellipsoid(0.026 * s, 0.014 * s, 0.020 * s).rot(0, 0, sgn * 0.3).at(...L(sgn * 0.050, 0.087 + asym / s, 0.066)), { k: 0.022, bone: 'head' });
+    A(ellipsoid(0.030 * s, 0.035 * s, 0.025 * s).at(...L(sgn * 0.040, 0.055, 0.070)), { k: 0.020, bone: 'head' });
   }
-  A(ellipsoid(0.045 * s, 0.030 * s, 0.035 * s).at(...L(0, 0.055, 0.075)), { k: 0.018, bone: 'head' });
-  // Chin, mandible and jaw angle.
+  A(ellipsoid(0.045 * s, 0.030 * s, 0.035 * s).at(...L(0, 0.055, 0.075)), { k: 0.020, bone: 'head' });
+  // Chin, mandible and jaw angle, blended into one continuous line.
   const jawScale = female ? 0.90 : 1.0;
-  A(ellipsoid(0.022 * s, 0.018 * s, 0.020 * s).at(...L(0, 0.007, 0.083)), { k: 0.014, bone: 'jaw' });
+  A(ellipsoid(0.022 * s, 0.018 * s, 0.020 * s).at(...L(0, 0.007, 0.083)), { k: 0.016, bone: 'jaw' });
   for (const sgn of [1, -1]) {
-    A(cone(L(sgn * 0.058 * jawScale, 0.040, 0.012), L(0, 0.007, 0.083), 0.017 * s * jawScale, 0.014 * s * jawScale), { k: 0.018, bone: 'jaw' });
-    A(ellipsoid(0.018 * s, 0.022 * s, 0.020 * s).at(...L(sgn * 0.055 * jawScale, 0.025, 0.005)), { k: 0.014, bone: 'jaw' });
+    A(cone(L(sgn * 0.058 * jawScale, 0.040, 0.012), L(0, 0.007, 0.083), 0.017 * s * jawScale, 0.014 * s * jawScale), { k: 0.022, bone: 'jaw' });
+    A(ellipsoid(0.018 * s, 0.022 * s, 0.020 * s).at(...L(sgn * 0.055 * jawScale, 0.025, 0.005)), { k: 0.018, bone: 'jaw' });
   }
   A(tube([L(-0.058 * jawScale, 0.040, 0.012), L(-0.040 * jawScale, 0.020, 0.050), L(0, 0.007, 0.083), L(0.040 * jawScale, 0.020, 0.050), L(0.058 * jawScale, 0.040, 0.012)],
-    [0.014 * s, 0.016 * s, 0.018 * s, 0.016 * s, 0.014 * s], 0.010), { k: 0.018, bone: 'jaw' });
+    [0.014 * s, 0.016 * s, 0.018 * s, 0.016 * s, 0.014 * s], 0.010), { k: 0.022, bone: 'jaw' });
 
   // Ears: helix, antihelix, concha and lobe.
   for (const sgn of [1, -1]) {
@@ -988,11 +1280,15 @@ export function buildHead(part, o) {
   if (!o.lipless) {
     const lipFull = female ? 1.25 : 1.0;
     const thin = Z > 0.2 ? 0.45 : 1.0;
-    const upPts = [L(-0.025, 0.051, 0.098), L(-0.012, 0.053, 0.103), L(0, 0.052, 0.104), L(0.012, 0.053, 0.103), L(0.025, 0.051, 0.098)];
-    const loPts = [L(-0.025, 0.040, 0.098), L(-0.012, 0.038, 0.103), L(0, 0.037, 0.104), L(0.012, 0.038, 0.103), L(0.025, 0.040, 0.098)];
-    A(tube(upPts, [0.004 * s, 0.005 * s * lipFull * thin, 0.005 * s * lipFull * thin, 0.005 * s * lipFull * thin, 0.004 * s], 0.003), { k: 0.005, mat: Z > 0.2 ? 2 : 0, color: Z > 0.2 ? [0.28, 0.07, 0.07] : [0.55, 0.32, 0.30], rough: 0.48, bone: 'head' });
-    A(tube(loPts, [0.004 * s, 0.006 * s * lipFull * thin, 0.006 * s * lipFull * thin, 0.006 * s * lipFull * thin, 0.004 * s], 0.003), { k: 0.005, mat: Z > 0.2 ? 2 : 0, color: Z > 0.2 ? [0.28, 0.07, 0.07] : [0.55, 0.32, 0.30], rough: 0.48, bone: 'jaw' });
-    Gr(capsule(L(-0.025, 0.045, 0.100), L(0.025, 0.045, 0.100), 0.0015 * s), { width: 0.002 * s, depth: 0.002 * s, bone: 'head' });
+    // Modest lips that meet at the corners: no floating stray pieces.
+    const upPts = [L(-0.022, 0.051, 0.098), L(-0.011, 0.053, 0.103), L(0, 0.052, 0.104), L(0.011, 0.053, 0.103), L(0.022, 0.051, 0.098)];
+    const loPts = [L(-0.022, 0.040, 0.098), L(-0.011, 0.038, 0.103), L(0, 0.037, 0.104), L(0.011, 0.038, 0.103), L(0.022, 0.040, 0.098)];
+    A(tube(upPts, [0.0035 * s, 0.0042 * s * lipFull * thin, 0.0042 * s * lipFull * thin, 0.0042 * s * lipFull * thin, 0.0035 * s], 0.003), { k: 0.006, mat: Z > 0.2 ? 2 : 0, color: Z > 0.2 ? [0.28, 0.07, 0.07] : [0.55, 0.32, 0.30], rough: 0.48, bone: 'head' });
+    A(tube(loPts, [0.0035 * s, 0.0048 * s * lipFull * thin, 0.0048 * s * lipFull * thin, 0.0048 * s * lipFull * thin, 0.0035 * s], 0.003), { k: 0.006, mat: Z > 0.2 ? 2 : 0, color: Z > 0.2 ? [0.28, 0.07, 0.07] : [0.55, 0.32, 0.30], rough: 0.48, bone: 'jaw' });
+    for (const sgn of [1, -1]) {
+      A(ellipsoid(0.0035 * s, 0.0035 * s, 0.0035 * s).at(...L(sgn * 0.022, 0.0455, 0.099)), { k: 0.003, mat: Z > 0.2 ? 2 : 0, color: Z > 0.2 ? [0.28, 0.07, 0.07] : [0.55, 0.32, 0.30], rough: 0.48, bone: 'head' });
+    }
+    Gr(capsule(L(-0.022, 0.045, 0.100), L(0.022, 0.045, 0.100), 0.0015 * s), { width: 0.002 * s, depth: 0.002 * s, bone: 'head' });
     if (Z > 0.2) {
       for (let i = 0; i < 5; i++) {
         const x = lerp(-0.020, 0.020, i / 4);
@@ -1071,6 +1367,11 @@ export function buildHand(part, side, o) {
   const A = (shape, opt) => part.add(shape, Object.assign({ mat, color: col, rough, k: 0.006 }, opt));
   const frame = (base, origin) => frameShape(base, origin, f.w, f.u, f.n);
 
+  // Wrist bridge: 60 mm wide, continuous with the forearm skin so there is no
+  // gap or cuff between the sleeve end and the hand.
+  A(capsule(vadd(f.hp, vscale(f.u, -0.030 * s)), f.palmCentre, 0.030 * s), { k: 0.010, bone: handBone });
+  A(ellipsoid(0.030 * s, 0.026 * s, 0.028 * s).at(f.hp[0], f.hp[1], f.hp[2]), { k: 0.008, bone: handBone });
+
   // Palm is 28 mm thick, with thenar/hypothenar masses and a dorsal pad.
   A(frame(box(0.0425 * s, 0.045 * s, 0.014 * s, 0.008 * s), f.palmCentre), { k: 0.010, bone: handBone });
   const thenarC = vadd(f.palmCentre, vadd(vscale(f.w, 0.025 * s), vadd(vscale(f.u, -0.010 * s), vscale(f.n, 0.005 * s))));
@@ -1111,9 +1412,10 @@ export function buildHand(part, side, o) {
       const tip = vadd(j2, vadd(vscale(f.u, fd.len[2] * 0.5 * s), vscale(f.n, -0.018 * s)));
       pts = [base, j1, j2, tip];
     } else {
+      // Slight natural curl at the middle and distal joints.
       const j1 = vadd(base, vadd(vscale(f.u, fd.len[0] * 0.9 * s), vscale(f.n, 0.004 * s)));
-      const j2 = vadd(j1, vadd(vscale(f.u, fd.len[1] * 0.8 * s), vscale(f.n, -0.006 * s)));
-      const tip = vadd(j2, vadd(vscale(f.u, fd.len[2] * 0.7 * s), vscale(f.n, -0.010 * s)));
+      const j2 = vadd(j1, vadd(vscale(f.u, fd.len[1] * 0.8 * s), vscale(f.n, -0.010 * s)));
+      const tip = vadd(j2, vadd(vscale(f.u, fd.len[2] * 0.7 * s), vscale(f.n, -0.016 * s)));
       pts = [base, j1, j2, tip];
     }
     const radii = [fd.r * s, fd.r * 0.90 * s, fd.r * 0.80 * s, fd.r * 0.70 * s];
@@ -1122,9 +1424,9 @@ export function buildHand(part, side, o) {
     // Dorsal tendon and a separate nail on every finger.
     const tendon0 = vadd(vadd(f.hp, vscale(f.u, -0.010 * s)), vscale(f.n, -0.014 * s));
     const tendon1 = vadd(vadd(base, vscale(f.u, -0.006 * s)), vscale(f.n, -0.014 * s));
-    A(capsule(tendon0, tendon1, 0.0016 * s), { k: 0.002, bone: handBone, color: [col[0] * 1.05, col[1] * 1.05, col[2] * 1.05] });
+    A(capsule(tendon0, tendon1, 0.0022 * s), { k: 0.002, bone: handBone, color: [col[0] * 1.05, col[1] * 1.05, col[2] * 1.05] });
     const nailC = vadd(vadd(pts[3], vscale(f.u, -0.004 * s)), vscale(f.n, -0.004 * s));
-    A(frame(ellipsoid(0.0040 * s, 0.0055 * s, 0.0014 * s), nailC), { k: 0.0015, mat: 16, color: [0.66, 0.59, 0.52], rough: 0.35, bone: fingerBone });
+    A(frame(ellipsoid(0.0040 * s, 0.0055 * s, 0.0022 * s), nailC), { k: 0.0015, mat: 16, color: [0.66, 0.59, 0.52], rough: 0.35, bone: fingerBone });
   }
   // Webbing between adjacent fingers.
   for (let i = 0; i < 3; i++) {
@@ -1154,12 +1456,12 @@ export function buildHand(part, side, o) {
     for (let k = 0; k < pts.length - 1; k++) A(cone(pts[k], pts[k + 1], 0.011 * s * (1 - k * 0.15), 0.010 * s * (1 - k * 0.15)), { k: 0.005, bone: handBone });
     A(sphere(0.012 * s).at(pts[0][0], pts[0][1], pts[0][2]), { k: 0.003, bone: handBone });
     const nailC = vadd(vadd(pts[pts.length - 1], vscale(f.u, -0.004 * s)), vscale(f.n, -0.004 * s));
-    A(frame(ellipsoid(0.0045 * s, 0.006 * s, 0.0015 * s), nailC), { k: 0.0015, mat: 16, color: [0.66, 0.59, 0.52], rough: 0.35, bone: handBone });
+    A(frame(ellipsoid(0.0045 * s, 0.006 * s, 0.0022 * s), nailC), { k: 0.0015, mat: 16, color: [0.66, 0.59, 0.52], rough: 0.35, bone: handBone });
   }
   // Palmar creases.
   part.groove(capsule(vadd(f.palmCentre, vadd(vscale(f.w, -0.030 * s), vscale(f.n, 0.014 * s))),
     vadd(f.palmCentre, vadd(vscale(f.w, 0.030 * s), vscale(f.n, 0.014 * s))), 0.0015 * s),
-    { width: 0.002 * s, depth: 0.0015 * s, k: 0.002, mat, color: [col[0] * 0.75, col[1] * 0.75, col[2] * 0.75], rough, bone: handBone });
+    { width: 0.003 * s, depth: 0.002 * s, k: 0.002, mat, color: [col[0] * 0.75, col[1] * 0.75, col[2] * 0.75], rough, bone: handBone });
   if (glove) {
     const guardC = vadd(f.palmCentre, vscale(f.n, -0.016 * s));
     A(frame(box(0.040 * s, 0.030 * s, 0.008 * s, 0.004 * s), guardC), { k: 0.005, mat: 10, color: [0.15, 0.15, 0.16], rough: 0.5, bone: handBone });
@@ -1302,23 +1604,23 @@ export function buildBoot(part, side, o) {
     for (const sgn of [-1, 1]) {
       const p = footPoint(f, sgn * 0.026 * s, fw, yy);
       pair.push(p);
-      const ring = torus(0.0035 * s, 0.0010 * s);
+      const ring = torus(0.0035 * s, 0.0015 * s);
       A(footShape(ring, f, sgn * 0.026 * s, fw, yy), { k: 0.0015, mat: 11, color: [0.30, 0.30, 0.32], rough: 0.40, metal: 0.8, bone: 'shin' + side });
     }
     eyeletPos.push(pair);
     if (i > 0) {
       const prev = eyeletPos[i - 1];
-      A(capsule(prev[0], pair[1], 0.0018 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
-      A(capsule(prev[1], pair[0], 0.0018 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
+      A(capsule(prev[0], pair[1], 0.0025 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
+      A(capsule(prev[1], pair[0], 0.0025 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
     }
   }
   if (height > 0.10 * s) {
     const bowY = topY + 0.004 * s;
     for (const sgn of [-1, 1]) {
       const p = footPoint(f, sgn * 0.012 * s, 0.060 * s, bowY);
-      A(footShape(torus(0.012 * s, 0.0018 * s), f, sgn * 0.012 * s, 0.060 * s, bowY), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
+      A(footShape(torus(0.012 * s, 0.0022 * s), f, sgn * 0.012 * s, 0.060 * s, bowY), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
       const end = footPoint(f, sgn * 0.025 * s, 0.065 * s, bowY - 0.035 * s);
-      A(capsule(p, end, 0.0016 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
+      A(capsule(p, end, 0.0022 * s), { k: 0.002, mat: 21, color: laceCol, rough: 0.85, bone: 'shin' + side });
     }
   }
   // Toe-cap seam, back strap and pull loop.
@@ -1341,7 +1643,7 @@ function xyzv(x, y, z, v) {
 }
 export function paintSkin(o) {
   const skel = skelMapOf(o.skel);
-  const s = skelScale(skel);
+  const s = hscale(skel);
   const Z = clamp(o.zombie === undefined ? 0 : o.zombie, 0, 1);
   const sex = o.sex || 'm';
   const wounds = o.wounds || [];
@@ -1376,7 +1678,15 @@ export function paintSkin(o) {
       const beard = Math.exp(-Math.pow((y - (Hd[1] + 0.02 * s)) / (0.05 * s), 2)) * Math.exp(-Math.pow((z - (Hd[2] + 0.08 * s)) / (0.06 * s), 2));
       const bn = noise3(x * 120, y * 120, z * 120) * 0.5 + 0.5;
       const bt = beard * bn * 0.4;
-      r = lerp(r, 0.25, bt); g = lerp(g, 0.22, bt); b = lerp(b, 0.20, bt);
+      // Blue-ish stubble area, not just dark skin.
+      r = lerp(r, 0.26, bt); g = lerp(g, 0.26, bt); b = lerp(b, 0.32, bt);
+      // Brow hair strokes painted along the brow ridge.
+      const browY = Hd[1] + 0.123 * s, browZ = Hd[2] + 0.085 * s;
+      const bd = Math.exp(-Math.pow((y - browY) / (0.010 * s), 2)) * Math.exp(-Math.pow((z - browZ) / (0.02 * s), 2))
+        * Math.exp(-Math.pow((Math.abs(x) - 0.03) / (0.03 * s), 2));
+      const stroke = ridge3(x * 220, y * 220, z * 220, 2);
+      const bt2 = bd * clamp((stroke - 0.45) * 2, 0, 1) * 0.7;
+      r = lerp(r, 0.12, bt2); g = lerp(g, 0.10, bt2); b = lerp(b, 0.09, bt2);
     }
     const vein = ridge3(x * 40, y * 40, z * 40, 3);
     if (vein > 0.75) {

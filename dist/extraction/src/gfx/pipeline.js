@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { clamp, damp } from '../core/math.js';
-import { SUN_DIR, SKY_GLSL, makeEnv } from './sky.js';
+import { SKY_GLSL, makeEnv, evalTod, makeTodState, makeTodUniforms, TOD_KEYS } from './sky.js';
 import { WET_GLSL } from './wet.js';
+import { INTERIOR_GLSL } from './materials.js';
 import { LightPool } from './lights.js';
 
 // ---------------------------------------------------------------------------
@@ -62,18 +63,7 @@ vec3 reconNormal(vec2 uv, vec3 vp, vec2 texel){
 }
 `;
 
-const INTERIOR_GLSL = `
-uniform vec4 uBoxA[8];
-uniform vec4 uBoxB[8];
-uniform int uBoxN;
-bool inInterior(vec3 p){
-  for (int i = 0; i < 8; i++){
-    if (i >= uBoxN) break;
-    if (all(greaterThan(p, uBoxA[i].xyz)) && all(lessThan(p, uBoxB[i].xyz))) return true;
-  }
-  return false;
-}
-`;
+// INTERIOR_GLSL is shared from materials.js (centre/half + open flags + uBoxCount).
 
 // Soft-depth helpers consumed by fx materials through gfx.fxUniforms.
 export const FX_DEPTH_GLSL = `
@@ -207,7 +197,7 @@ void main(){
   vec3 vp = viewPos(d, uv);
   vec3 wp = (uCamWorld * vec4(vp, 1.0)).xyz;
   if (wp.y > 0.22){ fragColor = vec4(0.0); return; }
-  if (inInterior(wp)){ fragColor = vec4(0.0); return; }
+  if (insideInterior(wp)){ fragColor = vec4(0.0); return; }
   vec2 texel = 1.0 / uRes;
   vec3 nV = reconNormal(uv, vp, texel);
   vec3 nW = normalize((uCamWorld * vec4(nV, 0.0)).xyz);
@@ -300,6 +290,8 @@ void main(){
 
 const FOG_FRAG = SKY_GLSL + DEPTH_GLSL + INTERIOR_GLSL + `
 uniform float uTime;
+uniform float uFogMaxDist;
+uniform int uFogSteps;
 uniform sampler2D uSunShadowMap;
 uniform mat4 uSunShadowMat;
 uniform float uSunShadowPacked;
@@ -347,13 +339,10 @@ float noise3(vec3 p){
 }
 float fogDensity(vec3 p){
   float h = max(p.y, 0.0);
-  float sigma = 0.012 * exp(-h / 5.0);
+  float sigma = uFogDensity * exp(-h / 6.0);
   float n = noise3(p * 0.09 + vec3(uTime * 0.03, uTime * 0.012, uTime * 0.02));
-  sigma *= 0.65 + 0.7 * n;
-  for (int i = 0; i < 8; i++){
-    if (i >= uBoxN) break;
-    if (all(greaterThan(p, uBoxA[i].xyz)) && all(lessThan(p, uBoxB[i].xyz))){ sigma *= 0.25; break; }
-  }
+  sigma *= 0.7 + 0.6 * n;
+  if (insideInterior(p)) sigma *= 0.25;
   return sigma;
 }
 float sunShadow(vec3 wp){
@@ -410,19 +399,19 @@ void main(){
   vec2 uv = vUv;
   float d = texture(tDepth, uv).x;
   float z = linZ(d);
-  float maxDist = min(90.0, z);
+  float maxDist = min(uFogMaxDist, z);
   if (maxDist < 0.5){ fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   vec3 wp = worldPos(d, uv);
   vec3 rd = normalize(wp - uCamPos);
   float jitter = ign(gl_FragCoord.xy);
-  float stepLen = maxDist / 14.0;
+  float stepLen = maxDist / float(uFogSteps);
   float t = jitter * stepLen;
   vec3 sum = vec3(0.0);
   float trans = 1.0;
-  float cosT = dot(rd, SUN_DIR);
+  float cosT = dot(rd, uLightDir);
   float phase = hg(cosT, 0.76);
-  vec3 sunIn = uSunColor * phase * 0.5;
-  vec3 ambIn = skyFog(rd) * 0.55;
+  vec3 sunIn = uSunColor * phase * 0.6;
+  vec3 ambIn = skyFog(rd) * 0.35;
   vec3 lightSum = vec3(0.0);
   for (int k = 0; k < 6; k++){
     if (k >= uFogLightN) break;
@@ -430,6 +419,7 @@ void main(){
   }
   lightSum += torchFog(uCamPos, rd, 0.0, maxDist, 0.012);
   for (int i = 0; i < 14; i++){
+    if (i >= uFogSteps) break;
     vec3 p = uCamPos + rd * t;
     float sigma = fogDensity(p);
     float atten = exp(-sigma * stepLen);
@@ -444,27 +434,44 @@ void main(){
 }
 `;
 
-const FOG_UP_FRAG = DEPTH_GLSL + `
-uniform sampler2D tFog;
-uniform vec2 uFogTexel;
+const BILAT_UP_FRAG = `
+uniform sampler2D tSrc;
+uniform sampler2D tDepth;
+uniform vec2 uSrcTexel;
+uniform float uNear;
+uniform float uFar;
 in vec2 vUv;
 out vec4 fragColor;
+float bilLinZ(float d){
+  float z = d * 2.0 - 1.0;
+  return (2.0 * uNear * uFar) / (uFar + uNear - z * (uFar - uNear));
+}
 void main(){
   vec2 uv = vUv;
   float d0 = texture(tDepth, uv).x;
-  float z0 = linZ(d0);
+  float z0 = bilLinZ(d0);
+  float zc = max(z0, 0.1);
+  vec2 f = uv / uSrcTexel - 0.5;
+  vec2 i0 = floor(f);
+  vec2 fr = f - i0;
   vec4 sum = vec4(0.0);
   float wsum = 0.0;
-  for (int y = -1; y <= 1; y++){
-    for (int x = -1; x <= 1; x++){
-      vec2 o = vec2(float(x), float(y)) * uFogTexel;
-      vec2 suv = uv + o;
-      float d1 = texture(tDepth, suv).x;
-      float z1 = linZ(d1);
-      float w = exp(-abs(z1 - z0) / 2.0);
-      sum += texture(tFog, suv) * w;
+  for (int y = 0; y <= 1; y++){
+    for (int x = 0; x <= 1; x++){
+      vec2 off = vec2(float(x), float(y));
+      vec2 luv = (i0 + off + 0.5) * uSrcTexel;
+      float d1 = texture(tDepth, luv).x;
+      float z1 = bilLinZ(d1);
+      float bw = (x == 0 ? 1.0 - fr.x : fr.x) * (y == 0 ? 1.0 - fr.y : fr.y);
+      float w = bw * exp(-abs(z1 - z0) / (0.05 * zc));
+      sum += texture(tSrc, luv) * w;
       wsum += w;
     }
+  }
+  if (wsum < 1e-4){
+    vec2 nuv = (floor(f) + 0.5) * uSrcTexel;
+    sum = texture(tSrc, nuv);
+    wsum = 1.0;
   }
   fragColor = sum / wsum;
 }
@@ -681,15 +688,20 @@ void main(){
   col *= uExposure;
   col = toneMap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  vec3 shadowTint = vec3(0.92, 1.0, 1.08);
-  vec3 highTint = vec3(1.06, 1.0, 0.94);
+  vec3 shadowTint = vec3(0.88, 0.98, 1.12);
+  vec3 highTint = vec3(1.08, 1.0, 0.92);
   col *= mix(shadowTint, highTint, smoothstep(0.0, 1.0, l));
+  col = col * 0.985 + 0.004; // tiny lift so only small areas hit true black
   l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(vec3(l), col, uSaturation);
-  col = (col - 0.5) * uContrast + 0.5;
+  /* contrast is applied AFTER the sRGB transfer as a smooth S-curve that can
+     never clip: c = mix(c, c*c*(3-2c), amt). uContrast 1.10 -> amt 0.18. */
+  col = toSRGB(clamp(col, 0.0, 1.0));
+  float cAmt = clamp((uContrast - 1.0) * 1.8, 0.0, 0.6);
+  col = mix(col, col * col * (3.0 - 2.0 * col), cAmt);
   col = clamp(col, 0.0, 1.0);
   vec2 q = uv - 0.5;
-  float vig = 1.0 - dot(q, q) * 0.9;
+  float vig = 1.0 - dot(q, q) * 0.45;
   col *= clamp(vig, 0.0, 1.0);
   if (uHurt > 0.001){
     float pulse = 0.5 + 0.5 * sin(uTime * 8.0);
@@ -701,7 +713,6 @@ void main(){
   float bar = uLetterbox * 0.15;
   if (uv.y < bar || uv.y > 1.0 - bar) col = vec3(0.0);
   col *= (1.0 - uFade);
-  col = toSRGB(clamp(col, 0.0, 1.0));
   float g = hash12(gl_FragCoord.xy + uFrame * 0.1);
   col += (g - 0.5) * uGrain;
   float d1 = hash12(gl_FragCoord.xy) - 0.5;
@@ -745,7 +756,14 @@ export class Gfx {
     this.flash = 0;
     this.storm = 0;
     this.wet = 1;
+    this.rain = 0;
     this.exposure = 1.0;
+    this.tod = 0;
+    this._todTarget = 0;
+    this._todState = makeTodState();
+    this.envMaps = [];
+    this._envKey = -1;
+    this._pmrem = null;
     this.hurt = 0;
     this.fade = 0;
     this.cinema = { dof: 0, focus: 12, motionBlur: 0, letterbox: 0 };
@@ -759,10 +777,11 @@ export class Gfx {
       uWet: { value: 1 },
       uFlash: { value: 0 },
       uStorm: { value: 0 },
-      uBoxA: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      uBoxB: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) },
-      uBoxN: { value: 0 }
+      uBoxA: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
+      uBoxB: { value: Array.from({ length: 16 }, () => new THREE.Vector4()) },
+      uBoxCount: { value: 0 }
     };
+    Object.assign(this.shared, makeTodUniforms());
 
     this.fxUniforms = {
       tDepth: { value: null },
@@ -790,8 +809,9 @@ export class Gfx {
       uStorm: this.shared.uStorm,
       uBoxA: this.shared.uBoxA,
       uBoxB: this.shared.uBoxB,
-      uBoxN: this.shared.uBoxN
+      uBoxCount: this.shared.uBoxCount
     };
+    Object.assign(this.U, this.shared);
 
     // fullscreen triangle
     const geo = new THREE.BufferGeometry();
@@ -807,9 +827,15 @@ export class Gfx {
     this.whiteTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
     this.whiteTex.needsUpdate = true;
 
-    this.env = makeEnv(renderer);
+    this._pmrem = new THREE.PMREMGenerator(renderer);
+    this._bakeEnv(0);
+    this.env = this.envMaps[0];
+    if (quality !== 'low') {
+      for (let i = 1; i < TOD_KEYS.length; i++) this._bakeEnv(i);
+    }
 
     this._setupLights();
+    this.setTimeOfDay(0);
     this._buildMaterials();
     this._resize();
   }
@@ -844,11 +870,6 @@ export class Gfx {
     this.flashlight.visible = false;
 
     this._lightPoolN = q === 'high' ? 8 : q === 'medium' ? 6 : 4;
-
-    // constant light-space basis for the sun (direction never changes)
-    _lz.copy(SUN_DIR).normalize();
-    _lx.crossVectors(_up, _lz).normalize();
-    _ly.crossVectors(_lz, _lx);
   }
 
   _mat(frag, uniforms){
@@ -865,13 +886,13 @@ export class Gfx {
 
   _buildMaterials(){
     this.skyMat = new THREE.ShaderMaterial({
-      uniforms: {
+      uniforms: Object.assign({
         uInvProj: this.U.uInvProj,
         uCamWorld: this.U.uCamWorld,
         uSkyTime: this.shared.uTime,
         uFlash: this.shared.uFlash,
         uStorm: this.shared.uStorm
-      },
+      }, this.shared),
       vertexShader: FS_VERT,
       fragmentShader: SKY_FRAG,
       depthTest: false,
@@ -906,9 +927,15 @@ export class Gfx {
       uTorchCosInner: { value: 0.95 },
       uTorchIntensity: { value: 0 },
       uTorchRange: { value: 45 },
-      uTorchOn: { value: 0 }
+      uTorchOn: { value: 0 },
+      uFogMaxDist: { value: 160 },
+      uFogSteps: { value: 14 }
     });
-    this.fogUpMat = this._mat(FOG_UP_FRAG, { tFog: { value: null }, uFogTexel: { value: new THREE.Vector2() } });
+    this.bilatMat = this._mat(BILAT_UP_FRAG, {
+      tSrc: { value: null },
+      tDepth: { value: null },
+      uSrcTexel: { value: new THREE.Vector2() }
+    });
 
     this.compMat = this._mat(COMP_FRAG, {
       tMain: { value: null }, tAO: { value: null }, tRefl: { value: null }, tFog: { value: null }
@@ -941,19 +968,20 @@ export class Gfx {
       uHurt: { value: 0 },
       uFade: { value: 0 },
       uLetterbox: { value: 0 },
-      uChromatic: { value: 0.0015 },
-      uSharpen: { value: 0.35 },
-      uGrain: { value: 0.018 },
-      uSaturation: { value: 0.86 },
-      uContrast: { value: 1.08 }
+      uChromatic: { value: 0.0012 },
+      uSharpen: { value: 0.30 },
+      uGrain: { value: 0.012 },
+      uSaturation: { value: 1.08 },
+      uContrast: { value: 1.10 }
     });
   }
 
   _setupScene(G){
     const scene = G.scene;
+    this._scene = scene;
     scene.add(this.sun, this.sun.target, this.hemi, this.flashLight, this.flashlight, this.flashlight.target);
     scene.environment = this.env;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = this._todState.envIntensity;
     this.lights = new LightPool(scene, this._lightPoolN);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -973,7 +1001,7 @@ export class Gfx {
   }
 
   setInteriors(list){
-    const n = Math.min(8, list ? list.length : 0);
+    const n = Math.min(16, list ? list.length : 0);
     for (let i = 0; i < n; i++){
       const b = list[i];
       let minx, miny, minz, maxx, maxy, maxz;
@@ -984,15 +1012,19 @@ export class Gfx {
         minx = b.x - b.hx; miny = b.y - b.hy; minz = b.z - b.hz;
         maxx = b.x + b.hx; maxy = b.y + b.hy; maxz = b.z + b.hz;
       }
-      this.shared.uBoxA.value[i].set(minx, miny, minz, 0);
-      this.shared.uBoxB.value[i].set(maxx, maxy, maxz, 0);
+      const cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5, cz = (minz + maxz) * 0.5;
+      const hx = Math.max(0.01, (maxx - minx) * 0.5);
+      const hy = Math.max(0.01, (maxy - miny) * 0.5);
+      const hz = Math.max(0.01, (maxz - minz) * 0.5);
+      this.shared.uBoxA.value[i].set(cx, cy, cz, hx);
+      this.shared.uBoxB.value[i].set(hy, hz, b.openX !== undefined ? b.openX : 1, b.openZ !== undefined ? b.openZ : 1);
     }
-    this.shared.uBoxN.value = n;
+    this.shared.uBoxCount.value = n;
   }
 
   _disposeTargets(){
-    const list = [this.rtMain, this.rtAO, this.rtAOTmp, this.rtRefl, this.rtReflBlur,
-      this.rtFog, this.rtFogUp, this.rtComposite, this.rtCinema, this.rtStreak];
+    const list = [this.rtMain, this.rtAO, this.rtAOTmp, this.rtAOUp, this.rtRefl, this.rtReflBlur, this.rtReflUp,
+      this.rtFog, this.rtFogHalf, this.rtFogUp, this.rtComposite, this.rtCinema, this.rtStreak];
     if (this.rtBloom) for (const t of this.rtBloom) list.push(t);
     if (this.rtBloomU) for (const t of this.rtBloomU) list.push(t);
     for (const t of list) if (t) t.dispose();
@@ -1030,10 +1062,13 @@ export class Gfx {
 
     this.rtAO = mk(hw, hh);
     this.rtAOTmp = mk(hw, hh);
+    this.rtAOUp = mk(w, h);
     this.rtRefl = mk(hw, hh);
     this.rtReflBlur = mk(hw, hh);
+    this.rtReflUp = mk(w, h);
     this.rtFog = mk(qw, qh);
-    this.rtFogUp = mk(hw, hh);
+    this.rtFogHalf = mk(hw, hh);
+    this.rtFogUp = mk(w, h);
     this.rtComposite = mk(w, h);
     this.rtCinema = mk(w, h);
 
@@ -1057,13 +1092,20 @@ export class Gfx {
   _updateSun(G){
     const cam = G.camera;
     const sun = this.sun;
+    const ld = this._todState.lightDir;
     cam.getWorldDirection(_fwd);
     _focus.copy(cam.position).addScaledVector(_fwd, 22);
     _focus.y = Math.max(_focus.y, 0);
-    sun.position.copy(_focus).addScaledVector(SUN_DIR, 200);
+    sun.position.copy(_focus).addScaledVector(ld, 200);
     sun.target.position.copy(_focus);
     sun.target.updateMatrixWorld();
     sun.updateMatrixWorld();
+
+    // light-space basis follows the current sun / moon direction
+    _lz.copy(ld).normalize();
+    _lx.crossVectors(_up, _lz);
+    if (_lx.lengthSq() < 1e-6) _lx.set(1, 0, 0); else _lx.normalize();
+    _ly.crossVectors(_lz, _lx);
 
     // snap to texels in light space
     const texelX = 90 / sun.shadow.mapSize.x;
@@ -1097,10 +1139,11 @@ export class Gfx {
   _updateEyeAdapt(G, dt){
     const cp = G.camera.position;
     let interior = 0;
-    const n = this.shared.uBoxN.value;
+    const n = this.shared.uBoxCount.value;
     for (let i = 0; i < n; i++){
       const a = this.shared.uBoxA.value[i], b = this.shared.uBoxB.value[i];
-      if (cp.x > a.x && cp.x < b.x && cp.y > a.y && cp.y < b.y && cp.z > a.z && cp.z < b.z){ interior = 1; break; }
+      const hx = a.w, hy = b.x, hz = b.y;
+      if (Math.abs(cp.x - a.x) < hx && Math.abs(cp.y - a.y) < hy && Math.abs(cp.z - a.z) < hz){ interior = 1; break; }
     }
     this._eyeAdapt = damp(this._eyeAdapt, 1 + 0.9 * interior, 3.0, dt);
   }
@@ -1126,6 +1169,12 @@ export class Gfx {
     this.aoBlurMat.uniforms.uDir.value.set(0, 1 / this.aoH);
     r.setRenderTarget(this.rtAO);
     this._blit(this.aoBlurMat);
+
+    this.bilatMat.uniforms.tSrc.value = this.rtAO.texture;
+    this.bilatMat.uniforms.tDepth.value = this.rtMain.depthTexture;
+    this.bilatMat.uniforms.uSrcTexel.value.set(1 / this.aoW, 1 / this.aoH);
+    r.setRenderTarget(this.rtAOUp);
+    this._blit(this.bilatMat);
   }
 
   _renderReflection(){
@@ -1140,6 +1189,12 @@ export class Gfx {
     this.reflBlurMat.uniforms.uDir.value.set(0, 1 / this.reflH);
     r.setRenderTarget(this.rtReflBlur);
     this._blit(this.reflBlurMat);
+
+    this.bilatMat.uniforms.tSrc.value = this.rtReflBlur.texture;
+    this.bilatMat.uniforms.tDepth.value = this.rtMain.depthTexture;
+    this.bilatMat.uniforms.uSrcTexel.value.set(1 / this.reflW, 1 / this.reflH);
+    r.setRenderTarget(this.rtReflUp);
+    this._blit(this.bilatMat);
   }
 
   _renderFog(G){
@@ -1187,19 +1242,26 @@ export class Gfx {
     r.setRenderTarget(this.rtFog);
     this._blit(this.fogMat);
 
-    this.fogUpMat.uniforms.tFog.value = this.rtFog.texture;
-    this.fogUpMat.uniforms.tDepth.value = this.rtMain.depthTexture;
-    this.fogUpMat.uniforms.uFogTexel.value.set(1 / this.fogW, 1 / this.fogH);
+    // joint-bilateral upsample: quarter -> half -> full, depth-relative weights
+    this.bilatMat.uniforms.tSrc.value = this.rtFog.texture;
+    this.bilatMat.uniforms.tDepth.value = this.rtMain.depthTexture;
+    this.bilatMat.uniforms.uSrcTexel.value.set(1 / this.fogW, 1 / this.fogH);
+    r.setRenderTarget(this.rtFogHalf);
+    this._blit(this.bilatMat);
+
+    this.bilatMat.uniforms.tSrc.value = this.rtFogHalf.texture;
+    this.bilatMat.uniforms.tDepth.value = this.rtMain.depthTexture;
+    this.bilatMat.uniforms.uSrcTexel.value.set(1 / this.reflW, 1 / this.reflH);
     r.setRenderTarget(this.rtFogUp);
-    this._blit(this.fogUpMat);
+    this._blit(this.bilatMat);
   }
 
   _renderComposite(){
     const r = this.renderer;
     const u = this.compMat.uniforms;
     u.tMain.value = this.rtMain.texture;
-    u.tAO.value = this.aoEnabled ? this.rtAO.texture : this.whiteTex;
-    u.tRefl.value = this.rtReflBlur.texture;
+    u.tAO.value = this.aoEnabled ? this.rtAOUp.texture : this.whiteTex;
+    u.tRefl.value = this.rtReflUp.texture;
     u.tFog.value = this.rtFogUp.texture;
     r.setRenderTarget(this.rtComposite);
     this._blit(this.compMat);
@@ -1282,6 +1344,94 @@ export class Gfx {
     this._blit(this.finalMat);
   }
 
+  // -- time of day ---------------------------------------------------------
+  setTimeOfDay(t){
+    this._todTarget = clamp(t, 0, 1);
+    this.tod = this._todTarget;
+    this._applyTod(this.tod);
+  }
+
+  _applyTod(t){
+    evalTod(t, this._todState);
+    const s = this._todState;
+    const sh = this.shared;
+    sh.uSunDir.value.copy(s.sunDir);
+    sh.uSunCol.value.copy(s.sunColor).multiplyScalar(s.sunIntensity);
+    sh.uMoonDir.value.copy(s.moonDir);
+    sh.uMoonCol.value.copy(s.moonColor).multiplyScalar(s.moonIntensity);
+    sh.uLightDir.value.copy(s.lightDir);
+    sh.uLightCol.value.copy(s.lightColor).multiplyScalar(s.lightIntensity);
+    sh.uZenith.value.copy(s.zenith);
+    sh.uHorizon.value.copy(s.horizon);
+    sh.uGlow.value.copy(s.glow);
+    sh.uCloudLit.value.copy(s.cloudLit);
+    sh.uCloudBelly.value.copy(s.cloudBelly);
+    sh.uCover.value = s.cover;
+    sh.uStars.value = s.stars;
+    sh.uMoon.value = s.moon;
+    sh.uFogColor.value.copy(s.fogColor);
+    sh.uFogDensity.value = s.fogDensity;
+    sh.uHemiSky.value.copy(s.hemiSky);
+    sh.uHemiGround.value.copy(s.hemiGround);
+    sh.uHemiIntensity.value = s.hemiIntensity;
+    sh.uEnvIntensity.value = s.envIntensity;
+    sh.uExposure.value = s.exposure;
+    sh.uLampLevel.value = s.lampLevel;
+    sh.uWindowLevel.value = s.windowLevel;
+    this.fxUniforms.uFogColor.value.copy(s.fogColor);
+    this.fxUniforms.uFogDensity.value = s.fogDensity;
+    if (this.sun){
+      this.sun.color.copy(s.lightColor);
+      this.sun.intensity = s.lightIntensity;
+    }
+    if (this.hemi){
+      this.hemi.color.copy(s.hemiSky);
+      this.hemi.groundColor.copy(s.hemiGround);
+      this.hemi.intensity = s.hemiIntensity;
+    }
+    this.exposure = s.exposure;
+    this._switchEnv(t);
+  }
+
+  _bakeEnv(i){
+    if (this.envMaps[i]) return this.envMaps[i];
+    const st = makeTodState();
+    evalTod(TOD_KEYS[i].t, st);
+    const tex = makeEnv(this.renderer, st, this.storm, this._pmrem);
+    this.envMaps[i] = tex;
+    return tex;
+  }
+
+  _switchEnv(t){
+    let best = 0, bd = 1e9;
+    for (let i = 0; i < TOD_KEYS.length; i++){
+      const d = Math.abs(TOD_KEYS[i].t - t);
+      if (d < bd){ bd = d; best = i; }
+    }
+    if (best !== this._envKey){
+      this._envKey = best;
+      this.env = this._bakeEnv(best);
+      if (this._scene) this._scene.environment = this.env;
+    }
+  }
+
+  _updateTodShared(cam){
+    const s = this._todState;
+    const sh = this.shared;
+    if (sh.uSunView){
+      _v.copy(s.lightDir).transformDirection(cam.matrixWorldInverse);
+      sh.uSunView.value.copy(_v);
+    }
+    if (sh.uSunColor){
+      sh.uSunColor.value.set(s.lightColor.r * s.lightIntensity, s.lightColor.g * s.lightIntensity, s.lightColor.b * s.lightIntensity);
+    }
+    if (sh.uSkyReflect){
+      sh.uSkyReflect.value.set(s.horizon.r * 0.6, s.horizon.g * 0.6, s.horizon.b * 0.6);
+    }
+    if (this.lights) this.lights.level = s.lampLevel;
+    if (this._scene) this._scene.environmentIntensity = s.envIntensity;
+  }
+
   render(G){
     const r = this.renderer;
     const cam = G.camera;
@@ -1317,8 +1467,12 @@ export class Gfx {
 
     this._updateSun(G);
     this.lights.update(cam, time, dt);
+    const fogU = this.fogMat.uniforms;
+    fogU.uFogMaxDist.value = this.quality === 'low' ? 90 : 160;
+    fogU.uFogSteps.value = this.quality === 'low' ? 8 : (this.quality === 'medium' ? 11 : 14);
     this._updateFlashlight();
     this._updateEyeAdapt(G, dt);
+    this._updateTodShared(cam);
 
     const oldAutoClear = r.autoClear;
     r.autoClear = false;
@@ -1379,8 +1533,9 @@ export class Gfx {
     this._disposeTargets();
     this.fsGeo.dispose();
     this.whiteTex.dispose();
-    if (this.env) this.env.dispose();
-    const mats = ['skyMat', 'aoMat', 'aoBlurMat', 'reflMat', 'reflBlurMat', 'fogMat', 'fogUpMat',
+    if (this._pmrem) this._pmrem.dispose();
+    for (let i = 0; i < this.envMaps.length; i++) if (this.envMaps[i]) this.envMaps[i].dispose();
+    const mats = ['skyMat', 'aoMat', 'aoBlurMat', 'reflMat', 'reflBlurMat', 'fogMat', 'bilatMat',
       'compMat', 'cinemaMat', 'bloomDown0Mat', 'bloomDownMat', 'bloomUpMat', 'streakMat', 'finalMat'];
     for (const k of mats) if (this[k]) this[k].dispose();
     if (this.sun) this.sun.dispose();

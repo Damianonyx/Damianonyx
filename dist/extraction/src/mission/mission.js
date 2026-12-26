@@ -14,6 +14,9 @@ const STAGES = [
   { id: 'won', text: 'Extraction complete', x: 0, z: -60, r: 0 },
 ];
 
+// Time-of-day target per mission stage: day -> sunset -> dusk -> night.
+const STAGE_TOD = [0.0, 0.15, 0.30, 0.45, 0.70, 1.0, 1.0, 1.0];
+
 export class Mission {
   constructor(G) {
     this.G = G;
@@ -40,6 +43,8 @@ export class Mission {
     this.bossDead = false;
     this.heliState = 'idle';
     this.winT = 0;
+    this.tod = 0;
+    this.todTarget = 0;
     this.interactables = [];
     this.freeRoute = false;
     this.ambushDone = false;
@@ -65,6 +70,7 @@ export class Mission {
     const G = this.G;
     this.stage = id;
     this.stageId = STAGES[id].id;
+    this.todTarget = STAGE_TOD[id] !== undefined ? STAGE_TOD[id] : 0;
     this.stageTime = 0;
     this.holdT = 0;
     this.generatorOn = false;
@@ -149,7 +155,12 @@ export class Mission {
       this.updateStage(dt, p);
     }
     this.updateInteractables();
-    this.updateStorm();
+    const demoActive = !!(G.demo && G.demo.active);
+    if (!demoActive) {
+      this.tod = damp(this.tod, this.todTarget, 0.12, dt);
+      if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
+      this.updateStorm();
+    }
     this.updateMusic();
   }
 
@@ -340,9 +351,17 @@ export class Mission {
   updateStorm() {
     const G = this.G;
     if (!G.gfx) return;
-    const s = clamp(0.25 + this.stage * 0.11, 0, 1);
-    G.gfx.storm = s;
-    G.gfx.wet = clamp(0.5 + this.stage * 0.07, 0, 1);
+    const tod = this.tod;
+    const boss = (this.stage === 5 || this.stage === 6);
+    let rain = 0;
+    if (tod < 0.3) rain = 0.0;
+    else if (tod < 0.6) rain = 0.22;
+    else if (tod < 0.85) rain = 0.15;
+    else rain = 0.55;
+    if (boss) rain = Math.max(rain, 0.7);
+    G.gfx.rain = rain;
+    G.gfx.storm = boss ? 1.0 : 0.12;
+    G.gfx.wet = clamp(0.75 + tod * 0.25, 0, 1);
   }
 
   updateMusic() {
@@ -362,6 +381,8 @@ export class Mission {
     const snap = (obj) => (obj && typeof obj.snapshot === 'function') ? obj.snapshot() : null;
     const cp = {
       stage: this.stage,
+      tod: this.tod,
+      todTarget: this.todTarget,
       player: snap(G.player),
       weapons: snap(G.weapons),
       inventory: snap(G.inventory),
@@ -386,6 +407,9 @@ export class Mission {
     rest(G.props, cp.props);
     rest(G.civilians, cp.civilians);
     rest(G.director, cp.director);
+    this.tod = cp.tod !== undefined ? cp.tod : this.tod;
+    this.todTarget = cp.todTarget !== undefined ? cp.todTarget : this.todTarget;
+    if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
     this.clearEnemies();
     this.setStage(cp.stage, true);
     G.events.emit('message', { text: 'Checkpoint restored', sub: '', time: 2.5 });
@@ -428,6 +452,8 @@ export class Mission {
     if (G.heli) { if (id >= 6) G.heli.arrive(); else G.heli.reset(); }
     if (G.boss && typeof G.boss.reset === 'function') G.boss.reset();
     this.setStage(id, true);
+    this.tod = this.todTarget;
+    if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
     if (id === 3) this.spawnHospital();
     if (id === 4) { this.generatorOn = true; this.holdRemaining = 75; }
     if (id === 5) this.spawnBoss();

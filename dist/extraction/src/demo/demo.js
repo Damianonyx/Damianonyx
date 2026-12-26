@@ -16,6 +16,9 @@ export const SEGMENTS = [
 
 const FIXED_DT = 1 / 30;
 const EMPTY = Object.freeze({});
+// Per-segment time of day: exploration day, supermarket/combat late afternoon,
+// rescue sunset, night street, boss night storm.
+const SEGMENT_TOD = [0.05, 0.20, 0.20, 0.50, 0.85, 1.0];
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -34,6 +37,8 @@ function segmentAt(time) {
 export class Demo {
   constructor(G) {
     this.G = G;
+    // record.mjs reads window.LX.demo.SEGMENTS off the instance.
+    this.SEGMENTS = SEGMENTS;
     this.active = false;
     this.done = false;
     this.time = 0;
@@ -53,6 +58,7 @@ export class Demo {
     this._shotKey = '';
     this._cut = true;
     this._cueFlags = Object.create(null);
+    this.tod = 0;
     this._overlay = { title: 0, end: 0, fade: 0, letterbox: 0 };
     this._saved = null;
     this._initial = null;
@@ -107,6 +113,7 @@ export class Demo {
 
   seekSegment(i) {
     i = clamp(i | 0, 0, SEGMENTS.length - 1);
+    this.done = false;
     if (!this.active) {
       this._capture();
       this.active = true;
@@ -129,6 +136,9 @@ export class Demo {
       return this.intent;
     }
     this.time += dt;
+    // Keep G.time pinned to the demo clock even between advances so cues and
+    // the audio log are stamped with the exact demo time.
+    this.G.time = this.time;
     if (this.time >= DURATION) {
       this.time = DURATION;
       this.segmentTime = DURATION - SEGMENTS[SEGMENTS.length - 1].start;
@@ -136,7 +146,10 @@ export class Demo {
       this.intent = out;
       this._updateCamera(dt);
       this._updateOverlay();
-      this.stop();
+      // In manual mode (record.mjs / tests) freeze at the end instead of
+      // restoring the pre-demo state: the audio log must stay at t=45.
+      if (this.G.manual) { this.active = false; this.done = true; }
+      else this.stop();
       return out;
     }
     const idx = segmentAt(this.time);
@@ -144,7 +157,6 @@ export class Demo {
     this.segmentTime = this.time - SEGMENTS[this.segmentIndex].start;
     this.intent = this.bot.update(dt);
     this._segmentUpdate(dt);
-    this._updateCamera(dt);
     this._updateOverlay();
     return this.intent;
   }
@@ -168,6 +180,7 @@ export class Demo {
     this._marketMedkit = null;
     this._maya = null;
 
+    this._applySegmentTod(i);
     this._setupSegment(i);
     this.bot.reset();
     this.bot.lookAhead();
@@ -185,13 +198,22 @@ export class Demo {
     const durations = [1.0, 0.8, 0.8, 0.8, 0.6, 0.8];
     const dur = durations[i] || 0.8;
     const steps = Math.max(1, Math.round(dur * 30));
+    // Warm-up only settles the simulation; it must not pollute the audio log
+    // (engine.js stamps G.time, which is pinned to the segment start here).
+    const audio = this.G.audio;
+    const savedLog = audio ? audio.log : null;
+    if (audio) audio.log = null;
     for (let s = 0; s < steps; s++) this._advance(FIXED_DT);
+    if (audio) audio.log = savedLog;
   }
 
   _advance(dt) {
     const G = this.G;
     G.dt = dt;
-    G.time = (G.time || 0) + dt;
+    // The demo clock is the master clock.  engine.js stamps every audio event
+    // with G.time, and record.mjs renders the log from t0=0 for 45 s, so
+    // G.time must equal demo time (SEGMENTS are contiguous 0..45).
+    G.time = this.time;
     G.frame = (G.frame || 0) + 1;
     const it = this.intent || EMPTY;
     if (G.player && typeof G.player.update === 'function') G.player.update(dt, it);
@@ -200,13 +222,19 @@ export class Demo {
     if (G.boss && typeof G.boss.update === 'function') G.boss.update(dt);
     if (G.civilians && typeof G.civilians.update === 'function') G.civilians.update(dt);
     if (G.props && typeof G.props.update === 'function') G.props.update(dt);
+    if (G.pickups && typeof G.pickups.update === 'function') G.pickups.update(dt);
+    if (G.city && typeof G.city.update === 'function') G.city.update(dt, G.time);
+    if (G.dressing && typeof G.dressing.update === 'function') G.dressing.update(dt, G.time);
     if (G.mission && typeof G.mission.update === 'function') G.mission.update(dt);
     if (G.heli && typeof G.heli.update === 'function') G.heli.update(dt);
     if (G.fx && typeof G.fx.update === 'function') G.fx.update(dt);
     if (G.audio && typeof G.audio.update === 'function') G.audio.update(dt);
-    if (G.camCtl && typeof G.camCtl.update === 'function') G.camCtl.update(dt);
-    if (G.hud && typeof G.hud.update === 'function') G.hud.update(dt);
     if (G.weather && typeof G.weather.update === 'function') G.weather.update(dt);
+    if (G.hud && typeof G.hud.update === 'function') G.hud.update(dt);
+    // Camera cine is solved after the world has moved, then handed to the
+    // follow camera so the same frame consumes it.
+    this._updateCamera(dt);
+    if (G.camCtl && typeof G.camCtl.update === 'function') G.camCtl.update(dt);
   }
 
   _ensureInitial() {
@@ -289,7 +317,6 @@ export class Demo {
     const fx = this.G.fx;
     if (!fx) return;
     if (typeof fx.clear === 'function') { try { fx.clear(); return; } catch (e) { /* fall through */ } }
-    if (typeof fx.reset === 'function') { try { fx.reset(); return; } catch (e) { /* fall through */ } }
     const keys = ['particles', 'list', 'items', 'blood', 'decals', 'fires', 'smoke', 'glow', 'tracers', 'shells', 'debris', 'glass', 'acid', 'embers', 'splashes', 'rigid'];
     for (let i = 0; i < keys.length; i++) {
       const a = fx[keys[i]];
@@ -431,6 +458,9 @@ export class Demo {
       G.gfx.wet = wet;
       G.gfx.rain = rain;
     }
+    if (G.weather && G.weather.rain) {
+      G.weather.rain.mesh.visible = rain > 0.01;
+    }
     if (G.audio && typeof G.audio.music === 'function') G.audio.music(music);
   }
 
@@ -520,6 +550,13 @@ export class Demo {
   // -------------------------------------------------------------------------
   // per-segment state
   // -------------------------------------------------------------------------
+  _applySegmentTod(i) {
+    const G = this.G;
+    const tod = SEGMENT_TOD[i] !== undefined ? SEGMENT_TOD[i] : 0;
+    this.tod = tod;
+    if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(tod);
+  }
+
   _setupSegment(i) {
     const id = SEGMENTS[i].id;
     if (id === 'arrival') this._setupArrival();
@@ -1106,8 +1143,8 @@ export class Demo {
     const G = this.G, s = this._saved;
     if (!s) return;
     G.state = s.state;
-    G.time = s.time;
-    G.frame = s.frame;
+    // G.time / G.frame are deliberately not restored: the audio log is stamped
+    // with G.time and must stay monotonic across the 0..45 s demo.
     G.rng = s.rng;
     G.rngFx = s.rngFx;
     const p = G.player;
@@ -1132,4 +1169,5 @@ export class Demo {
   }
 }
 
+Demo.SEGMENTS = SEGMENTS;
 export default Demo;

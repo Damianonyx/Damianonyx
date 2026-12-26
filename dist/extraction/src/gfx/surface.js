@@ -155,6 +155,7 @@ export class SurfaceMaterials {
     const uniforms = {
       uDetail: { value: this.detailArray },
       uDetailSize: { value: this.detailSize },
+      uDetailRes: { value: 512.0 },
       uDetailCount: { value: 32 },
       uBumpStrength: { value: this._bump },
       uBump: { value: 1.0 },
@@ -243,6 +244,7 @@ export class SurfaceMaterials {
           ${WET_GLSL}
           uniform sampler2DArray uDetail;
           uniform float uDetailSize[32];
+          uniform float uDetailRes;
           uniform int uDetailCount;
           uniform float uBumpStrength[32];
           uniform float uBump;
@@ -277,16 +279,26 @@ export class SurfaceMaterials {
           vec3 wxP = vBind / wxDs;
           vec3 wxN = normalize(vBindN);
 
+          // derivatives OUTSIDE the branches so the LOD / mips are well defined
+          vec3 wxPdX = dFdx(wxP);
+          vec3 wxPdY = dFdy(wxP);
+
           // triplanar weights from |bindN|^4
           vec3 wxW = pow(abs(wxN), vec3(4.0));
           wxW /= (wxW.x + wxW.y + wxW.z + 1e-5);
 
+          // GLSL ES 3.00 has no textureGrad for sampler2DArray: derive the LOD by hand.
+          float wxLodS = log2(max(max(length(wxPdX), length(wxPdY)) * uDetailRes, 1.0));
           vec4 wxD = vec4(0.0);
           float wxWsum = 0.0;
-          if (wxW.x >= 0.05) { wxD += texture(uDetail, vec3(wxP.zy, wxLf)) * wxW.x; wxWsum += wxW.x; }
-          if (wxW.y >= 0.05) { wxD += texture(uDetail, vec3(wxP.xz, wxLf)) * wxW.y; wxWsum += wxW.y; }
-          if (wxW.z >= 0.05) { wxD += texture(uDetail, vec3(wxP.xy, wxLf)) * wxW.z; wxWsum += wxW.z; }
+          if (wxW.x >= 0.05) { wxD += textureLod(uDetail, vec3(wxP.zy, wxLf), wxLodS) * wxW.x; wxWsum += wxW.x; }
+          if (wxW.y >= 0.05) { wxD += textureLod(uDetail, vec3(wxP.xz, wxLf), wxLodS) * wxW.y; wxWsum += wxW.y; }
+          if (wxW.z >= 0.05) { wxD += textureLod(uDetail, vec3(wxP.xy, wxLf), wxLodS) * wxW.z; wxWsum += wxW.z; }
           wxD /= max(wxWsum, 1e-4);
+
+          // footprint in detail texels; fade sub-pixel bump, keep mips
+          float wxFoot = length(vec2(length(wxPdX), length(wxPdY))) * uDetailRes;
+          float wxBumpFade = 1.0 - smoothstep(0.75, 2.5, wxFoot);
 
           vec3 wxDetailAlb = wxD.rgb;
           float wxHeight = wxD.a;
@@ -297,7 +309,7 @@ export class SurfaceMaterials {
             if (wxDn < uDissolve) discard;
           }
 
-          vec3 wxAlb = sRGBToLinear(vColS.rgb) * (0.5 + wxDetailAlb);
+          vec3 wxAlb = wxToLinear(vColS.rgb) * (0.5 + wxDetailAlb);
           float wxRough = vSurfS.y;
           float wxMetal = vSurfS.z;
           float wxEmis = vSurfS.w;
@@ -348,10 +360,10 @@ export class SurfaceMaterials {
         `)
         .replace('#include <color_fragment>', '')
         .replace('#include <roughnessmap_fragment>', `
-          float roughness = clamp(wxRough, 0.03, 1.0);
+          float roughnessFactor = clamp(wxRough + (1.0 - wxBumpFade) * 0.15, 0.03, 1.0);
         `)
         .replace('#include <metalnessmap_fragment>', `
-          float metalness = clamp(wxMetal, 0.0, 1.0);
+          float metalnessFactor = clamp(wxMetal, 0.0, 1.0);
         `)
         .replace('#include <normal_fragment_begin>', `
           float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
@@ -377,13 +389,21 @@ export class SurfaceMaterials {
           float wxInv = abs(wxDet) > 1e-8 ? 1.0 / wxDet : 0.0;
           float wxGx = (wxDh1 * wxDty2 - wxDh2 * wxDty) * wxInv;
           float wxGy = (wxDtx * wxDh2 - wxDtx2 * wxDh1) * wxInv;
-          float wxStr = uBumpStrength[wxMat] * uBump;
+          float wxStr = uBumpStrength[wxMat] * uBump * wxBumpFade;
           vec3 wxGrad = (wxT * wxGx + wxB * wxGy) * wxStr;
+          float wxGl = length(wxGrad);
+          wxGrad *= min(1.0, 1.5 / max(wxGl, 1e-5));
           vec3 wxPert = normalize(wxN - wxGrad);
           vec3 wxViewN = wxB2V(wxPert);
           float wxVL = length(wxViewN);
           nonPerturbedNormal = normal;
           normal = (wxVL > 1e-6 ? wxViewN / wxVL : normal) * faceDirection;
+          // geometric specular AA (Tokuyoshi / Kaplanyan)
+          vec3 wxNdX = dFdx(normal);
+          vec3 wxNdY = dFdy(normal);
+          float wxVar = dot(wxNdX, wxNdX) + dot(wxNdY, wxNdY);
+          float wxR2 = roughnessFactor * roughnessFactor + min(2.0 * wxVar, 0.18);
+          roughnessFactor = clamp(sqrt(wxR2), 0.03, 1.0);
         `)
         .replace('#include <emissivemap_fragment>', `
           if (wxMat == 20) {
@@ -418,7 +438,7 @@ export class SurfaceMaterials {
           reflectedLight.indirectSpecular *= wxIMul;
         `);
     };
-    mat.customProgramCacheKey = () => 'sx-base-v1';
+    mat.customProgramCacheKey = () => 'sx-base-v2';
     return this._track(mat);
   }
 

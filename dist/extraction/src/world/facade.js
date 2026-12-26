@@ -37,6 +37,9 @@ export function buildFacade (batch, b, side, rng) {
   const u1 = isZ ? b.z1 : b.x1;
   const len = u1 - u0;
   if (len < 0.5) return;
+  /* outward world-space normal of this facade side: every quad on the side is
+     forced to face it so clockwise caller point order cannot invert the wall */
+  const sideN = side === 'E' ? [1, 0, 0] : side === 'W' ? [-1, 0, 0] : side === 'N' ? [0, 0, -1] : [0, 0, 1];
 
   const plain = !b.fronts || b.fronts.indexOf(side) < 0;
   const wallLayer = styleLayer(b.style);
@@ -80,7 +83,7 @@ export function buildFacade (batch, b, side, rng) {
   const wpanel = (uA, uB, vA, vB, w, layer, o) => {
     let a = wpt(uA, vA, w), bb = wpt(uB, vA, w), c = wpt(uB, vB, w), d = wpt(uA, vB, w);
     if (side === 'E' || side === 'N') { const t = bb; bb = d; d = t; }
-    batch.quad(layer, a, bb, c, d, o);
+    batch.quad(layer, a, bb, c, d, Object.assign({}, o, { n: sideN }));
   };
 
   /* bay rhythm --------------------------------------------------------- */
@@ -174,7 +177,7 @@ export function buildFacade (batch, b, side, rng) {
           let c = wpt(cu + pw * 0.5, py + 0.11 + tilt, -0.06);
           let d = wpt(cu - pw * 0.5, py + 0.11, -0.06);
           if (side === 'E' || side === 'N') { const t = bb; bb = d; d = t; }
-          batch.quad(L.wood, a, bb, c, d, { color: [0.62, 0.55, 0.45], grime: 0.35 });
+          batch.quad(L.wood, a, bb, c, d, { color: [0.62, 0.55, 0.45], grime: 0.35, n: sideN });
         }
         wbox(uA - 0.06, uB + 0.06, gBase + gOpen - 0.10, gBase + gOpen + 0.16, -0.08, T, trimLayer, { bevel: 0.015 });
       } else {
@@ -399,7 +402,7 @@ export function buildFacade (batch, b, side, rng) {
       let a = wpt(cu - w, cv, -0.008), bb = wpt(cu + w, cv, -0.008);
       let cc = wpt(nu + w, nv, -0.008), dd = wpt(nu - w, nv, -0.008);
       if (side === 'E' || side === 'N') { const t = bb; bb = dd; dd = t; }
-      batch.quad(L.concrete, a, bb, cc, dd, { color: [0.12, 0.11, 0.10], grime: 0.6 });
+      batch.quad(L.concrete, a, bb, cc, dd, { color: [0.12, 0.11, 0.10], grime: 0.6, n: sideN });
       cu = nu; cv = nv;
     }
   }
@@ -428,7 +431,7 @@ export function buildFacade (batch, b, side, rng) {
         let bb = wpt(su + sw * 0.5, sv, depth + 0.01);
         let cc = wpt(su + rng.range(-sw * 0.3, sw * 0.3), sv + (sv < (vA + vB) * 0.5 ? sh : -sh), depth + 0.01);
         if (side === 'E' || side === 'N') { const t = bb; bb = cc; cc = t; }
-        batch.quad(L.steel, a, bb, cc, cc, { color: [0.55, 0.62, 0.66], grime: 0.2 });
+        batch.quad(L.steel, a, bb, cc, cc, { color: [0.55, 0.62, 0.66], grime: 0.2, n: sideN });
       }
     } else {
       wquad(uA + fw, uB - fw, vA + fw, vB - fw, depth, glassKind, seed);
@@ -472,7 +475,7 @@ export function buildFacade (batch, b, side, rng) {
         let cc = wpt(cu + pw * 0.5, py + 0.10 + tilt, -0.055);
         let dd = wpt(cu - pw * 0.5, py + 0.10, -0.055);
         if (side === 'E' || side === 'N') { const t = bb; bb = dd; dd = t; }
-        batch.quad(L.wood, a, bb, cc, dd, { color: [0.60, 0.53, 0.43], grime: 0.4 });
+        batch.quad(L.wood, a, bb, cc, dd, { color: [0.60, 0.53, 0.43], grime: 0.4, n: sideN });
       }
       for (let p = 0; p < npl; p++) {
         const py = vA + 0.10 + p * (h - 0.2) / Math.max(1, npl - 1);

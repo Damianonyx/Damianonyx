@@ -45,6 +45,25 @@ function fbm (x, y, oct) {
   return s / n;
 }
 
+/* Watertight ground: every cell edge is sampled from ONE global height field on
+   ONE global edge subdivision, so neighbours share bit-identical vertex
+   positions (no T-junctions, no cracks, no puddle depressions on the seams). */
+const GSTEP = 1.5;          // cell size
+const GSUB = 4;             // sub-quads per cell edge (shared by every cell)
+const GINV = 1 / GSUB;
+const GSTEP_S = GSTEP * GINV;
+const GGRID = 1 / GSTEP;    // world -> global grid index
+
+function groundH (x, z) {
+  let h = (fbm(x * 0.9, z * 0.9, 2) - 0.5) * 0.030;
+  if (x > -7 && x < 7 && z > -30 && z < 84) h += 0.022 * (1 - Math.min(1, Math.abs(x) / 7));
+  if (x > -62 && x < 62 && z > 8.5 && z < 19.5) h += 0.018 * (1 - Math.min(1, Math.abs(z - 14) / 5.5));
+  return h;
+}
+/* Snap a world coordinate onto the global ground lattice so a shared edge is
+   evaluated at exactly the same float on both sides. */
+function gSnap (v) { return Math.round(v * GGRID) / GGRID; }
+
 function groundLayer (x, z, n) {
   if (x >= -40 && x <= 40 && z >= -86 && z <= -30) return L.pavers;
   if (x >= -40 && x <= 46 && z >= -30 && z <= -24) return L.pavers;
@@ -117,17 +136,34 @@ export function buildCity (G, group) {
   /* 1. GROUND                                                             */
   /* ====================================================================== */
   function buildGround () {
-    const step = 1.5;
+    const step = GSTEP;
+    /* safety net: one dark asphalt slab 0.12 m under the lowest street level,
+       spanning the whole city, so a stray ray can never fall through a seam. */
+    {
+      const cx = (B.x0 + B.x1) * 0.5, cz = (B.z0 + B.z1) * 0.5;
+      const hx = (B.x1 - B.x0) * 0.5 + 2, hz = (B.z1 - B.z0) * 0.5 + 2;
+      batch.box(L.asphalt, cx, -0.18, cz, hx, 0.06, hz, { color: [0.16, 0.16, 0.17], grime: 0.2 });
+      if (phys) addBox(cx, -0.18, cz, hx, 0.06, hz, { mat: 'asphalt', climb: true, see: false });
+    }
     for (let z = B.z0; z < B.z1 - 0.01; z += step) {
       for (let x = B.x0; x < B.x1 - 0.01; x += step) {
         const cx = x + step * 0.5, cz = z + step * 0.5;
         const n = fbm(cx * 0.11, cz * 0.11, 3);
         const layer = groundLayer(cx, cz, n);
-        let h = (fbm(cx * 0.9, cz * 0.9, 2) - 0.5) * 0.030;
-        if (cx > -7 && cx < 7 && cz > -30 && cz < 84) h += 0.022 * (1 - Math.min(1, Math.abs(cx) / 7));
-        if (cx > -62 && cx < 62 && cz > 8.5 && cz < 19.5) h += 0.018 * (1 - Math.min(1, Math.abs(cz - 14) / 5.5));
         const grime = 0.10 + 0.25 * fbm(cx * 0.3, cz * 0.3, 2);
-        batch.quad(layer, [x, h, z], [x + step, h, z], [x + step, h, z + step], [x, h, z + step], { grime: grime });
+        /* lattice-aligned corners; interior vertices come from the same global
+           height function on the same global subdivision as the neighbour. */
+        const x0 = gSnap(x), x1 = gSnap(x + step);
+        const z0 = gSnap(z), z1 = gSnap(z + step);
+        for (let sz = 0; sz < GSUB; sz++) {
+          const za = z0 + sz * GSTEP_S, zb = z0 + (sz + 1) * GSTEP_S;
+          for (let sx = 0; sx < GSUB; sx++) {
+            const xa = x0 + sx * GSTEP_S, xb = x0 + (sx + 1) * GSTEP_S;
+            const h00 = groundH(xa, za), h10 = groundH(xb, za);
+            const h11 = groundH(xb, zb), h01 = groundH(xa, zb);
+            batch.quad(layer, [xa, h00, za], [xb, h10, za], [xb, h11, zb], [xa, h01, zb], { grime: grime, n: [0, 1, 0] });
+          }
+        }
       }
     }
   }
@@ -462,11 +498,19 @@ export function buildCity (G, group) {
           box(L.steel, sx * w * 0.48, hh * 0.5, sz * d * 0.48, 0.04, hh * 0.5, 0.04, { color: [0.5, 0.5, 0.5] });
         }
         const roofY = hh, ridgeY = hh + 0.55;
-        batch.quad(L.fabric, W(-w * 0.5, roofY, -d * 0.5), W(w * 0.5, roofY, -d * 0.5), W(w * 0.5, ridgeY, 0), W(-w * 0.5, ridgeY, 0), { color: [0.62, 0.60, 0.50], grime: 0.3 });
-        batch.quad(L.fabric, W(-w * 0.5, ridgeY, 0), W(w * 0.5, ridgeY, 0), W(w * 0.5, roofY, d * 0.5), W(-w * 0.5, roofY, d * 0.5), { color: [0.58, 0.56, 0.46], grime: 0.3 });
-        batch.quad(L.fabric, W(-w * 0.5, 0, -d * 0.5), W(-w * 0.5, 0, d * 0.5), W(-w * 0.5, roofY, d * 0.5), W(-w * 0.5, roofY, -d * 0.5), { color: [0.55, 0.53, 0.44], grime: 0.35 });
-        batch.quad(L.fabric, W(w * 0.5, 0, -d * 0.5), W(w * 0.5, 0, d * 0.5), W(w * 0.5, roofY, d * 0.5), W(w * 0.5, roofY, -d * 0.5), { color: [0.55, 0.53, 0.44], grime: 0.35 });
-        batch.quad(L.fabric, W(-w * 0.5, 0, -d * 0.5), W(w * 0.5, 0, -d * 0.5), W(w * 0.5, roofY, -d * 0.5), W(-w * 0.5, roofY, -d * 0.5), { color: [0.52, 0.50, 0.42], grime: 0.35 });
+        const dh = ridgeY - roofY, hd = d * 0.5;
+        /* outward world-space normals: two roof slopes + three walls (fabric is
+           two-sided thin geometry, so each panel also emits its back face) */
+        const nR1 = [-sn * dh, hd, -cs * dh];
+        const nR2 = [sn * dh, hd, cs * dh];
+        const nW = [-cs, 0, sn];
+        const nE = [cs, 0, -sn];
+        const nB = [-sn, 0, -cs];
+        batch.quad(L.fabric, W(-w * 0.5, roofY, -d * 0.5), W(w * 0.5, roofY, -d * 0.5), W(w * 0.5, ridgeY, 0), W(-w * 0.5, ridgeY, 0), { color: [0.62, 0.60, 0.50], grime: 0.3, n: nR1, twoSided: true });
+        batch.quad(L.fabric, W(-w * 0.5, ridgeY, 0), W(w * 0.5, ridgeY, 0), W(w * 0.5, roofY, d * 0.5), W(-w * 0.5, roofY, d * 0.5), { color: [0.58, 0.56, 0.46], grime: 0.3, n: nR2, twoSided: true });
+        batch.quad(L.fabric, W(-w * 0.5, 0, -d * 0.5), W(-w * 0.5, 0, d * 0.5), W(-w * 0.5, roofY, d * 0.5), W(-w * 0.5, roofY, -d * 0.5), { color: [0.55, 0.53, 0.44], grime: 0.35, n: nW, twoSided: true });
+        batch.quad(L.fabric, W(w * 0.5, 0, -d * 0.5), W(w * 0.5, 0, d * 0.5), W(w * 0.5, roofY, d * 0.5), W(w * 0.5, roofY, -d * 0.5), { color: [0.55, 0.53, 0.44], grime: 0.35, n: nE, twoSided: true });
+        batch.quad(L.fabric, W(-w * 0.5, 0, -d * 0.5), W(w * 0.5, 0, -d * 0.5), W(w * 0.5, roofY, -d * 0.5), W(-w * 0.5, roofY, -d * 0.5), { color: [0.52, 0.50, 0.42], grime: 0.35, n: nB, twoSided: true });
         if (f.kind === 'tent') {
           for (const sx of [-1, 1]) {
             box(L.metal_paint, sx * 1.2, 0.55, 0, 0.45, 0.10, 1.0, { bevel: 0.02, color: [0.7, 0.7, 0.68], grime: 0.3 });
@@ -794,7 +838,7 @@ export function buildCity (G, group) {
           batch.quad(L.soil,
             [x - nz * s, y - s, z - nx * s], [x + nz * s, y - s, z + nx * s],
             [x + nz * s, y + s, z + nx * s], [x - nz * s, y + s, z - nx * s],
-            { color: [0.26, 0.36, 0.18], grime: 0.3 });
+            { color: [0.26, 0.36, 0.18], grime: 0.3, n: [nx, 0, nz], twoSided: true });
         } else {
           batch.box(L.soil, x, s * 0.5, z, s * 0.4, s * 0.5, s * 0.4, { yaw: rng.range(0, TAU), bevel: 0.02, color: [0.32, 0.42, 0.20], grime: 0.3 });
         }

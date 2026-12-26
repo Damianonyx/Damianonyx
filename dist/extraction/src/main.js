@@ -38,6 +38,7 @@ import { Mission } from './mission/mission.js';
 import { Hud } from './ui/hud.js';
 import { Menus } from './ui/menus.js';
 import { TouchControls } from './ui/touch.js';
+import { Bot } from './demo/bot.js';
 
 // ---------------------------------------------------------------------------
 // Model roster (contract: characters / weapons / vehicles / props)
@@ -61,9 +62,12 @@ const fixedSize = (fixedW > 0 && fixedH > 0) ? { w: fixedW, h: fixedH } : null;
 const autoStart = params.has('auto');
 const stageParam = params.get('stage');
 const demoParam = params.has('demo');
+const botParam = params.has('bot');
 const manual = params.has('manual');
 const muteParam = params.has('mute');
 const seedParam = params.get('seed');
+const texParam = params.get('tex');
+const scaleParam = params.get('scale');
 
 // ---------------------------------------------------------------------------
 // Module state
@@ -79,6 +83,7 @@ let lastTime = 0;
 let frameTimes = [];
 let adaptT = 0;
 let hadLock = false;
+let demoStarting = null;
 const _logged = new Set();
 
 // ---------------------------------------------------------------------------
@@ -104,9 +109,17 @@ const LX = {
   G: null, ready: false, error: null,
   step: null, render: null,
   hudCanvas: null, viewCanvas: null,
-  startMission: null, startDemo: null
+  startMission: null, startDemo: null, startBot: null,
+  bot: null
 };
 window.LX = LX;
+// LX.demo is a live getter: record.mjs reads window.LX.demo.SEGMENTS and calls
+// window.LX.demo.seekSegment() after boot, possibly before startDemo() has
+// finished importing the module.
+Object.defineProperty(LX, 'demo', {
+  configurable: true,
+  get: function () { return G ? G.demo : null; }
+});
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -259,6 +272,10 @@ async function boot() {
   hudCanvas = document.getElementById('hud');
   if (!viewCanvas) throw new Error('Missing #view canvas');
   if (!hudCanvas) throw new Error('Missing #hud canvas');
+  // record.mjs reads these off LX after boot; the module-level assignments run
+  // before boot() so they would still be null.
+  LX.viewCanvas = viewCanvas;
+  LX.hudCanvas = hudCanvas;
 
   // 1. WebGL2 -------------------------------------------------------------
   const testCanvas = document.createElement('canvas');
@@ -278,7 +295,7 @@ async function boot() {
   renderer.setPixelRatio(1);
 
   // 3. Quality ------------------------------------------------------------
-  preset = pickQuality({ urlQuality: urlQuality, stored: loadStoredQuality() });
+  preset = pickQuality({ urlQuality: urlQuality, stored: loadStoredQuality(), tex: texParam, scale: scaleParam });
   G = {
     THREE: THREE,
     time: 0, dt: 0, frame: 0, timeScale: 1, recording: false,
@@ -297,6 +314,11 @@ async function boot() {
     input: null, touch: null, hud: null, menus: null, city: null, dressing: null,
     interiors: null, placedProps: null, signs: null
   };
+  G.manual = manual;
+  G.bot = null;
+  // record.mjs injects window.LX_AUDIO_LOG before boot; AudioSys reads it in
+  // its constructor, so it must be on G before initAudio() runs.
+  if (typeof window !== 'undefined' && Array.isArray(window.LX_AUDIO_LOG)) G.audioLog = window.LX_AUDIO_LOG;
   G.camera.position.set(0, 2, 70);
   G.camera.lookAt(0, 1.4, 40);
   LX.G = G;
@@ -441,7 +463,8 @@ async function boot() {
   onResize();
   window.addEventListener('resize', onResize);
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && G.state === 'play' && !manual) pauseGame();
+    // Demo and bot modes are unattended: never pause on tab hide.
+    if (document.hidden && G.state === 'play' && !manual && !G.demo && !G.bot) pauseGame();
   });
   viewCanvas.addEventListener('webglcontextlost', function (e) {
     e.preventDefault();
@@ -454,7 +477,7 @@ async function boot() {
   stage('events');
   G.events.on('lock', function (locked) {
     if (locked) hadLock = true;
-    else if (hadLock && G.state === 'play' && !manual) { hadLock = false; pauseGame(); }
+    else if (hadLock && G.state === 'play' && !manual && !G.demo && !G.bot) { hadLock = false; pauseGame(); }
   });
   G.events.on('playerDeath', function () {
     G._deathT = 0; G._deathMenuShown = false; G._deathCause = 'Killed in action';
@@ -484,9 +507,10 @@ async function boot() {
   stage('done');
   LX.ready = true;
   document.documentElement.dataset.ready = '1';
-  if (autoStart) {
+  if (autoStart || botParam) {
     startMission();
     if (stageParam !== null) { const s = parseInt(stageParam, 10); if (s >= 0) G.mission.stageJump(s); }
+    if (botParam) startBot();
   } else if (demoParam) {
     startDemo();
   } else {
@@ -550,10 +574,22 @@ function step(rawDt) {
     if (G._slowT <= 0) G.timeScale = 1;
   }
   const dt = rawDt * G.timeScale;
+  // Demo mode owns the clock and the whole tick.  demo.update() advances the
+  // demo clock by dt exactly once and produces the bot intent; demo.advance()
+  // ticks the world with it (and stamps G.time = demo time for the audio log).
+  if (G.demo && G.demo.active) {
+    G.demo.update(dt);
+    G.intent = G.demo.intent || G.intent;
+    if (G.demo.active) G.demo.advance(dt);
+    if (G.demo.done && !manual) quitToTitle();
+    return;
+  }
   G.dt = dt;
   G.time += dt;
   G.frame++;
-  const intent = G.input.sample(dt);
+  let intent;
+  if (G.bot) { G.bot.update(dt); intent = G.bot.intent; }
+  else intent = G.input.sample(dt);
   G.intent = intent;
   const st = G.state;
   if (st === 'play') {
@@ -701,7 +737,7 @@ function startMission() {
   if (G.audio) { G.audio.resume(); G.audio.music('music_tension'); }
   if (G.mission) G.mission.setStage(0, true);
   revivePlayer();
-  if (!manual && G.input) G.input.requestLock();
+  if (!manual && !botParam && !demoParam && G.input) G.input.requestLock();
 }
 
 function resumeGame() {
@@ -754,25 +790,49 @@ function quitToTitle() {
   if (G.input) G.input.exitLock();
 }
 
-async function startDemo() {
-  if (!G) return;
-  try {
-    const mod = await import('./demo/demo.js');
-    const Demo = mod.Demo || mod.default;
-    if (Demo) {
-      G.state = 'play';
-      if (G.menus) G.menus.hide();
-      if (G.camCtl) G.camCtl.setMode('follow');
-      const d = new Demo(G);
-      G.demo = d;
-      if (typeof d.start === 'function') d.start();
-      if (!manual) startLoop();
-      return;
-    }
-  } catch (e) {
-    console.warn('[LX] demo unavailable, starting mission', e);
+function startBot() {
+  if (!G || G.bot) return G ? G.bot : null;
+  const bot = new Bot(G);
+  G.bot = bot;
+  LX.bot = bot;
+  if (G.input && typeof G.input.setBot === 'function') {
+    G.input.setBot(function () { return bot.intent; });
   }
-  startMission();
+  // Drive the full-mission autopilot generator one frame per Bot.update().
+  bot.startAutoplay();
+  return bot;
+}
+
+async function startDemo() {
+  if (!G) return null;
+  if (G.demo) {
+    if (typeof G.demo.start === 'function') G.demo.start();
+    return G.demo;
+  }
+  // Boot and record.mjs can both ask for the demo in the same tick; share one
+  // promise so the HUD overlay / input bot are never installed twice.
+  if (demoStarting) return demoStarting;
+  demoStarting = (async function () {
+    try {
+      const mod = await import('./demo/demo.js');
+      const Demo = mod.Demo || mod.default;
+      if (Demo) {
+        G.state = 'play';
+        if (G.menus) G.menus.hide();
+        if (G.camCtl) G.camCtl.setMode('follow');
+        const d = new Demo(G);
+        G.demo = d;
+        if (typeof d.start === 'function') d.start();
+        if (!manual) startLoop();
+        return d;
+      }
+    } catch (e) {
+      console.warn('[LX] demo unavailable, starting mission', e);
+    }
+    startMission();
+    return null;
+  })();
+  return demoStarting;
 }
 
 function computeVictoryStats() {
@@ -831,6 +891,7 @@ LX.hudCanvas = hudCanvas;
 LX.viewCanvas = viewCanvas;
 LX.startMission = function () { startMission(); };
 LX.startDemo = function () { return startDemo(); };
+LX.startBot = function () { return startBot(); };
 
 // ---------------------------------------------------------------------------
 // Go

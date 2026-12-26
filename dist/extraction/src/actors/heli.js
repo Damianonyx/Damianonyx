@@ -6,8 +6,15 @@ const _up = new THREE.Vector3(0, 1, 0);
 
 function makeVehMat(G, tint) {
   const surf = G.gfx && G.gfx.surface;
-  if (surf && typeof surf.vehicle === 'function') {
-    try { return surf.vehicle({ tint: tint }); } catch (e) { /* fall through */ }
+  if (surf && typeof surf.get === 'function') {
+    try {
+      let t = null;
+      if (tint !== undefined && tint !== null) {
+        const c = new THREE.Color(tint);
+        t = [c.r, c.g, c.b];
+      }
+      return surf.get({ skinned: false, tint: t });
+    } catch (e) { /* fall through */ }
   }
   return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35 });
 }
