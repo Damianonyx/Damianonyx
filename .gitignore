@@ -4,5 +4,7 @@ node_modules/
 .env.*
 !.env.example
 /*.mp4
+/*.wav
+/engine-walkthrough*.json
 *.parts/
 __pycache__/
