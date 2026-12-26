@@ -19,8 +19,8 @@ found by hand in a small prototype and given to the model as formulas.
 ## Use it
 
 The page is `/aeroplane`. Locally it uses ES modules, so it needs a web server
-rather than a double-click: `npm run dev`, then open `/aeroplane/`. The portfolio
-does not link to it yet.
+rather than a double-click: `npm run dev`, then open `/aeroplane/`. It is linked
+from the AI Model Tests section of the portfolio.
 
 | Control | What it does |
 | --- | --- |
