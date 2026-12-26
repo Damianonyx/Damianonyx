@@ -90,6 +90,8 @@ npm run check
 | `dist/miami/` | “Miami Velocity”, a Three.js street racing game served at `/miami`; see `scripts/miami/README.md` |
 | `dist/engine/` | “How a car engine turns fuel into motion”, an interactive Three.js cutaway served at `/engine`; see `scripts/engine/README.md` |
 | `dist/m4/` | “The engineering behind a BMW M4”, an interactive Three.js exploded view served at `/m4`; see `scripts/m4/README.md` |
+| `dist/aeroplane/` | “How an aeroplane stays in the air”, an interactive Three.js flight simulation served at `/aeroplane`; see `scripts/aeroplane/README.md` |
+| `dist/midnight/` | “Midnight rain”, a 45-second Three.js film served at `/midnight`; see `scripts/midnight/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |
 | `vite.config.js` | Development server configuration |
