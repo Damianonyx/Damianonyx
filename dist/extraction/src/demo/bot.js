@@ -23,10 +23,28 @@ const _point = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+// Heli.doorPos(out) writes into the argument; the boarding code must never
+// call it without one.  Module scratch so no per-frame allocation.
+const _door = new THREE.Vector3();
+const _stand = new THREE.Vector3();
+// Autoplay-only tuning: how long the evasive step away from a close target is
+// allowed to own the movement before the path takes it back.
+const EVADE_MAX = 0.7;
+const PATH_HOLD = 1.6;
+const KEEP_GOAL_FIRE_RANGE = 18;
+const KEEP_GOAL_FIGHT_RANGE = 3.2;
+const KEEP_GOAL_LOOSE_FIRE = 14;
+const SHOTGUN_RANGE = 5;
+const SHOTGUN_RIFLE_RESERVE = 60;
+const SHOTGUN_RIFLE_DIST = 4;
 
 function wrap(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
 function finite(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
 function horiz(ax, az, bx, bz) { return Math.hypot(bx - ax, bz - az); }
+
+// Script errors are logged once per distinct message so a broken generator
+// cannot spam the console every frame, but is still visible in the log.
+const _scriptErrors = new Set();
 
 function defineAlias(obj, name, value) {
   Object.defineProperty(obj, name, {
@@ -244,6 +262,9 @@ export class Bot {
     this._bossDodgeCd = 0;
     this._boardGoal = null;
     this._boardHeli = false;
+    this._autoplay = false;
+    this._evadeT = 0;
+    this._pathHoldT = 0;
     this._interactHurt = false;
     this._watchT = 0;
     this._watchLastTrigger = -100;
@@ -300,7 +321,12 @@ export class Bot {
           this._setStatus('idle');
         }
       } catch (err) {
-        this._log('script error: ' + (err && err.message ? err.message : err));
+        const msg = 'script error: ' + (err && err.message ? err.message : err);
+        this._log(msg);
+        if (!_scriptErrors.has(msg)) {
+          _scriptErrors.add(msg);
+          console.warn('[bot] script error', (err && err.stack) || err);
+        }
         this.gen = null;
         this._fightOpts = null;
         this._moving = false;
@@ -375,6 +401,7 @@ export class Bot {
     this._targetLockT = Math.max(0, this._targetLockT - dt);
     this._coverT = Math.max(0, this._coverT - dt);
     this._meleeKickT = Math.max(0, this._meleeKickT - dt);
+    if (this._pathHoldT > 0) this._pathHoldT = Math.max(0, this._pathHoldT - dt);
     this._supplyCd = Math.max(0, this._supplyCd - dt);
     this._bossDodgeCd = Math.max(0, this._bossDodgeCd - dt);
     this._medCd = Math.max(0, this._medCd - dt);
@@ -418,7 +445,8 @@ export class Bot {
     const G = this.G, h = G.heli, m = G.mission;
     if (h && typeof h.doorPos === 'function') {
       try {
-        const v = h.doorPos();
+        // doorPos(out) is required: it writes into the vector it is given.
+        const v = h.doorPos(_door);
         if (v && isFinite(v.x) && isFinite(v.z)) return { x: v.x, z: v.z };
       } catch (e) { /* fall through */ }
     }
@@ -428,12 +456,32 @@ export class Bot {
     return { x: 0, z: -60 };
   }
 
+  // Where the bot stands to reach the door: 1.3 m outside the door, along the
+  // horizontal direction from the fuselage centre to the door.
+  _heliStand() {
+    const G = this.G, h = G.heli;
+    const door = this._heliDoor();
+    let dx = 0, dz = 0;
+    if (h && h.root && h.root.position) {
+      dx = door.x - h.root.position.x;
+      dz = door.z - h.root.position.z;
+    }
+    const l = Math.hypot(dx, dz);
+    if (l > 1e-4) { dx /= l; dz /= l; }
+    else { dx = 1; dz = 0; }
+    _stand.set(door.x + dx * 1.3, 0, door.z + dz * 1.3);
+    return { x: _stand.x, z: _stand.z };
+  }
+
   // True while the boarding script owns movement this frame.
   _boardingStep() {
     const G = this.G, p = G.player, m = G.mission, h = G.heli;
     if (!this._boardHeli || !p || !m || !h) return false;
     if (m.stage !== 6 || h.state !== 'ground') return false;
-    const goal = this._boardGoal || (this._boardGoal = this._heliDoor());
+    // The door is recomputed every frame: the helicopter settles on the pad
+    // and its door world position moves with the root.
+    const goal = this._heliDoor();
+    this._boardGoal = goal;
     const dx = goal.x - p.pos.x, dz = goal.z - p.pos.z;
     const d = Math.hypot(dx, dz);
     this.lookAt(goal.x, p.pos.y + 1.2, goal.z);
@@ -1540,7 +1588,7 @@ export class Bot {
 
   // Visible first, then distance, then angle.  The current target is held for
   // at least 0.5 s so the bot does not flick between infected every frame.
-  _selectTarget(maxDist = 42) {
+  _selectTarget(maxDist = 42, optsKeepGoal) {
     const G = this.G, p = G.player;
     if (!G.zombies || !G.zombies.list || !p) return null;
     // Boarding: the helicopter is the objective, only point-blank threats
@@ -1550,6 +1598,9 @@ export class Bot {
     // The path-blocker case is handled by moveTo()'s stuck combat step, which
     // calls _combatStep() with a tight range of its own.
     if (!this._requiredFight()) maxDist = Math.min(maxDist, 9);
+    // Autoplay with a goal to keep: only what is inside 18 m is worth
+    // stopping the path for.  Anything further is left for the objective.
+    if (this._autoplay && optsKeepGoal) maxDist = Math.min(maxDist, KEEP_GOAL_FIRE_RANGE);
     const cur = this._threat;
     if (cur && cur.type && cur.pos && !cur.dead && cur.hp > 0 &&
         cur.state !== 'dead' && this._targetLockT > 0) {
@@ -1862,7 +1913,7 @@ export class Bot {
     const boss = opts.boss ? this._bossTarget() : null;
     let target = p.carrying ? null : this._barrelOpportunity();
     if (!target && boss) target = boss;
-    if (!target && !opts.boss) target = this._selectTarget(finite(opts.range, 42));
+    if (!target && !opts.boss) target = this._selectTarget(finite(opts.range, 42), !!opts.keepGoal);
     // Boss stage: any add inside 7 m is shot first, then the boss.
     if (bossStage && boss && (!target || target === boss)) {
       const add = this._selectTarget(7);
@@ -1913,7 +1964,11 @@ export class Bot {
     // Pick by distance, then fall back through rifle -> shotgun -> pistol until
     // something actually has ammunition.
     let weapon = null;
-    if (carrying) {
+    if (this._autoplay) {
+      // Autoplay: shotgun only inside 5 m, and never while the rifle still
+      // holds more than 60 rounds at anything past 4 m.
+      weapon = this._autoplayWeapon(dist, carrying);
+    } else if (carrying) {
       if (this._weaponLoaded(2)) weapon = 'pistol';
       else weapon = this._fallbackWeapon();
     } else if (dist < 6.0 && this._weaponLoaded(1)) {
@@ -2026,7 +2081,31 @@ export class Bot {
         amount = Math.max(amount, 0.6); run = false;
       }
     }
-    if (opts.noMove) this._stopMove();
+    // Autoplay with a goal to keep: the path owns the movement.  A target
+    // further than 3.2 m never gets to overwrite _navStep(); a closer one
+    // gets at most 0.7 s of evasive movement before the path takes over for
+    // at least 1.6 s.  Without this the bot strafes in place forever and the
+    // path index never advances.
+    let keepPath = false;
+    if (this._autoplay && opts.keepGoal && this.moveGoal && !boss) {
+      if (dist > KEEP_GOAL_FIGHT_RANGE) {
+        keepPath = true;
+        this._evadeT = 0;
+      } else if (this._pathHoldT > 0) {
+        keepPath = true;
+      } else {
+        this._evadeT += dt;
+        if (this._evadeT >= EVADE_MAX) {
+          this._evadeT = 0;
+          this._pathHoldT = PATH_HOLD;
+          keepPath = true;
+        }
+      }
+    }
+    if (keepPath) {
+      // Re-assert the path movement that _combatStep was about to overwrite.
+      this._navStep();
+    } else if (opts.noMove) this._stopMove();
     else if (amount > 0) this._moveDir(dx, dz, amount, run);
     else this._stopMove();
 
@@ -2040,7 +2119,14 @@ export class Bot {
     if (boss && boss.actionPhase !== 'active') this._maybeHeal(true);
     else this._maybeHeal();
     if (this._canFire() && this._losTo(aim.x, aim.y, aim.z) && !this._civilianBlock(aim.x, aim.y, aim.z)) {
-      this._fireWeapon(dt, dist, target);
+      // Autoplay with a goal to keep: only shoot what is close or what is
+      // walking towards us.  Everything else is left alone until the path
+      // has done its job.
+      if (this._autoplay && opts.keepGoal && !this._autoplayWorthShot(dist, target)) {
+        this._burstLeft = 0;
+      } else {
+        this._fireWeapon(dt, dist, target);
+      }
     }
   }
 
@@ -2063,7 +2149,7 @@ export class Bot {
     if (!W || !W.slots || !W.slots[i]) return false;
     const s = W.slots[i];
     if (!s.owned) return false;
-    return (num(s.mag, 0) + num(s.reserve, 0)) > 0;
+    return (finite(s.mag, 0) + finite(s.reserve, 0)) > 0;
   }
 
   // The weapon currently in the hands, if it has nothing left to fire.
@@ -2072,7 +2158,7 @@ export class Bot {
     if (!W || !W.slots) return false;
     const s = W.slots[W.current];
     if (!s || !s.owned) return false;
-    return (num(s.mag, 0) + num(s.reserve, 0)) <= 0;
+    return (finite(s.mag, 0) + finite(s.reserve, 0)) <= 0;
   }
 
   // Preferred order when the distance-based choice is empty: rifle, shotgun,
@@ -2131,12 +2217,13 @@ export class Bot {
     return true;
   }
 
-  // Nearest live ammo pickup of any kind.
-  _nearestAmmo() {
+  // Nearest live ammo pickup of any kind, optionally limited to maxDist.
+  _nearestAmmo(maxDist) {
     const G = this.G, p = G.player;
     const list = G.pickups && G.pickups.list;
     if (!list || !p) return null;
-    let best = null, bd = Infinity;
+    const lim = maxDist > 0 ? maxDist : Infinity;
+    let best = null, bd = lim * lim;
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       if (!e || e.taken) continue;
@@ -2147,6 +2234,44 @@ export class Bot {
       if (d2 < bd) { bd = d2; best = e; }
     }
     return best;
+  }
+
+  // Rifle rounds in the magazine plus the reserve.
+  _rifleRounds() {
+    const W = this.G.weapons;
+    if (!W || !W.slots || !W.slots[0]) return 0;
+    const s = W.slots[0];
+    return finite(s.mag, 0) + finite(s.reserve, 0);
+  }
+
+  // Autoplay ammunition discipline: never fire at a target that is walking
+  // away beyond KEEP_GOAL_LOOSE_FIRE metres.  Close targets and anything
+  // closing on us are always worth a round.
+  _autoplayWorthShot(dist, target) {
+    if (dist < KEEP_GOAL_LOOSE_FIRE) return true;
+    if (!target || !target.pos || !target.vel) return true;
+    const p = this.G.player;
+    if (!p) return true;
+    const tx = p.pos.x - target.pos.x, tz = p.pos.z - target.pos.z;
+    const l = Math.hypot(tx, tz);
+    if (l < 1e-4) return true;
+    // Positive dot product: the target's velocity points at us.
+    return (target.vel.x * tx + target.vel.z * tz) / l > 0;
+  }
+
+  // Autoplay weapon choice: the shotgun is a point-blank weapon only.  It is
+  // never drawn while the rifle still holds more than 60 rounds and the
+  // target is further than 4 m.
+  _autoplayWeapon(dist, carrying) {
+    if (carrying) return this._weaponLoaded(2) ? 'pistol' : this._fallbackWeapon();
+    const rifleLoaded = this._weaponLoaded(0);
+    const rifleRounds = this._rifleRounds();
+    if (dist < SHOTGUN_RANGE && this._weaponLoaded(1)) return 'shotgun';
+    if (dist > 24 && rifleLoaded) return 'rifle';
+    if (rifleLoaded) return 'rifle';
+    if (this._weaponLoaded(2)) return 'pistol';
+    if (this._weaponLoaded(1)) return 'shotgun';
+    return null;
   }
 
   _moveTowardLeash(leash, amount) {
@@ -2280,14 +2405,14 @@ export class Bot {
       if (this._burstLeft <= 0) this._burstPause = 0.18;
     } else {
       const first = this._burstLeft <= 0;
-      // 3..5 round bursts: short enough that the bloom never stacks to the
-      // old 3.3 deg spray, long enough to drop a walker at 20 m.
-      if (first) this._burstLeft = 3 + (G.rng.next() * 3 | 0);
+      // Autoplay: fixed 3 round bursts.  The random 3..5 burst lets the bloom
+      // stack on the last rounds of a burst for no benefit.
+      if (first) this._burstLeft = this._autoplay ? 3 : (3 + (G.rng.next() * 3 | 0));
       it.fire = true;
       it.firePressed = first;
       this._burstLeft--;
       this._shotClock = 0.098;
-      if (this._burstLeft <= 0) this._burstPause = 0.18 + G.rng.range(0, 0.06);
+      if (this._burstLeft <= 0) this._burstPause = 0.18 + (this._autoplay ? 0 : G.rng.range(0, 0.06));
     }
     if (target === G.boss && dist > 20) this._shotClock += 0.025;
   }
@@ -2362,10 +2487,12 @@ export class Bot {
         this._goalKey = '';
         this._fightOpts = null;
         this._unstick = null;
-        this._boardGoal = null;
-        this._boardHeli = false;
-        this._forceCombat = false;
-        this._setStatus('stage ' + stage);
+      this._boardGoal = null;
+      this._boardHeli = false;
+      this._forceCombat = false;
+      this._evadeT = 0;
+      this._pathHoldT = 0;
+      this._setStatus('stage ' + stage);
       }
       if (stage === 0) yield* this._autoStage0();
       else if (stage === 1) yield* this._autoStage1();
@@ -2419,6 +2546,18 @@ export class Bot {
       const c = G.player.carrying;
       yield* this.carry(c, -16, -40, { timeout: this._travelTime(-16, -40) });
       return;
+    }
+    // Below 40 rifle rounds in total, ammunition comes before the next
+    // rescue: walk to the nearest ammo pickup inside 25 m and take it.
+    if (this._autoplay && this._rifleRounds() < 40) {
+      const ammo = this._nearestAmmo(25);
+      if (ammo) {
+        const ad = Math.hypot(ammo.x - G.player.pos.x, ammo.z - G.player.pos.z);
+        if (ad > 1.1) {
+          yield* this.moveTo(ammo.x, ammo.z, { stop: 0.9, run: true, timeout: this._travelTime(ammo.x, ammo.z), fight: true });
+        }
+        yield* this.use(ammo, { hold: 0.3, timeout: 2.5, approach: false, fight: true });
+      }
     }
     // Grab medical supplies on the way, but never at the cost of a rescue.
     if (G.inventory && G.inventory.medkits < 2) yield* this.collectNearby('medkit', 14);
@@ -2507,7 +2646,7 @@ export class Bot {
   }
 
   *_autoStage6() {
-    const G = this.G, h = G.heli;
+    const G = this.G, h = G.heli, p = G.player;
     if (!h) { yield* this.idle(0.5); return; }
     if (h.state !== 'ground') {
       // The helicopter is still inbound: hold the pad and fight off what
@@ -2515,12 +2654,19 @@ export class Bot {
       yield* this.fight({ duration: 0.5, leash: { x: 0, z: -60, r: 9 } });
       return;
     }
-    // On the ground: run to the door and hold interact until the mission
-    // takes us.  _boardingStep() owns movement and ignores everything past
-    // 3 m, so this loop only has to wait for the stage to advance.
+    // On the ground: walk to the standing point beside the door first, then
+    // let _boardingStep() own the frame (it looks at the door and holds the
+    // interact key).  The door moves with the settling helicopter, so the
+    // standing point is recomputed every frame.
     this._updateBoarding();
     let t = 0;
     while (t < 20 && G.mission && G.mission.stage === 6) {
+      const stand = this._heliStand();
+      const sd = Math.hypot(stand.x - p.pos.x, stand.z - p.pos.z);
+      if (sd > 0.7) {
+        yield* this.moveTo(stand.x, stand.z, { stop: 0.7, run: true, timeout: 14 });
+        continue;
+      }
       this._boardingStep();
       t += this.dt;
       yield;
@@ -2621,6 +2767,9 @@ export class Bot {
     this._autoStage = -1;
     this._boardHeli = false;
     this._boardGoal = null;
+    this._autoplay = true;
+    this._evadeT = 0;
+    this._pathHoldT = 0;
     this.script(this.autoplay);
     return this;
   }
