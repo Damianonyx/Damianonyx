@@ -33,6 +33,9 @@ const HEAT_IDS = new Set(['torque-converter', 'gear-train', 'gearbox-casing', 'd
 // everything whose section is a heat section. Built once at load.
 const HEAT_SET = new Set([...HEAT_IDS, ...CATALOG.filter((e) => HEAT_SECTIONS.has(e.section)).map((e) => e.id)]);
 const GROUND_SECTIONS = new Set(['bodywork', 'suspension', 'braking', 'steering']);
+// Parts that the closed body hides completely: they are culled until something
+// (the open drawing, a section, x-ray, power/heat, a selection) shows them.
+const ENCLOSED = ['crankshaft', 'pistons', 'valvetrain', 'cam-cover', 'cylinder-head', 'engine-block', 'intake', 'turbochargers', 'accessories', 'torque-converter', 'gear-train', 'mechatronics'];
 const HEAT_SOURCE = {
   turbochargers: 'turbine', exhaust: 'midpipe', 'cylinder-head': 'head', valvetrain: 'head',
   'cam-cover': 'head', 'engine-block': 'block', pistons: 'block', crankshaft: 'oil', sump: 'oil',
@@ -115,6 +118,7 @@ let spreadE = 0, isoE = 0, isoTarget = 0, dimsE = 0, airK = 0, powK = 0;
 let pGlide = null, quickApart = false, blip = 0, demoT = 0, heatAcc = 0;
 let film = null, filmT = 0, focusIds = null, focusXray = null, focusGhost = 0;
 let raf = 0, last = 0, ready = null, firstFrame = true, muteFits = false;
+let lastHide = null, lastShadowMode = null; // last culling / shadow state applied
 
 const carBox = new THREE.Box3(), secBox = new THREE.Box3(), tmpBox = new THREE.Box3();
 const startTarget = new THREE.Vector3(), tmpV = new THREE.Vector3();
@@ -251,6 +255,12 @@ function applyViews() {
       assembly.setView(e.id, vt);
     }
   }
+  // Culling: what the closed body hides is not drawn at all.
+  const closedNow = state.p >= 0.9999 && spreadE < 0.001 && isoE < 0.001;
+  const hide = closedNow && !sec && !focusIds && state.body && !state.xray && !state.power && !state.heat && !state.part;
+  if (hide !== lastHide) { lastHide = hide; for (let i = 0; i < ENCLOSED.length; i++) assembly.setCulled(ENCLOSED[i], hide); }
+  const shadowMode = closedNow || (!RECORD && Math.min(innerWidth, innerHeight) < 700) ? 1 : 0;
+  if (shadowMode !== lastShadowMode) { lastShadowMode = shadowMode; assembly.setShadowMode(shadowMode); }
 }
 
 function applyHeat() {

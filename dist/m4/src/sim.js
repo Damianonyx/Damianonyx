@@ -513,7 +513,7 @@ export function createSim() {
     // --- steering / Ackermann ---
     const handTarget = C.steer * 420;
     S.handwheel += (handTarget - S.handwheel) * (1 - Math.exp(-dtV / 0.12));
-    const meanDeg = S.handwheel / 14.6;
+    const meanDeg = S.handwheel / 15.0; // overall steering ratio 15.0:1
     const meanRad = meanDeg * Math.PI / 180;
     if (Math.abs(meanRad) > 1e-6) {
       const sign = Math.sign(meanRad);

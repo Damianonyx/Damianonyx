@@ -6,5 +6,6 @@ node_modules/
 /*.mp4
 /*.wav
 /engine-walkthrough*.json
+/m4-walkthrough*.json
 *.parts/
 __pycache__/

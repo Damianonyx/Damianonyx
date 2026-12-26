@@ -138,7 +138,7 @@ export const CATALOG = [
   {
     id: 'steering-rack', no: 20, name: 'Steering rack', section: 'steering', also: ['suspension'], stage: 6,
     sprung: false, inner: true, moves: [{ v: [0, -1.5, 0], w: [0, 0.35] }, { v: [0.42, 0, 0], w: [0, 0.2] }],
-    facts: [['Ratio', 'About 14.6:1'], ['Type', 'Rack and pinion'], ['Assistance', 'Electronic']],
+    facts: [['Ratio', 'About 15.0:1'], ['Type', 'Rack and pinion'], ['Assistance', 'Electronic']],
     text: 'Turning the wheel drives a pinion along a rack, pushing the tie rods that steer the front wheels left and right.'
   },
   {
@@ -382,8 +382,8 @@ export const SECTIONS = [
   },
   {
     id: 'steering', no: '06', name: 'Steering', title: 'Aiming the front wheels',
-    text: 'The wheel turns a pinion on a rack. Tie rods push the front wheels left and right, and the steering wheel turns about 14.6 times as far as the road wheels.',
-    points: ['Ratio about 14.6:1', 'Rack and pinion', 'Tie rods steer the front wheels'],
+    text: 'The wheel turns a pinion on a rack. Tie rods push the front wheels left and right, and the steering wheel turns about 15 times as far as the road wheels.',
+    points: ['Ratio about 15.0:1', 'Rack and pinion', 'Tie rods steer the front wheels'],
     parts: ['steering-rack', 'front-links', 'front-struts', 'steering-wheel', 'front-wheels'],
     xray: ['front-wheels'], ghost: false, view: { az: 20, el: 34 }, demo: 'steer',
     frame: ['steering-rack', 'steering-wheel', 'front-wheels', 'front-struts'],

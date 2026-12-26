@@ -40,6 +40,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 	const justFitted = [];
 	const justFreed = [];
 	let movingValue = 0;
+	let shadowMode = 0;
 
 	const fxOpts = {};
 	const fxOptsOwn = {};
@@ -92,6 +93,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 			homeCenter: new THREE.Vector3(),
 			shadowOn: true,
 			visible: true,
+			culled: false,
 		};
 
 		// Normalise moves.  'G' (or an already-expanded stage-4 move) is the
@@ -454,13 +456,13 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				ap.powerColor.copy( st.powerColor );
 			}
 
-			const vis = st.fade < 0.995;
+			const vis = st.fade < 0.995 && ! part.culled;
 			if ( vis !== part.visible ) {
 				part.visible = vis;
 				for ( let j = 0; j < part.pieces.length; j ++ ) part.pieces[ j ].group.visible = vis;
 			}
 
-			const wantShadow = st.fade < 0.3 && st.xray < 0.3;
+			const wantShadow = st.fade < 0.3 && st.xray < 0.3 && ( shadowMode === 0 || part.cat.inner === false );
 			if ( wantShadow !== part.shadowOn ) {
 				part.shadowOn = wantShadow;
 				for ( let mi = 0; mi < part.meshes.length; mi ++ ) {
@@ -474,6 +476,14 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 	}
 
 	function snap() { update( 0, undefined ); }
+
+	function setCulled( id, on ) {
+		const part = byId.get( id );
+		if ( ! part ) return;
+		part.culled = !! on;
+	}
+
+	function setShadowMode( mode ) { shadowMode = ( mode === 1 ) ? 1 : 0; }
 
 	/* ------------------------------------------------------------------ */
 	/* measurement                                                         */
@@ -541,6 +551,8 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 		setPose,
 		setView,
 		setHeat,
+		setCulled,
+		setShadowMode,
 		update,
 		snap,
 		measure,

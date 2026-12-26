@@ -359,6 +359,7 @@ async function runWorker(ctx, group) {
       if (stopped) throw new Error('Stopped');
       await ensureAt(chunk.drawStart);
       const ms = await encodeChunk(page, chunk, ctx);
+      cur = chunk.drawEnd;
       noteChunk(chunk, ms);
     }
   } finally {
