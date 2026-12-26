@@ -87,6 +87,9 @@ npm run check
 | `dist/assets/` | Images, fonts, icons and animation assets |
 | `dist/universe/` | “Time and the universe”, a looping Three.js film served at `/universe`; see `scripts/universe/README.md` |
 | `dist/island/` | “The island”, a 45-second Three.js film served at `/island`; see `scripts/island/README.md` |
+| `dist/miami/` | “Miami Velocity”, a Three.js street racing game served at `/miami`; see `scripts/miami/README.md` |
+| `dist/engine/` | “How a car engine turns fuel into motion”, an interactive Three.js cutaway served at `/engine`; see `scripts/engine/README.md` |
+| `dist/aeroplane/` | “How an aeroplane stays in the air”, an interactive Three.js flight simulation served at `/aeroplane`; see `scripts/aeroplane/README.md` |
 | `dist/midnight/` | “Midnight rain”, a 45-second Three.js film served at `/midnight`; see `scripts/midnight/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |

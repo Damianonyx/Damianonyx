@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How an aeroplane stays in the air</title>
+<meta name="claude:search" content="An interactive 3D physics explainer of how an aeroplane stays in the air. Follow a twin-engine airliner through takeoff, climb, cruise, descent, stall and recovery, move the controls, slow time down and read the forces and pressures on the wing.">
+<meta name="description" content="An interactive 3D model of a twin-engine airliner in flight. See how lift, weight, thrust and drag balance, how the wing makes lift, and what happens when the flow separates at a stall.">
+<meta name="theme-color" content="#fdfdfb">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23fdfdfb'/%3E%3Cpath d='M16 2l2.2 8.4 8.8 4.1v2.2l-8.8-2.2-.7 7.2 3.2 2.6v1.8l-4.7-1.6-4.7 1.6v-1.8l3.2-2.6-.7-7.2-8.8 2.2v-2.2l8.8-4.1z' fill='%2316181c'/%3E%3C/svg%3E">
+<script>if (location.pathname.endsWith('/aeroplane')) history.replaceState(null, '', location.pathname + '/' + location.search + location.hash);</script>
+<link rel="stylesheet" href="./style.css">
+<link rel="modulepreload" href="./vendor/three.module.js">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<main class="sheet">
+  <div class="zones top" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i></div>
+  <div class="zones left" aria-hidden="true"><i>A</i><i>B</i><i>C</i><i>D</i><i>E</i><i>F</i></div>
+  <div class="zones right" aria-hidden="true"><i>A</i><i>B</i><i>C</i><i>D</i><i>E</i><i>F</i></div>
+  <div class="zones bottom" aria-hidden="true"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i></div>
+
+  <div class="field">
+    <header class="head">
+      <h1>How an <em>aeroplane</em> stays in the air</h1>
+      <div class="toggles" role="group" aria-label="View">
+        <button type="button" id="t-airflow" aria-pressed="true">Airflow</button>
+        <button type="button" id="t-pressure" aria-pressed="false">Pressure</button>
+        <button type="button" id="t-forces" aria-pressed="true">Force vectors</button>
+        <button type="button" id="t-labels" aria-pressed="true">Labels</button>
+        <button type="button" id="t-section" aria-pressed="false">Wing cross-section</button>
+        <button type="button" id="t-orbit" aria-pressed="false">Orbit</button>
+      </div>
+    </header>
+
+    <div class="left">
+      <section id="phase" aria-live="off">
+        <p class="who">Flight phase <span id="p-mode">on the flight plan</span></p>
+        <div class="bignum">
+          <span id="p-num">1</span>
+          <div class="names">
+            <h2 id="p-name">Takeoff</h2>
+            <p id="p-sub">take-off roll</p>
+          </div>
+        </div>
+        <p id="p-text">The aircraft accelerates down the runway with full thrust. Lift grows with airspeed until it is enough to raise the wheels.</p>
+        <ol id="p-list">
+          <li><button type="button" data-phase="0" style="--c:var(--thrust)"><i>1</i><b>Takeoff</b><span>full thrust</span></button></li>
+          <li><button type="button" data-phase="1" style="--c:var(--lift)"><i>2</i><b>Climb</b><span>thrust beats drag</span></button></li>
+          <li><button type="button" data-phase="2" style="--c:var(--ink)"><i>3</i><b>Cruise</b><span>all in balance</span></button></li>
+          <li><button type="button" data-phase="3" style="--c:var(--weight)"><i>4</i><b>Descent</b><span>gravity pulls</span></button></li>
+          <li><button type="button" data-phase="4" style="--c:var(--drag)"><i>5</i><b>Stall</b><span>flow breaks away</span></button></li>
+          <li><button type="button" data-phase="5" style="--c:var(--low)"><i>6</i><b>Recovery</b><span>nose down first</span></button></li>
+        </ol>
+      </section>
+
+      <section id="live">
+        <h2>Live readings</h2>
+        <dl>
+          <div><dt>Airspeed</dt><dd id="r-speed">0 kt</dd></div>
+          <div><dt>Altitude</dt><dd id="r-alt">0 m</dd></div>
+          <div><dt>Angle of attack</dt><dd id="r-alpha">0°</dd></div>
+          <div><dt>Air pressure</dt><dd id="r-press">1013 hPa</dd></div>
+          <div data-force="lift"><dt><i class="sq lift"></i>Lift</dt><dd id="r-lift">0 kN</dd><span class="bar"><i id="b-lift"></i></span></div>
+          <div data-force="weight"><dt><i class="sq weight"></i>Weight</dt><dd id="r-weight">0 kN</dd><span class="bar"><i id="b-weight"></i></span></div>
+          <div data-force="thrust"><dt><i class="sq thrust"></i>Thrust</dt><dd id="r-thrust">0 kN</dd><span class="bar"><i id="b-thrust"></i></span></div>
+          <div data-force="drag"><dt><i class="sq drag"></i>Drag</dt><dd id="r-drag">0 kN</dd><span class="bar"><i id="b-drag"></i></span></div>
+        </dl>
+      </section>
+    </div>
+
+    <section id="stage" aria-label="Interactive 3D view of a twin-engine airliner in flight">
+      <canvas id="view"></canvas>
+      <svg id="leaders" aria-hidden="true"></svg>
+      <div id="balloons"></div>
+      <div id="tags"></div>
+      <p id="hint">Drag to orbit</p>
+      <p id="loading">Drawing the aeroplane…</p>
+      <div id="tip" role="tooltip" hidden></div>
+    </section>
+
+    <section id="section" hidden>
+      <div class="sec-head">
+        <h2>Section A–A <span>wing, enlarged</span></h2>
+        <p id="sec-hint">Point at the air to read it. Drag the wing to change its angle of attack.</p>
+      </div>
+      <canvas id="sec" aria-label="Enlarged wing cross-section with airflow and pressure"></canvas>
+      <p id="sec-read"></p>
+    </section>
+
+    <ol id="key" aria-label="Parts"></ol>
+
+    <div class="right">
+      <section id="instruments">
+        <h2>Instruments</h2>
+        <div class="dials">
+          <figure><svg id="asi" role="img" aria-label="Airspeed indicator"></svg><figcaption>Airspeed</figcaption></figure>
+          <figure><svg id="horizon" role="img" aria-label="Attitude indicator"></svg><figcaption>Horizon</figcaption></figure>
+          <figure><svg id="alti" role="img" aria-label="Altimeter"></svg><figcaption>Altitude</figcaption></figure>
+        </div>
+      </section>
+
+      <section id="controls">
+        <div class="ctl-head">
+          <h2>Controls</h2>
+          <button type="button" id="resume" hidden>Return to plan</button>
+        </div>
+        <div class="ctl">
+          <label for="c-throttle">Throttle</label>
+          <input id="c-throttle" type="range" min="0" max="100" step="1" value="0">
+          <output id="v-throttle" for="c-throttle"></output>
+        </div>
+        <div class="ctl centre">
+          <label for="c-elevator">Elevator</label>
+          <input id="c-elevator" type="range" min="-100" max="100" step="1" value="0">
+          <output id="v-elevator" for="c-elevator"></output>
+        </div>
+        <div class="ctl">
+          <label for="c-flaps">Flaps</label>
+          <input id="c-flaps" type="range" min="0" max="100" step="1" value="0">
+          <output id="v-flaps" for="c-flaps"></output>
+        </div>
+        <div class="ctl">
+          <label for="c-weight">Weight</label>
+          <input id="c-weight" type="range" min="42" max="78" step="0.5" value="64">
+          <output id="v-weight" for="c-weight"></output>
+        </div>
+        <div class="ctl centre">
+          <label for="c-bank">Bank</label>
+          <input id="c-bank" type="range" min="-25" max="25" step="1" value="0">
+          <output id="v-bank" for="c-bank"></output>
+        </div>
+        <div class="switches">
+          <button type="button" id="c-gear" aria-pressed="false">Landing gear</button>
+          <button type="button" id="c-spoiler" aria-pressed="false">Spoilers</button>
+        </div>
+      </section>
+
+      <section id="liftcurve">
+        <h2>Lift and angle of attack</h2>
+        <div class="pair">
+          <svg id="polar" role="img" aria-label="Lift curve"></svg>
+          <svg id="angles" role="img" aria-label="Angle diagram"></svg>
+        </div>
+      </section>
+    </div>
+
+    <div class="bottom">
+      <div id="transport" role="group" aria-label="Playback">
+        <button type="button" id="reset">Reset</button>
+        <button type="button" id="play" aria-label="Pause" data-playing="1">
+          <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z"/></svg>
+          <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="4" height="12"/><rect x="9" y="2" width="4" height="12"/></svg>
+          <span id="play-word">Pause</span>
+        </button>
+        <div class="seg" role="group" aria-label="Slow motion">
+          <button type="button" data-rate="0.1" aria-pressed="false">1/10</button>
+          <button type="button" data-rate="0.25" aria-pressed="false">1/4</button>
+          <button type="button" data-rate="1" aria-pressed="true">1×</button>
+        </div>
+      </div>
+
+      <section id="flight">
+        <div class="fl-head">
+          <h2>Flight timeline</h2>
+          <p id="fl-hint">Drag to move through the flight.</p>
+        </div>
+        <svg id="timeline" tabindex="0" role="slider" aria-label="Flight timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></svg>
+      </section>
+
+      <section id="balance">
+        <h2>Forces in balance</h2>
+        <div class="graphs">
+          <figure>
+            <svg id="g-lw" role="img" aria-label="Lift and weight over time"></svg>
+            <figcaption><b class="lift">Lift</b> and <b class="weight">weight</b></figcaption>
+          </figure>
+          <figure>
+            <svg id="g-td" role="img" aria-label="Thrust and drag over time"></svg>
+            <figcaption><b class="thrust">Thrust</b> and <b class="drag">drag</b></figcaption>
+          </figure>
+        </div>
+      </section>
+    </div>
+
+    <aside id="titleblock" aria-label="Title block">
+      <div class="cell wide">
+        <span class="k">Title</span>
+        <span class="v serif">Twin-engine airliner in flight</span>
+        <span class="sym" aria-label="Third angle projection symbol">
+          <svg viewBox="0 0 64 24" aria-hidden="true">
+            <line x1="0" y1="12" x2="64" y2="12" stroke="currentColor" stroke-width="0.8" stroke-dasharray="7 2 1 2"/>
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.2"/>
+            <circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M28 6 L48 9 L48 15 L28 18 Z" fill="none" stroke="currentColor" stroke-width="1.2"/>
+          </svg>
+        </span>
+      </div>
+      <div class="cell"><span class="k">Wing span</span><span class="v">34.1 m</span></div>
+      <div class="cell"><span class="k">Wing area</span><span class="v">122.6 m²</span></div>
+      <div class="cell"><span class="k">Engines</span><span class="v">2 × 120 kN</span></div>
+      <div class="cell"><span class="k">Aspect ratio</span><span class="v">9.5</span></div>
+      <div class="cell"><span class="k">Scale</span><span class="v">Not to scale</span></div>
+      <div class="cell"><span class="k">Sheet</span><span class="v">1 of 1</span></div>
+    </aside>
+  </div>
+</main>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
