@@ -18,8 +18,11 @@ function pushPoint(list, z, r) {
 // four 6 mm circumferential grooves and a 3 mm tread base under the blocks.
 function tyreProfile(R, W, rimR) {
   const h = W / 2;
-  const beadZ = h - 0.012;
-  const innerBeadZ = h - 0.027;
+  // Bead clearance: at least 2.5 mm outside the rim lip radius and 1.5 mm
+  // inboard of its outer lateral position, so the two surfaces never cross.
+  const beadZ = h - 0.0145;
+  const innerBeadZ = h - 0.029;
+  const beadBase = rimR + 0.0025;
   const treadHalf = W * 0.39;
   const baseR = R - 0.003;
   const grooveR = R - 0.006;
@@ -29,10 +32,10 @@ function tyreProfile(R, W, rimR) {
   const p = [];
 
   // Outer bead and sidewall, from the bead towards the tread.
-  pushPoint(p, innerBeadZ, rimR - 0.009);
-  pushPoint(p, beadZ, rimR - 0.005);
-  pushPoint(p, h - 0.006, rimR + 0.001);
-  pushPoint(p, h - 0.001, rimR + 0.004);
+  pushPoint(p, innerBeadZ, beadBase);
+  pushPoint(p, beadZ, beadBase + 0.004);
+  pushPoint(p, h - 0.006, beadBase + 0.010);
+  pushPoint(p, h - 0.001, beadBase + 0.013);
   pushPoint(p, h, rimR + 0.012);
   pushPoint(p, h, rimR + 0.030);
   pushPoint(p, h - 0.001, R - 0.048);
@@ -74,13 +77,13 @@ function tyreProfile(R, W, rimR) {
   pushPoint(p, -h, rimR + 0.012);
   pushPoint(p, -h + 0.001, rimR + 0.004);
   pushPoint(p, -h + 0.006, rimR + 0.001);
-  pushPoint(p, -beadZ, rimR - 0.005);
-  pushPoint(p, -innerBeadZ, rimR - 0.009);
+  pushPoint(p, -beadZ, beadBase + 0.004);
+  pushPoint(p, -innerBeadZ, beadBase);
 
-  // The inside of the tyre is open around the rim barrel.
-  pushPoint(p, -innerBeadZ + 0.008, rimR - 0.014);
-  pushPoint(p, 0, rimR - 0.014);
-  pushPoint(p, innerBeadZ - 0.008, rimR - 0.014);
+  // The inside of the tyre is open around the rim barrel, still clear of the lip.
+  pushPoint(p, -innerBeadZ + 0.008, beadBase + 0.002);
+  pushPoint(p, 0, beadBase);
+  pushPoint(p, innerBeadZ - 0.008, beadBase + 0.002);
   return p;
 }
 
@@ -202,7 +205,7 @@ function makeSpokeBase(rimR) {
   // One machined face per spoke: 62 % of the local width, inset in r so a
   // black chamfer stays visible on both sides of the bright surface.
   const fr0 = 0.085;
-  const fr1 = r1 - 0.006;
+  const fr1 = rimR - 0.013;
   const fr = [fr0];
   for (let i = 0; i < knots.length - 1; i++) {
     const a = Math.max(fr0, knots[i][0]);
@@ -282,10 +285,10 @@ function makeRim(W, rimR, faceZ) {
   }));
 
   for (const sign of [-1, 1]) {
-    const lip = ring(rimR - 0.011, rimR, 0.003, {
+    const lip = ring(rimR - 0.011, rimR - 0.0008, 0.003, {
       axis: 'z', segs: seg(96, 56), bevel: 0.0005
     });
-    at(lip, { z: sign > 0 ? zf - 0.0015 : zb + 0.0015 });
+    at(lip, { z: sign > 0 ? zf - 0.0007 : zb + 0.0007 });
     cut.push(lip);
   }
 
@@ -303,7 +306,7 @@ function makeRim(W, rimR, faceZ) {
         ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.024
       }));
       cut.push(bendSpoke(base.face.clone(), {
-        ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.0016, offset: 0.024
+        ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.0016, offset: 0.0006
       }));
     }
   }

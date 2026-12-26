@@ -425,6 +425,51 @@ function addWheelArchFlange(batch, cx, cy, radius) {
     sweepStrip(points, normals, rectProfile(-0.012, -0.004, 0.013, 0.008)),
     M.paint
   );
+
+  // Closing band from the painted arch edge to the wheel-house liner
+  // (which ends at |z| = 0.89): same x/y, pulled inboard to |z| = 0.855.
+  const countBand = seg(56, 28);
+  const bandStart = -0.35;
+  const bandEnd = Math.PI + 0.45;
+  const positions = [];
+  const bandNormals = [];
+  const indices = [];
+  for (let i = 0; i <= countBand; i++) {
+    const a = lerp(bandStart, bandEnd, i / countBand);
+    const x = cx + radius * Math.cos(a);
+    const y = cy + radius * Math.sin(a);
+    const f = sidePoint(x, y, 0);
+    positions.push(f.p.x, f.p.y, f.p.z);
+    // Inward, toward the wheel centre in the X/Y plane.
+    bandNormals.push(-Math.cos(a), -Math.sin(a), 0);
+    positions.push(x, y, -0.855);
+    bandNormals.push(-Math.cos(a), -Math.sin(a), 0);
+  }
+  for (let i = 0; i < countBand; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, b, c, b, d, c);
+  }
+  const bandGeo = new THREE.BufferGeometry();
+  bandGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  bandGeo.setAttribute('normal', new THREE.Float32BufferAttribute(bandNormals, 3));
+  const bandUV = new Float32Array((countBand + 1) * 2 * 2);
+  for (let i = 0; i <= countBand; i++) {
+    bandUV[i * 4] = i / countBand;
+    bandUV[i * 4 + 1] = 0;
+    bandUV[i * 4 + 2] = i / countBand;
+    bandUV[i * 4 + 3] = 1;
+  }
+  bandGeo.setAttribute('uv', new THREE.BufferAttribute(bandUV, 2));
+  bandGeo.setIndex(indices);
+  batch.add(bandGeo, M.softBlack);
+  if (!M.softBlack.side) {
+    const back = bandGeo.clone();
+    back.setIndex(indices.slice().reverse());
+    batch.add(back, M.softBlack);
+  }
 }
 
 function addFuelFlap(batch) {

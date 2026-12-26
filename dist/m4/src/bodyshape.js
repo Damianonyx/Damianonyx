@@ -178,8 +178,8 @@ export function skinPoint(u, v, target) {
   const gF = 0.046 * Math.exp(-Math.pow(Math.max(rF - 0.385, 0) / 0.15, 2)) * sLow;
   const gR = 0.032 * Math.exp(-Math.pow(Math.max(rR - 0.388, 0) / 0.20, 2)) * sLow;
   const haunch = 0.020 * Math.exp(-Math.pow((x + 1.40) / 0.55, 2) - Math.pow((y - 0.84) / 0.09, 2));
-  const lipGate = smooth(0.25, 0.26, y);
-  const lips = 0.004 * lipGate * (Math.exp(-Math.pow((rF - 0.392) / 0.010, 2)) + Math.exp(-Math.pow((rR - 0.392) / 0.010, 2)));
+  const lipGate = smooth(0.20, 0.30, y);
+  const lips = 0.004 * lipGate * (Math.exp(-Math.pow((rF - 0.386) / 0.030, 2)) + Math.exp(-Math.pow((rR - 0.386) / 0.030, 2)));
   const scoop = -0.018 * Math.exp(-Math.pow((y - 0.40) / 0.09, 2)) * smooth(-0.95, -0.65, x) * smooth(1.00, 0.70, x);
   const yc = yuv(u, 4.45);
   const crease = 0.0035 * Math.exp(-Math.abs(y - yc) / 0.012) * smooth(1.75, 1.35, x) * smooth(-2.25, -1.9, x);

@@ -396,7 +396,7 @@ function buildBonnet() {
 // ---------------------------------------------------------------------------
 function buildWings() {
   const base = [];
-  const panel = skinPanel({ ...SURF.side, outer: OUT.wing, holes: [OUT.wingVent], flange: 0.014, maxEdge: 0.025 });
+  const panel = skinPanel({ ...SURF.side, outer: OUT.wing, holes: [OUT.wingVent], flange: 0.014, maxEdge: 0.019 });
   base.push({ geo: panel.front, mat: M.paint, name: 'wing-outer' });
   base.push({ geo: panel.back, mat: M.paintInner, name: 'wing-inner-face' });
 

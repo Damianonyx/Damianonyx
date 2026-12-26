@@ -128,8 +128,9 @@ export function createFilm(ctx) {
       keys.push({ t, target, az, el, dist });
     }
 
-    key(0.0, closedCenter, 24, 9, stage.fitDistance(closedBox, 24, 9, 0.98));
-    key(6.5, closedCenter, 68, 13, stage.fitDistance(closedBox, 68, 13, 0.98));
+    const closedLook = closedCenter.clone(); closedLook.y -= 0.20;
+    key(0.0, closedLook, 24, 9, stage.fitDistance(closedBox, 24, 9, 0.98));
+    key(6.5, closedLook, 68, 13, stage.fitDistance(closedBox, 68, 13, 0.98));
     key(15.5, explodedCenter, 40, 17, stage.fitDistance(explodedBox, 40, 17, 0.72));
     key(19.0, explodedCenter, 16, 16, stage.fitDistance(explodedBox, 16, 16, 0.72));
     key(20.6, engineCenter, 52, 12, stage.fitDistance(engineBox, 52, 12, 1.0));

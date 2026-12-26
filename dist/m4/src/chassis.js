@@ -7,14 +7,14 @@ import { glassPoint, railQ, edgeAtX } from './bodyshape.js';
 /* ---------- small geometry helpers (all return indexed pos/normal/uv) ---------- */
 
 // Closed upper-half annulus outline in the X-Y plane, used for wheel-house shells.
-function semiAnnulusOutline(rIn, rOut, n) {
+function semiAnnulusOutline(rIn, rOut, n, a0 = 0, a1 = Math.PI) {
   const pts = [];
   for (let i = 0; i <= n; i++) {
-    const th = (i / n) * Math.PI;
+    const th = a0 + (i / n) * (a1 - a0);
     pts.push([rOut * Math.cos(th), rOut * Math.sin(th)]);
   }
   for (let i = n; i >= 0; i--) {
-    const th = (i / n) * Math.PI;
+    const th = a0 + (i / n) * (a1 - a0);
     pts.push([rIn * Math.cos(th), rIn * Math.sin(th)]);
   }
   return pts;
@@ -245,6 +245,10 @@ function buildFloor() {
   const rearShell = plate(rearShellOutline, 0.31, { axis: 'z' });
   at(rearShell, { x: -1.4285, y: 0.3395, z: 0.705 });
   putSide('ecoat', rearShell);
+  const rearLinerOutline = semiAnnulusOutline(0.374, 0.379, seg(36, 18), -0.62, Math.PI + 0.62);
+  const rearLiner = plate(rearLinerOutline, 0.35, { axis: 'z' });
+  at(rearLiner, { x: -1.4285, y: 0.3395, z: 0.715 });
+  putSide('softBlack', rearLiner);
 
   /* rear damper towers (kept inboard of |z| = 0.60) */
   for (const side of [1, -1]) {
@@ -300,7 +304,7 @@ function buildFloor() {
   }
 
   /* front wheel-house liners */
-  const frontLinerOutline = semiAnnulusOutline(0.382, 0.388, seg(24, 12));
+  const frontLinerOutline = semiAnnulusOutline(0.382, 0.388, seg(24, 12), -0.35, Math.PI + 0.45);
   const frontLiner = plate(frontLinerOutline, 0.33, { axis: 'z' });
   at(frontLiner, { x: 1.4285, y: 0.3375, z: 0.715 });
   putSide('softBlack', frontLiner);

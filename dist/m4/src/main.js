@@ -233,6 +233,7 @@ function applyViews() {
         state.body && !state.xray && !state.power && !state.heat) {
       shade = closed;
       if (e.id === 'front-discs' || e.id === 'rear-discs' || e.id === 'calipers') shade *= 0.35;
+      if (e.id === 'safety-cell') shade = closed * 1.18;
     }
 
     // Quantised so the dirty check is stable and setView is not called needlessly.
@@ -429,6 +430,9 @@ async function toggleFilm(force) {
     state.film = true;
     state.playing = 0;
     document.body.dataset.film = '1';
+    Object.assign(filmInsets, insets, { top: 70, bottom: 175 });
+    labelView.free = filmInsets;
+    if (labels) labels.layout(filmInsets);
     ui.sync();
   } catch (err) {
     console.error('Film could not start:', err);
@@ -442,11 +446,15 @@ function exitFilm(doReset) {
   if (!state.film) return;
   state.film = false; film = null; filmT = 0;
   delete document.body.dataset.film;
+  if (labels) labels.layout(insets);
   setFocus(null); setCaption(null);
   if (doReset) reset();
 }
 
 let filmBox = null, filmNo = null, filmTitle = null, filmText = null, filmBar = null;
+// Label insets during the film; kept as one object so labelView.free and the
+// layout agree, and so labels.update() reads the widened margins.
+const filmInsets = { left: 0, right: 0, top: 70, bottom: 175 };
 function ensureCaption() {
   const el = $('film');
   if (!el) return;
