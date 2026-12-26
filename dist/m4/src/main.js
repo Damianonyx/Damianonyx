@@ -446,6 +446,7 @@ function exitFilm(doReset) {
   if (!state.film) return;
   state.film = false; film = null; filmT = 0;
   delete document.body.dataset.film;
+  labelView.free = insets;
   if (labels) labels.layout(insets);
   setFocus(null); setCaption(null);
   if (doReset) reset();
@@ -662,27 +663,23 @@ firstFrame = false;
 
 /* -------------------------------------------------------------- frame loop */
 
-const fitPan = new THREE.Vector3();
-
 // Assembly fit/release sounds for the parts whose fitted state changed this frame.
 function fitSounds(S) {
   if (firstFrame || muteFits) return;
   let n = 0;
-  const panOfId = (id, out) => {
-    const p = assembly.get(id);
-    if (!p || !p.anchor) return false;
-    panOf(p.anchor.x, p.anchor.z, out);
-    return true;
-  };
   const fits = assembly.justFitted;
   for (let i = 0; i < fits.length && n < 5; i++) {
-    if (!panOfId(fits[i], fitPan)) continue;
-    audio.hit(SOUND_OF[fits[i]] || 'click', { pan: fitPan }); n++;
+    const part = assembly.get(fits[i]);
+    if (!part || !part.anchor) continue;
+    const pan = panOf(part.anchor.z, part.anchor.x);
+    audio.hit(SOUND_OF[fits[i]] || 'click', { pan }); n++;
   }
   const frees = assembly.justFreed;
   for (let i = 0; i < frees.length && n < 5; i++) {
-    if (!panOfId(frees[i], fitPan)) continue;
-    audio.hit('release', { gain: 0.5, pan: fitPan }); n++;
+    const part = assembly.get(frees[i]);
+    if (!part || !part.anchor) continue;
+    const pan = panOf(part.anchor.z, part.anchor.x);
+    audio.hit('release', { gain: 0.5, pan }); n++;
   }
 }
 

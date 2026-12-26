@@ -749,7 +749,7 @@ input[type="range"][data-center]::-moz-range-track {
   max-width: 4.4em;
 }
 #tl-ticks button:last-child::before { left: 100%; }
-@media (max-width: 1249px) {
+@media (max-width: 1439px) {
   #tl-ticks button:nth-child(even) { color: transparent; }
 }
 
@@ -1434,3 +1434,6 @@ body[data-film="1"] #titleblock {
 }
 
 [data-record] *, [data-record] *::before, [data-record] *::after { transition: none !important; animation: none !important; }
+
+/* ---------- Very narrow screens ---------- */
+@media (max-width: 359px) { #hint { display: none; } #sections button { font-size: 14px; letter-spacing: -0.01em; gap: 8px; } }

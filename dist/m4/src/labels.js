@@ -158,7 +158,7 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
   const out = { x: 0, y: 0, behind: false };
   const measureCtx = document.createElement('canvas').getContext('2d');
   const widthCache = new Map();
-  const smallShown = [true, true, true, true]; // cached display state per dim text
+
 
   // re-measure names once webfonts arrive
   const clearWidths = () => { widthCache.clear(); };
@@ -311,8 +311,13 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
     let dExt = '', dDim = '';
     for (let i = 0; i < DIMS.length; i++) DIMS[i].drawn = false;
 
+    // narrow stages drop the small (wheelbase/height) dimensions entirely
+    const free = view.free;
+    const freeW = state.w - ((free && free.left) || 0) - ((free && free.right) || 0);
+
     for (let i = 0; i < DIMS.length; i++) {
       const d = DIMS[i];
+      if (d.small && freeW < SMALL_WIDTH) continue;
       stage.project(d.a, out); if (out.behind) continue; const ax = out.x, ay = out.y;
       stage.project(d.b, out); if (out.behind) continue; const bx = out.x, by = out.y;
       stage.project(d.fa, out); if (out.behind) continue; const fax = out.x, fay = out.y;
@@ -354,10 +359,7 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
     }
     for (let i = 0; i < DIMS.length; i++) {
       const show = DIMS[i].drawn;
-      if (show !== smallShown[i]) {
-        dimTexts[i].style.display = show ? '' : 'none';
-        smallShown[i] = show;
-      }
+      dimTexts[i].style.display = show ? '' : 'none';
     }
     setD(extPath, dExt, 'dExt');
     setD(dimPath, dDim, 'dDim');

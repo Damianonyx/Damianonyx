@@ -227,16 +227,22 @@ export class M4Synth {
   set(params) {
     if (!params) return;
     const t = this.t;
-    for (const k in params) { if (k in t) t[k] = params[k]; }
+    for (const k in params) {
+      if (!(k in t)) continue;
+      const v = +params[k];
+      if (Number.isFinite(v)) t[k] = v;
+    }
   }
 
   trigger(type, opts) {
     if (!type) return;
     opts = opts || EMPTY_OPTS;
-    const gain  = opts.gain  !== undefined ? opts.gain  : 1;
-    const pan   = opts.pan   !== undefined ? opts.pan   : 0;
-    const pitch = opts.pitch !== undefined ? opts.pitch : 1;
-    const delay = opts.delay !== undefined ? opts.delay : 0;
+    // only accept finite numbers from outside; anything else keeps the default
+    const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+    const gain  = isNum(opts.gain)  ? opts.gain  : 1;
+    const pan   = isNum(opts.pan)   ? opts.pan   : 0;
+    const pitch = isNum(opts.pitch) ? opts.pitch : 1;
+    const delay = isNum(opts.delay) && opts.delay >= 0 ? opts.delay : 0;
     this._schedule(type, gain, pan, pitch, delay);
   }
 

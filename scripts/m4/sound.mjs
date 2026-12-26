@@ -90,9 +90,27 @@ async function loadLog(file) {
   return { frames, fps };
 }
 
+// Frame index where the finale duck ends and engineGain rises: the first frame
+// of the last contiguous cranking run (p.cranking === 1), or, when the log has
+// no cranking, the first frame of the last contiguous run with p.on === 1.
+function lastStartFrame(frames) {
+  const key = (p) => (p && p.cranking === 1 ? 'crank' : p && (p.on === 1 || p.on === true) ? 'on' : null);
+  let lastIdx = -1;
+  let lastKey = null;
+  for (let i = frames.length - 1; i >= 0; i--) {
+    const k = key(frames[i].p);
+    if (k) { lastIdx = i; lastKey = k; break; }
+  }
+  if (lastIdx < 0) return 0;
+  while (lastIdx > 0 && key(frames[lastIdx - 1].p) === lastKey) lastIdx--;
+  return lastIdx;
+}
+
 // Renders the log: set() and trigger() at each frame boundary, then process()
 // exactly 48000/fps samples per frame (whole-sample boundaries, no drift),
 // followed by 1.0 s of tail. The buffer is cut to the exact film length later.
+// A quiet studio room tone is added after the synth render, before the fades and
+// the level measurement, so the film is never digitally silent.
 function render(frames, fps) {
   const synth = new M4Synth(SR);
   const filmN = Math.round((frames.length / fps) * SR);
@@ -100,10 +118,19 @@ function render(frames, fps) {
   const L = new Float32Array(filmN + tailN);
   const R = new Float32Array(filmN + tailN);
   const step = SR / fps;
+
+  // Finale mix: engineGain 1 before the last engine start, 1.9 from 0.1 s before
+  // that frame to the end of the log.
+  const finaleFrame = lastStartFrame(frames);
+  const boostAt = Math.max(0, Math.round((finaleFrame / fps - 0.1) * SR));
+  const boosted = new Uint8Array(frames.length);
+  for (let i = 0; i < frames.length; i++) boosted[i] = Math.round(i * step) >= boostAt ? 1 : 0;
+
   let off = 0;
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
     synth.set(f.p ?? {});
+    synth.set({ sfxGain: 0.72, engineGain: boosted[i] ? 1.9 : 1 });
     const hits = Array.isArray(f.hits) ? f.hits : [];
     for (let h = 0; h < hits.length; h++) {
       const hit = hits[h];
@@ -119,7 +146,62 @@ function render(frames, fps) {
     }
   }
   synth.process(L.subarray(off, off + tailN), R.subarray(off, off + tailN), tailN);
+  addRoomTone(L, R, filmN + tailN);
   return { L, R, filmN };
+}
+
+// Very quiet studio room tone: two independent seeded noise sources, each
+// one-pole low-passed at 320 Hz and one-pole high-passed at 45 Hz, normalised to
+// an RMS of -47 dBFS (measured on the generated tone once, then scaled) and
+// faded in over the first 0.8 s.
+const ROOM_TONE_DB = -47;
+const ROOM_FADE_S = 0.8;
+const ROOM_LP_HZ = 320;
+const ROOM_HP_HZ = 45;
+
+function onePoleLp(inp, out, n, a) {
+  let y = 0;
+  for (let i = 0; i < n; i++) { y += a * (inp[i] - y); out[i] = y; }
+}
+
+function onepHp(inp, out, n, a) {
+  let y = 0;
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    y = a * (y + inp[i] - x);
+    x = inp[i];
+    out[i] = y;
+  }
+}
+
+function addRoomTone(L, R, n) {
+  const aLp = 1 - Math.exp((-2 * Math.PI * ROOM_LP_HZ) / SR);
+  const aHp = 1 - Math.exp((-2 * Math.PI * ROOM_HP_HZ) / SR);
+  const rndL = mulberry32(0x334f4d34);
+  const rndR = mulberry32(0x4d34524f);
+  const rawL = new Float64Array(n);
+  const rawR = new Float64Array(n);
+  const tmp = new Float64Array(n);
+  const chL = new Float64Array(n);
+  const chR = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    rawL[i] = rndL() * 2 - 1;
+    rawR[i] = rndR() * 2 - 1;
+  }
+  onePoleLp(rawL, tmp, n, aLp); onepHp(tmp, chL, n, aHp);
+  onePoleLp(rawR, tmp, n, aLp); onepHp(tmp, chR, n, aHp);
+  // Measure the tone once; the fade-in is short, so the measured RMS is the
+  // steady-state level to within a fraction of a dB.
+  let e = 0;
+  for (let i = 0; i < n; i++) e += chL[i] * chL[i] + chR[i] * chR[i];
+  const rms = Math.sqrt(e / (2 * Math.max(n, 1)));
+  const scale = rms > 0 ? dbToLin(ROOM_TONE_DB) / rms : 0;
+  const fadeN = Math.min(Math.round(ROOM_FADE_S * SR), n);
+  for (let i = 0; i < n; i++) {
+    const g = i < fadeN ? i / fadeN : 1;
+    L[i] += chL[i] * scale * g;
+    R[i] += chR[i] * scale * g;
+  }
 }
 
 function applyFades(L, R, n) {
