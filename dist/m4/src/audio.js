@@ -260,6 +260,7 @@ async function init(st) {
         numberOfOutputs: 1,
         outputChannelCount: [2],
       });
+      node.onprocessorerror = () => console.error('The engine sound stopped after an error in the audio thread.');
       node.connect(master);
       st.node = node;
       st.worklet = true;
@@ -302,7 +303,7 @@ function initFallback(st, ctx) {
     }
     const L = st.scratchL;
     const R = st.scratchR;
-    synth.render(L, R, n);
+    synth.process(L, R, n);
     out.getChannelData(0).set(L.subarray(0, n));
     if (out.numberOfChannels > 1) out.getChannelData(1).set(R.subarray(0, n));
   };
@@ -322,7 +323,7 @@ function post(st, msg) {
   }
   if (!st.synth) return;
   if (msg.set) st.synth.set(msg.set);
-  else if (msg.hit) st.synth.hit(msg.hit[0], msg.hit[1]);
+  else if (msg.hit) st.synth.trigger(msg.hit[0], msg.hit[1]);
 }
 
 function params(S, view) {

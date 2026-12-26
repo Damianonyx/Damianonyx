@@ -16,7 +16,7 @@ class M4SynthProcessor extends AudioWorkletProcessor {
       if (!data || typeof data !== 'object') return;
       if (data.set !== undefined) this.synth.set(data.set);
       if (Array.isArray(data.hit) && data.hit.length > 0) {
-        this.synth.hit(data.hit[0], data.hit[1]);
+        this.synth.trigger(data.hit[0], data.hit[1]);
       }
     };
   }
@@ -30,7 +30,7 @@ class M4SynthProcessor extends AudioWorkletProcessor {
     }
     const L = this.scratchL;
     const R = this.scratchR;
-    this.synth.render(L, R, frames);
+    this.synth.process(L, R, frames);
 
     if (output.length > 1) {
       // Stereo output: fill both channels.
