@@ -1,0 +1,483 @@
+import * as THREE from 'three';
+import { clamp, lerp, damp, TAU } from '../core/math.js';
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+
+const STAGES = [
+  { id: 'insertion', text: 'Find survivors in the Freshway supermarket', x: -8.5, z: 36, r: 6 },
+  { id: 'market', text: 'Find Maya in the storeroom', x: -35.5, z: 44.5, r: 3.5 },
+  { id: 'carry1', text: 'Carry Maya to the evacuation tent', x: -16, z: -40, r: 5 },
+  { id: 'hospital', text: 'Rescue the two survivors in St. Mercy', x: 8.5, z: -10, r: 6 },
+  { id: 'power', text: 'Start the checkpoint generator', x: -9, z: -19.5, r: 3 },
+  { id: 'boss', text: 'Kill the Harbinger', x: 0, z: -60, r: 30 },
+  { id: 'extract', text: 'Get aboard the helicopter', x: 0, z: -60, r: 7 },
+  { id: 'won', text: 'Extraction complete', x: 0, z: -60, r: 0 },
+];
+
+export class Mission {
+  constructor(G) {
+    this.G = G;
+    this.stage = 0;
+    this.stageId = 'insertion';
+    this.objective = { text: STAGES[0].text, x: STAGES[0].x, y: 0, z: STAGES[0].z };
+    this.progress = 0;
+    this.progressMax = 0;
+    this.stageTime = 0;
+    this.totalTime = 0;
+    this.checkpoints = {};
+    this.lastCheckpoint = null;
+    this.stats = { kills: 0, saved: 0, dead: 0, shots: 0, time: 0, damage: 0 };
+    this.radioQueue = [];
+    this.radioT = 0;
+    this.subtitle = null;
+    this.holdT = 0;
+    this.generatorOn = false;
+    this.holdRemaining = 75;
+    this.powerWaveT = 0;
+    this.powerWaveN = 0;
+    this.powerBrute = false;
+    this.bossSpawned = false;
+    this.bossDead = false;
+    this.heliState = 'idle';
+    this.winT = 0;
+    this.interactables = [];
+    this.freeRoute = false;
+    this.ambushDone = false;
+    this.hospitalSpawnsDone = false;
+    this.heli = G.heli || null;
+    this._musicState = null;
+    this._genInteract = { x: -9, y: 1.0, z: -19.5, r: 2.5, label: 'Start generator', hold: 2.0, fn: () => this.startGenerator(), enabled: true };
+    this._heliInteract = { x: 0, y: 1.0, z: -60, r: 4.0, label: 'Board helicopter', hold: 1.5, fn: () => this.boardHeli(), enabled: true };
+    this._off = [];
+    this._off.push(G.events.on('playerHurt', (d) => this._onPlayerHurt(d)));
+    this._off.push(G.events.on('playerDeath', () => this._onPlayerDeath()));
+    this._off.push(G.events.on('zombieDeath', () => { this.stats.kills++; }));
+    this._off.push(G.events.on('civSaved', (d) => this._onCivSaved(d)));
+    this._off.push(G.events.on('civDeath', (d) => this._onCivDeath(d)));
+    this._off.push(G.events.on('bossDeath', () => this._onBossDeath()));
+    this._off.push(G.events.on('win', () => this._onWin()));
+    this._off.push(G.events.on('shot', () => { this.stats.shots++; }));
+    this.setStage(0, true);
+  }
+
+  // -------------------------------------------------------------------------
+  setStage(id, silent) {
+    const G = this.G;
+    this.stage = id;
+    this.stageId = STAGES[id].id;
+    this.stageTime = 0;
+    this.holdT = 0;
+    this.generatorOn = false;
+    this.holdRemaining = 75;
+    this.powerWaveT = 0;
+    this.powerBrute = false;
+    this.bossSpawned = false;
+    this.bossDead = false;
+    this.winT = 0;
+    const st = STAGES[id];
+    this.objective = { text: st.text, x: st.x, y: G.level.groundY(st.x, st.z), z: st.z };
+    this.progress = 0;
+    this.progressMax = 0;
+    if (id === 3) this.progressMax = 2;
+    if (id === 4) this.progressMax = 75;
+    if (id === 6) this.progressMax = 1;
+
+    if (id === 0) {
+      if (!silent) this.radio('Raven Six', 'Vanguard, you are clear to insert. Harlan Avenue is hot. Find the Freshway supermarket.', 5);
+    } else if (id === 1) {
+      if (!silent) this.radio('Vanguard', 'Freshway is secure. I have a survivor in the storeroom.', 4);
+    } else if (id === 2) {
+      if (!silent) this.radio('Raven Six', 'Copy. Get her to the evac tent on Meridian Square. We will lift from the pad.', 5);
+      this.spawnAmbush();
+    } else if (id === 3) {
+      if (!silent) this.radio('Raven Six', 'St. Mercy has two more. Watch the corridor, Vanguard. Something big is in there.', 5);
+      this.spawnHospital();
+    } else if (id === 4) {
+      if (!silent) this.radio('Raven Six', 'The beacon needs power. Start the generator at the checkpoint and hold for seventy-five seconds.', 5);
+    } else if (id === 5) {
+      if (!silent) this.radio('Raven Six', 'The Harbinger is here. Vanguard, you have to bring it down.', 5);
+      this.spawnBoss();
+    } else if (id === 6) {
+      if (!silent) this.radio('Raven Six', 'Helicopter inbound. Helipad is hot. Get aboard.', 5);
+      if (this.heli && typeof this.heli.arrive === 'function') this.heli.arrive();
+    } else if (id === 7) {
+      if (!silent) this.radio('Raven Six', 'Vanguard, aboard. Lifting. You did good.', 5);
+      if (this.heli && typeof this.heli.board === 'function') this.heli.board();
+    }
+    this.updateMusic();
+    this.updateStorm();
+    this.checkpoint();
+  }
+
+  radio(speaker, text, time) {
+    this.radioQueue.push({ speaker: speaker, text: text, time: time || 4 });
+    if (this.radioQueue.length === 1) this._playRadio();
+  }
+
+  _playRadio() {
+    const G = this.G;
+    const r = this.radioQueue[0];
+    if (!r) return;
+    this.subtitle = { speaker: r.speaker, text: r.text, time: r.time };
+    this.radioT = r.time;
+    G.audio.play('radio', { vol: 0.7 });
+    G.events.emit('message', { text: r.speaker + ': ' + r.text, sub: '', time: r.time });
+  }
+
+  // -------------------------------------------------------------------------
+  update(dt) {
+    const G = this.G, p = G.player;
+    this.totalTime += dt;
+    this.stageTime += dt;
+    this.stats.time = this.totalTime;
+
+    if (this.radioT > 0) {
+      this.radioT -= dt;
+      if (this.radioT <= 0) {
+        this.radioQueue.shift();
+        if (this.radioQueue.length) this._playRadio();
+        else this.subtitle = null;
+      }
+    }
+
+    if (p) {
+      // auto-deliver a carried survivor at the evac tent
+      if (p.carrying) {
+        const d = Math.hypot(p.pos.x - (-16), p.pos.z - (-40));
+        if (d < 5) G.civilians.save(p.carrying);
+      }
+      this.updateStage(dt, p);
+    }
+    this.updateInteractables();
+    this.updateStorm();
+    this.updateMusic();
+  }
+
+  updateStage(dt, p) {
+    const G = this.G;
+    if (this.freeRoute) {
+      const c = G.civilians.nearest(p.pos.x, p.pos.z, 200);
+      if (c) { this.objective.x = c.pos.x; this.objective.z = c.pos.z; this.objective.y = G.level.groundY(c.pos.x, c.pos.z); this.objective.text = 'Rescue ' + c.name; }
+      else this.objective.text = 'All survivors rescued';
+    }
+    switch (this.stage) {
+      case 0: {
+        const d = Math.hypot(p.pos.x - (-14), p.pos.z - 37.5);
+        if (d < 6 || G.level.zone(p.pos.x, p.pos.z) === 'market') this.setStage(1);
+        break;
+      }
+      case 1: {
+        const maya = this.findCiv('Maya Torres');
+        if (maya && maya.state === 'carried') this.setStage(2);
+        break;
+      }
+      case 2: {
+        const maya = this.findCiv('Maya Torres');
+        if (maya && maya.state === 'saved') this.setStage(3);
+        break;
+      }
+      case 3: {
+        let saved = 0;
+        for (let i = 0; i < G.civilians.list.length; i++) if (G.civilians.list[i].state === 'saved') saved++;
+        this.progress = Math.max(0, saved - 1);
+        if (this.progress >= 2) this.setStage(4);
+        break;
+      }
+      case 4: {
+        if (this.generatorOn) {
+          this.holdRemaining -= dt;
+          this.progress = 75 - this.holdRemaining;
+          this.updatePowerWaves(dt);
+          if (this.holdRemaining <= 0) this.setStage(5);
+        }
+        break;
+      }
+      case 5: {
+        if (this.bossDead) this.setStage(6);
+        break;
+      }
+      case 6: {
+        if (this.heli && this.heli.state === 'ground') {
+          const d = Math.hypot(p.pos.x - 0, p.pos.z - (-60));
+          if (d < 7) this._heliInteract.enabled = true;
+        }
+        break;
+      }
+      case 7: {
+        this.winT += dt;
+        if (this.winT > 6 && G.state !== 'won') {
+          G.state = 'won';
+          G.events.emit('win', {});
+        }
+        break;
+      }
+    }
+  }
+
+  updateInteractables() {
+    const G = this.G, p = G.player;
+    this.interactables.length = 0;
+    if (!p) return;
+    if (this.stage === 4 && !this.generatorOn) this.interactables.push(this._genInteract);
+    if (this.stage === 6 && this.heli && this.heli.state === 'ground') {
+      if (typeof this.heli.doorPos === 'function') this.heli.doorPos(_v1);
+      else _v1.set(0, 1, -60);
+      this._heliInteract.x = _v1.x; this._heliInteract.y = _v1.y; this._heliInteract.z = _v1.z;
+      this.interactables.push(this._heliInteract);
+    }
+    this._syncProps();
+  }
+
+  _syncProps() {
+    const props = this.G.props;
+    if (!props || !Array.isArray(props.interactables)) return;
+    const arr = props.interactables;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] && arr[i]._mission) arr.splice(i, 1);
+    }
+    for (let i = 0; i < this.interactables.length; i++) { this.interactables[i]._mission = true; arr.push(this.interactables[i]); }
+  }
+
+  // -------------------------------------------------------------------------
+  // stage set pieces
+  // -------------------------------------------------------------------------
+  spawnAmbush() {
+    const G = this.G;
+    G.director.spawnWave('ambush', [
+      { type: 'walker_m', n: 4 }, { type: 'walker_f', n: 3 }, { type: 'runner', n: 2 },
+    ], ['alley', 'street_mid'], 5);
+  }
+
+  spawnHospital() {
+    const G = this.G;
+    G.zombies.spawn('brute', 33, -10, { yaw: Math.PI, state: 'idle', alert: false });
+    G.zombies.spawn('spitter', 42, -2, { yaw: Math.PI, state: 'idle', alert: false });
+    G.director.spawnWave('hospital', [{ type: 'walker_m', n: 3 }, { type: 'walker_f', n: 2 }], ['hospital'], 4);
+  }
+
+  spawnBoss() {
+    const G = this.G;
+    this.bossSpawned = true;
+    if (G.boss && typeof G.boss.start === 'function') G.boss.start();
+    G.events.emit('bossStart', {});
+  }
+
+  startGenerator() {
+    if (this.generatorOn) return;
+    this.generatorOn = true;
+    this.holdRemaining = 75;
+    this.G.audio.play('generator', { x: -9, y: 1, z: -19.5, vol: 0.8, loop: true });
+    this.G.events.emit('message', { text: 'Generator online', sub: 'Hold the checkpoint for 75 seconds.', time: 4 });
+    this.G.events.emit('stage', { id: 'power' });
+  }
+
+  updatePowerWaves(dt) {
+    const G = this.G;
+    this.powerWaveT -= dt;
+    if (this.powerWaveT <= 0) {
+      this.powerWaveT = 12;
+      const comp = [{ type: 'walker_m', n: 3 }, { type: 'walker_f', n: 2 }, { type: 'runner', n: 2 }, { type: 'stalker', n: 1 }];
+      G.director.spawnWave('power' + this.powerWaveN++, comp, ['checkpoint', 'plaza_s', 'plaza_e', 'plaza_w'], 6);
+      if (this.holdRemaining < 40 && !this.powerBrute) {
+        this.powerBrute = true;
+        G.director.spawnWave('power_brute', [{ type: 'brute', n: 1 }], ['plaza_n'], 1);
+      }
+    }
+  }
+
+  boardHeli() {
+    if (this.stage !== 6) return;
+    this.setStage(7);
+  }
+
+  // -------------------------------------------------------------------------
+  // events
+  // -------------------------------------------------------------------------
+  _onPlayerHurt(d) {
+    this.stats.damage += (d.dmg || 0);
+    if (this.G.civilians) this.G.civilians.damageFromPlayer(d.dmg || 0, d.fromX, d.fromZ);
+  }
+
+  _onPlayerDeath() { this.fail('Vanguard down'); }
+
+  _onCivSaved(d) {
+    this.stats.saved++;
+    const c = d.c;
+    if (c.name === 'Maya Torres' && this.stage === 2) { this.setStage(3); return; }
+    if (this.stage === 3) {
+      let saved = 0;
+      for (let i = 0; i < this.G.civilians.list.length; i++) if (this.G.civilians.list[i].state === 'saved') saved++;
+      this.progress = Math.max(0, saved - 1);
+      if (this.progress >= 2) this.setStage(4);
+    }
+  }
+
+  _onCivDeath(d) {
+    this.stats.dead++;
+    const allDead = this.G.civilians.list.every((c) => c.state === 'dead');
+    if (allDead) this.fail('All survivors dead');
+  }
+
+  _onBossDeath() {
+    this.bossDead = true;
+    if (this.stage === 5) this.setStage(6);
+  }
+
+  _onWin() {
+    if (this.G.state === 'won') return;
+    this.G.state = 'won';
+    this.G.events.emit('message', { text: 'Extraction complete', sub: 'Vanguard is aboard. Raven Six lifts.', time: 6 });
+  }
+
+  fail(reason) {
+    if (this.G.state === 'dead' || this.G.state === 'won') return;
+    this.G.state = 'dead';
+    this.G.events.emit('message', { text: 'Mission failed', sub: reason, time: 6 });
+    this.G.audio.music('music_tension');
+  }
+
+  // -------------------------------------------------------------------------
+  updateStorm() {
+    const G = this.G;
+    if (!G.gfx) return;
+    const s = clamp(0.25 + this.stage * 0.11, 0, 1);
+    G.gfx.storm = s;
+    G.gfx.wet = clamp(0.5 + this.stage * 0.07, 0, 1);
+  }
+
+  updateMusic() {
+    const G = this.G;
+    if (!G.audio || typeof G.audio.music !== 'function') return;
+    let state = 'music_tension';
+    if (this.stage === 5) state = 'music_boss';
+    else if (G.director && G.director.intensity > 0.55) state = 'music_combat';
+    if (this._musicState !== state) { this._musicState = state; G.audio.music(state); }
+  }
+
+  // -------------------------------------------------------------------------
+  // checkpoints / restart / stage jump
+  // -------------------------------------------------------------------------
+  checkpoint() {
+    const G = this.G;
+    const snap = (obj) => (obj && typeof obj.snapshot === 'function') ? obj.snapshot() : null;
+    const cp = {
+      stage: this.stage,
+      player: snap(G.player),
+      weapons: snap(G.weapons),
+      inventory: snap(G.inventory),
+      pickups: snap(G.pickups),
+      props: snap(G.props),
+      civilians: snap(G.civilians),
+      director: snap(G.director),
+    };
+    this.checkpoints[this.stage] = cp;
+    this.lastCheckpoint = cp;
+  }
+
+  restart() {
+    const G = this.G;
+    const cp = this.lastCheckpoint || this.checkpoints[0];
+    if (!cp) { this.setStage(0, true); return; }
+    const rest = (obj, s) => { if (obj && typeof obj.restore === 'function' && s) obj.restore(s); };
+    rest(G.player, cp.player);
+    rest(G.weapons, cp.weapons);
+    rest(G.inventory, cp.inventory);
+    rest(G.pickups, cp.pickups);
+    rest(G.props, cp.props);
+    rest(G.civilians, cp.civilians);
+    rest(G.director, cp.director);
+    this.clearEnemies();
+    this.setStage(cp.stage, true);
+    G.events.emit('message', { text: 'Checkpoint restored', sub: '', time: 2.5 });
+  }
+
+  clearEnemies() {
+    const G = this.G;
+    const z = G.zombies;
+    if (!z) return;
+    if (typeof z.clear === 'function') { z.clear(); return; }
+    if (Array.isArray(z.list)) {
+      for (let i = 0; i < z.list.length; i++) {
+        const zz = z.list[i];
+        if (zz && zz.rig && typeof zz.rig.dispose === 'function') zz.rig.dispose();
+      }
+      z.list.length = 0;
+    }
+  }
+
+  stageJump(id) {
+    const G = this.G;
+    id = clamp(id | 0, 0, 7);
+    this.clearEnemies();
+    if (G.civilians && typeof G.civilians.reset === 'function') G.civilians.reset();
+    const savedNames = this.civsSavedByStage(id);
+    for (let i = 0; i < G.civilians.list.length; i++) {
+      const c = G.civilians.list[i];
+      if (savedNames.indexOf(c.name) >= 0) G.civilians.save(c, true);
+    }
+    const wp = this.playerStartForStage(id);
+    if (G.player) {
+      G.player.pos.set(wp.x, G.level.groundY(wp.x, wp.z), wp.z);
+      G.player.yaw = wp.yaw !== undefined ? wp.yaw : Math.PI;
+      G.player.vel.set(0, 0, 0);
+      G.player.hp = G.player.maxHp || 100;
+      G.player.carrying = null;
+    }
+    this.giveWeaponsForStage(id);
+    if (G.director) { G.director.setStage(id); G.director.dormantSpawned = true; }
+    if (G.heli) { if (id >= 6) G.heli.arrive(); else G.heli.reset(); }
+    if (G.boss && typeof G.boss.reset === 'function') G.boss.reset();
+    this.setStage(id, true);
+    if (id === 3) this.spawnHospital();
+    if (id === 4) { this.generatorOn = true; this.holdRemaining = 75; }
+    if (id === 5) this.spawnBoss();
+    G.events.emit('message', { text: 'Stage ' + id + ': ' + STAGES[id].id, sub: '', time: 2.5 });
+  }
+
+  civsSavedByStage(id) {
+    if (id <= 2) return [];
+    if (id === 3) return ['Maya Torres'];
+    return ['Maya Torres', 'Daniel Reyes', 'Dr. Ellen Shaw'];
+  }
+
+  playerStartForStage(id) {
+    switch (id) {
+      case 0: return { x: 1.5, z: 76, yaw: Math.PI };
+      case 1: return { x: -8.5, z: 36, yaw: Math.PI / 2 };
+      case 2: return { x: -14, z: 37.5, yaw: Math.PI / 2 };
+      case 3: return { x: 8.5, z: -10, yaw: Math.PI / 2 };
+      case 4: return { x: -6, z: -20, yaw: Math.PI };
+      case 5: return { x: 0, z: -45, yaw: Math.PI };
+      case 6: return { x: 0, z: -55, yaw: Math.PI };
+      case 7: return { x: 0, z: -60, yaw: Math.PI };
+    }
+    return { x: 1.5, z: 76, yaw: Math.PI };
+  }
+
+  giveWeaponsForStage(id) {
+    const G = this.G;
+    const w = G.weapons;
+    if (!w) return;
+    try {
+      if (typeof w.give === 'function') {
+        w.give('rifle');
+        if (id >= 1) w.give('shotgun');
+        w.give('pistol');
+      }
+    } catch (e) { /* weapons API differs */ }
+    if (w.slots) {
+      for (let i = 0; i < w.slots.length; i++) {
+        const s = w.slots[i];
+        if (s) { s.owned = true; if (!s.mag) s.mag = s.magSize || 30; }
+      }
+    }
+  }
+
+  findCiv(name) {
+    const list = this.G.civilians.list;
+    for (let i = 0; i < list.length; i++) if (list[i].name === name) return list[i];
+    return null;
+  }
+
+  setFreeRoute(v) { this.freeRoute = !!v; }
+}

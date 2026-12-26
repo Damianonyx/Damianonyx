@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>LAST EXTRACTION</title>
+<meta name="description" content="Last Extraction — a third-person 3D zombie survival game. Cross Harlan Avenue at dusk, rescue civilians, and hold the helipad until dawn.">
+<meta name="theme-color" content="#07090b">
+<script>
+(function () {
+  try {
+    var p = location.pathname;
+    if (p === '/extraction' || p.slice(-11) === '/extraction') {
+      var b = document.createElement('base');
+      b.href = location.href.slice(0, location.href.lastIndexOf('/') + 1);
+      document.head.appendChild(b);
+    }
+  } catch (e) {}
+  try {
+    var c = document.createElement('canvas');
+    var gl = c.getContext('webgl2');
+    if (!gl) { document.documentElement.classList.add('no-webgl'); window.__noWebGL2 = true; }
+  } catch (e) { document.documentElement.classList.add('no-webgl'); window.__noWebGL2 = true; }
+})();
+</script>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="Game view"></canvas>
+<canvas id="hud" aria-hidden="true"></canvas>
+<div id="ui"></div>
+<div id="webgl-missing" role="alert">
+  <div>
+    <h1>WebGL 2 required</h1>
+    <p>LAST EXTRACTION needs a browser with WebGL 2 enabled. Try a recent version of Chrome, Edge, Firefox or Safari, and make sure hardware acceleration is turned on.</p>
+  </div>
+</div>
+<noscript>
+  <div>LAST EXTRACTION needs JavaScript enabled to run.</div>
+</noscript>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
