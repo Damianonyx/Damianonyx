@@ -8,8 +8,9 @@ It is an AI model test. The code in `dist/engine/` and in this folder was
 written by Ling-3.3-flash from written briefs, one module at a time, then
 corrected by the same model from measurements and descriptions of screenshots.
 
-Edited by hand: one import line in `src/bottom.js`, the page's `<title>`, and
-the copies of Three.js r186 in `vendor/` and of the fonts in `fonts/`.
+Edited by hand: one import line in `src/bottom.js`, the page's `<title>`, one
+encoder setting in `record.mjs`, and the copies of Three.js r186 in `vendor/`
+and of the fonts in `fonts/`.
 
 ## Use it
 

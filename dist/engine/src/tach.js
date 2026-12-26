@@ -79,14 +79,26 @@ export function createTach(svg) {
   }, dial);
   readout.textContent = '0';
 
-  let last = null;
+  let acc = 0;
+  let shown = null;
+  let first = true;
   return {
-    update(rpm) {
+    update(rpm, dt) {
       const v = Math.max(0, Math.min(MAX, Math.round(Number(rpm) || 0)));
-      if (v === last) return;
-      last = v;
+      // needle tracks rpm on every call; only the digits are rate-limited
       needle.setAttribute('transform', 'rotate(' + r2(-120 + 240 * v / MAX) + ' ' + CX + ' ' + CY + ')');
-      readout.textContent = String(v);
+
+      const d = Number(dt) || 0;
+      acc += d;
+      if (first || !(d > 0) || acc >= 0.12) {
+        acc = 0;
+        first = false;
+        // hysteresis: only move the digits when rpm is clearly away from the value shown
+        if (shown === null || Math.abs(v - shown) > 8) {
+          shown = Math.round(v / 10) * 10;
+          readout.textContent = String(shown);
+        }
+      }
     }
   };
 }

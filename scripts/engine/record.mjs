@@ -198,7 +198,7 @@ function formatStillTime(t) {
 function partArgs(fps, crf, tmp) {
   return [
     '-framerate', String(fps), '-f', 'image2pipe', '-c:v', 'mjpeg', '-i', '-',
-    '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', String(crf), '-pix_fmt', 'yuv420p',
+    '-an', '-c:v', 'libx264', '-preset', 'medium', '-tune', 'stillimage', '-crf', String(crf), '-pix_fmt', 'yuv420p',
     '-vf', 'scale=in_range=full:out_range=tv:out_color_matrix=bt709',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
     '-r', String(fps), '-f', 'mp4', tmp,

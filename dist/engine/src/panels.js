@@ -246,7 +246,7 @@ export function createPanels(app) {
       setText(pedalV, pct + '%');
     }
 
-    if (tach) tach.update(rpm);
+    if (tach) tach.update(rpm, dt);
     if (loop) loop.update(s);
     if (chart) chart.update(s, dt);
   }
