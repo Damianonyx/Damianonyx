@@ -33,7 +33,8 @@ settings; the resolution steps down by itself when the frame rate drops.
 | `Esc` | pause |
 
 On a touch screen the left half is a movement stick, the right half looks
-around, and buttons appear for everything else. A gamepad works too.
+around, and buttons appear for everything else. There is gamepad code as well, but
+it has not been tried with a real one.
 
 ## The mission
 
@@ -70,6 +71,20 @@ What is staged, so nobody has to guess:
   they are not.
 - The published video was drawn on a processor without a graphics card, frame by
   frame. It says nothing about the frame rate on your machine.
+
+## What was tested
+
+- **A whole campaign, start to finish.** The automated player won it with one
+  random seed: 14:36 minutes, 3 of 3 civilians, 83 kills. With a second seed it
+  died in the hospital stage. A player can retry from the checkpoint there; the
+  automated one does not.
+- **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
+  crouching, firing, aiming, reloading, switching weapons, grenade, melee,
+  flashlight, pause menu.
+- **Touch** in an emulated phone (844 x 390): stick, looking around, buttons,
+  weapon switching, pause. Not on a physical phone.
+- **Not tested:** the frame rate on a real graphics card. The machine used for
+  this had none.
 
 ## How it is put together
 
