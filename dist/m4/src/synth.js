@@ -473,8 +473,8 @@ export class M4Synth {
         for (let pi = 0; pi < np; pi++) {
           const ph = voice.phase[pi];
           const x = ph * sinScale;
-          const ii = x | 0;
-          const fr = x - ii;
+          const ii = (x | 0) & sinMask;
+          const fr = x - (x | 0);
           const s = sinTable[ii] + (sinTable[(ii + 1) & sinMask] - sinTable[ii]) * fr;
           out += voice.amp[pi] * voice.env[pi] * s;
           voice.env[pi] *= voice.coef[pi];
