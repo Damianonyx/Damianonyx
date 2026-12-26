@@ -49,6 +49,7 @@
 
   --zone: 18px;
   --hover: #e8eef4;
+  --safe-y: calc(env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px));
 }
 
 /* ---------- Reset ---------- */
@@ -57,6 +58,8 @@ html, body { margin: 0; padding: 0; }
 body {
   height: 100dvh;
   overflow: hidden;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   color: var(--ink);
   font-family: var(--geist);
   font-size: 14px;
@@ -80,7 +83,7 @@ svg { display: block; }
 
 /* ---------- Sheet frame ---------- */
 .sheet {
-  height: calc(100dvh - 20px);
+  height: calc(100dvh - 20px - var(--safe-y));
   margin: 10px;
   border: 2px solid var(--ink);
   display: grid;
@@ -1139,6 +1142,7 @@ body[data-film="1"] #titleblock {
 .tabs { display: none; }
 @media (max-width: 899px) {
   .sheet {
+    height: calc(100dvh - 20px - var(--safe-y));
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
@@ -1151,7 +1155,7 @@ body[data-film="1"] #titleblock {
    ============================================================ */
 @media (max-width: 999px), (max-height: 559px) {
   .sheet {
-    height: calc(100dvh - 12px);
+    height: calc(100dvh - 12px - var(--safe-y));
     margin: 6px;
   }
   .field {
@@ -1308,7 +1312,8 @@ body[data-film="1"] #titleblock {
     grid-template-columns: 1fr 1fr;
     column-gap: 12px;
   }
-  #sections button { height: 40px; }
+  #sections button { height: 40px; grid-template-columns: 22px minmax(0, 1fr); padding: 0 2px; }
+  #sections button::after { display: none; }
   #section-info h3, #car-info h3 { font-size: 22px; }
   #section-info p, #car-info p { font-size: 13px; }
 
@@ -1436,4 +1441,4 @@ body[data-film="1"] #titleblock {
 [data-record] *, [data-record] *::before, [data-record] *::after { transition: none !important; animation: none !important; }
 
 /* ---------- Very narrow screens ---------- */
-@media (max-width: 359px) { #hint { display: none; } #sections button { font-size: 14px; letter-spacing: -0.01em; gap: 8px; } }
+@media (max-width: 359px) { #hint { display: none; } }
