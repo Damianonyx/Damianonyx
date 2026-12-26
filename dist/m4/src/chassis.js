@@ -322,13 +322,13 @@ function buildFloor() {
     const n = seg(16, 8);
     for (let i = 0; i <= n; i++) {
       const z = -0.62 + 1.24 * i / n;
-      const x = 2.06 + 0.03 * (1 - (z / 0.62) ** 2);
+      const x = 2.08 + 0.03 * (1 - (z / 0.62) ** 2);
       pts.push(new THREE.Vector3(x, 0.47, z));
     }
     put('machinedAlu', tube(pts, 0.045, { segs: seg(24, 12), radial: seg(10, 6) }));
     for (const side of [1, -1]) {
-      const cb = box(0.06, 0.10, 0.08, 0.006);
-      at(cb, { x: 2.03, y: 0.47, z: side * 0.47 });
+      const cb = box(0.08, 0.10, 0.08, 0.006);
+      at(cb, { x: 2.04, y: 0.47, z: side * 0.47 });
       put('castAlu', cb);
     }
   }

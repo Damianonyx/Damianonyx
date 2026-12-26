@@ -197,7 +197,7 @@ export const CATALOG = [
   },
   {
     id: 'calipers', no: 30, name: 'Brake calipers', section: 'braking', also: [], stage: 7,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 0.92], w: [0.55, 0.85] }, { v: [-0.17, 0, 0], vRear: [0.17, 0, 0], w: [0.8, 1] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.92], w: [0.5, 0.8] }, { v: [-0.15, 0, 0], vRear: [0.15, 0, 0], w: [0.25, 0.5] }],
     facts: [['Front', 'Six-piston fixed'], ['Rear', 'Floating'], ['Action', 'Clamps pads onto the disc']],
     text: 'Calipers clamp pads against the spinning discs; hydraulic pressure does the clamping, and the reaction slows the car.'
   },

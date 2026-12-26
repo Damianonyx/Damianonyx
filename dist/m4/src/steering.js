@@ -220,6 +220,8 @@ export function buildSteering() {
   }
 
   // ============================================================ cooling pack
+  // The pack is mounted 22 mm behind the bumper-beam clearance line.
+  const PACK_DX = -0.022;
   const g2 = new THREE.Group();
   g2.name = 'cooling';
   const cCast = [], cRubber = [], cPlastic = [], cMachined = [], cZinc = [], cRadiator = [], cSatin = [];
@@ -254,6 +256,7 @@ export function buildSteering() {
   const fanRotor = new THREE.Group();
   fanRotor.name = 'fan-rotor';
   fanRotor.position.copy(fanCenter);
+  fanRotor.position.x += PACK_DX;
   g2.add(fanRotor);
   fanRotor.add(mesh(at(cyl(0.040, 0.060, { axis: 'x', segs: seg(24) }), {}), M.darkSteel, 'fan-hub'));
   const bladeOut = [[-0.015, 0.050], [0.030, 0.060], [0.045, 0.120], [0.030, 0.175], [0.000, 0.185], [-0.025, 0.160], [-0.030, 0.100], [-0.020, 0.060]];
@@ -274,7 +277,7 @@ export function buildSteering() {
   // --- slanted side coolers in the front corners
   function addSideCooler(side) {
     const ang = -side * 0.35;
-    const pos = new THREE.Vector3(1.885, 0.330, side * 0.610);
+    const pos = new THREE.Vector3(1.885, 0.330, side * 0.628);
     const core = box(0.012, 0.160, 0.160, 0.004);
     at(core, { ry: ang });
     at(core, { x: pos.x, y: pos.y, z: pos.z });
@@ -314,6 +317,10 @@ export function buildSteering() {
   cPlastic.push(at(cyl(0.012, 0.060, { axis: 'x', segs: seg(12) }), { x: 1.530, y: 0.740, z: -0.420 }));
   cMachined.push(at(cyl(0.008, 0.030, { axis: 'y', segs: seg(12) }), { x: 1.660, y: 0.810, z: -0.420 }));
 
+  // Shift the whole static pack as a unit; the fan rotor is offset above.
+  for (const list of [cCast, cRubber, cPlastic, cMachined, cZinc, cRadiator, cSatin]) {
+    for (const geo of list) geo.translate(PACK_DX, 0, 0);
+  }
   addMerged(g2, cCast, M.castAlu, 'cooling-cast');
   addMerged(g2, cRubber, M.rubber, 'cooling-hoses');
   addMerged(g2, cPlastic, M.plasticGrey, 'cooling-plastic');
@@ -339,7 +346,7 @@ export function buildSteering() {
     {
       id: 'cooling',
       pieces: [{ group: g2, side: 0 }],
-      anchor: new THREE.Vector3(2.0175, 0.700, 0),
+      anchor: new THREE.Vector3(2.0175 + PACK_DX, 0.700, 0),
       update: updateCooling,
     },
   ];

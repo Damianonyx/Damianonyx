@@ -278,7 +278,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 		iso = clamp( iso, 0, 1 );
 		// Dismantling order: outer parts (late stages) leave first, inner
 		// parts follow, and everything is fully open at d = 1.
-		const lag = 0.5 * ( 1 - iso );
+		const lag = 0.74 * ( 1 - iso );
 		const boost = ( d > 1 ) ? d : 1;
 		justFitted.length = 0;
 		justFreed.length = 0;
@@ -307,7 +307,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				// the progress of the "explosion distance" for this move.
 				const order = ( 12 - k ) / 11;
 				const inner = 1 - w1;
-				const t0 = lag * clamp( order + 0.09 * ( inner - 0.5 ), 0, 1 );
+				const t0 = lag * clamp( order + 0.16 * ( inner - 0.5 ), 0, 1 );
 				let ed = clamp( ( d - t0 ) / ( 1 - lag ), 0, 1 );
 				ed = 0.5 * ed + 0.5 * ( ed * ed * ( 3 - 2 * ed ) );
 				if ( boost > 1 ) ed *= boost;
