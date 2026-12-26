@@ -140,6 +140,15 @@ export class Bot {
     this._nearestGroup = null;
     this._nearestGroupD = 0;
     this._lastThreat = null;
+    // Goal focus: outside a required fight the bot only engages what is
+    // already on top of it (or what is physically blocking the path).
+    this._focus = false;
+    this._burstMove = false;
+    this._lowHp = false;
+    this._safePos = new THREE.Vector3();
+    this._safeT = 0;
+    this._retreat = null;
+    this._medCd = 0;
     // Boss-stage supply run.
     this._supplyGoal = null;
     this._supplyCd = 0;
@@ -214,6 +223,13 @@ export class Bot {
     this._nearestGroup = null;
     this._nearestGroupD = 0;
     this._lastThreat = null;
+    this._focus = false;
+    this._burstMove = false;
+    this._lowHp = false;
+    if (this.G.player) this._safePos.copy(this.G.player.pos);
+    this._safeT = 0;
+    this._retreat = null;
+    this._medCd = 0;
     this._supplyGoal = null;
     this._supplyCd = 0;
     this._bossWindup = null;
@@ -302,6 +318,7 @@ export class Bot {
     this._combatFrame = false;
     this._evadeAmount = 0;
     this._evadeRun = false;
+    this._forceCombat = false;
   }
 
   _tick(dt) {
@@ -347,6 +364,8 @@ export class Bot {
     this._meleeKickT = Math.max(0, this._meleeKickT - dt);
     this._supplyCd = Math.max(0, this._supplyCd - dt);
     this._bossDodgeCd = Math.max(0, this._bossDodgeCd - dt);
+    this._medCd = Math.max(0, this._medCd - dt);
+    this._updateSafety(dt);
     if (this._bossWindupT > 0) {
       this._bossWindupT -= dt;
       if (this._bossWindupT <= 0) this._bossWindup = null;
@@ -356,6 +375,109 @@ export class Bot {
       if (this._bossActiveT <= 0) this._bossActive = null;
     }
     if (this._losCache.size > 64) this._losCache.clear();
+    // A forced combat step (path blocker) is a required fight for one frame.
+    if (this._forceCombat) this._focus = true;
+  }
+
+  // -----------------------------------------------------------------------
+  // goal focus + low-health retreat
+  // -----------------------------------------------------------------------
+  // A fight is *required* when the mission is explicitly in one: the boss
+  // arena, the generator defence, or a scripted fight()/moveTo({fight:true}).
+  _requiredFight() {
+    const G = this.G, m = G.mission;
+    if (this._bossStage()) return true;
+    if (this._fightOpts) return true;
+    if (this._forceCombat) return true;
+    if (m && (m.defend || m.defendGenerator)) return true;
+    return false;
+  }
+
+  // Nearest live infected, used for the "am I actually in trouble" test.
+  _nearestThreat(maxDist) {
+    const G = this.G, p = G.player;
+    if (!G.zombies || !G.zombies.list || !p) return null;
+    let best = null, bd = maxDist * maxDist;
+    const list = G.zombies.list;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = z; }
+    }
+    return best;
+  }
+
+  _countThreats(r) {
+    const G = this.G, p = G.player;
+    if (!G.zombies || !G.zombies.list || !p) return 0;
+    const r2 = r * r;
+    let n = 0;
+    for (let i = 0; i < G.zombies.list.length; i++) {
+      const z = G.zombies.list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      if (dx * dx + dz * dz <= r2) n++;
+    }
+    return n;
+  }
+
+  // Remember where the bot was last unharmed: the retreat target after a
+  // medkit-less collapse is the last place it could stand and shoot.
+  _updateSafety(dt) {
+    const G = this.G, p = G.player;
+    if (!p) return;
+    this._lowHp = p.hp > 0 && p.hp < 45;
+    if (p.mode === 'dead' || p.hp <= 0) return;
+    this._safeT -= dt;
+    if (this._safeT <= 0) {
+      this._safeT = 0.5;
+      const near = this._nearestThreat(9);
+      if (!near && !p.grabbedBy && p.mode !== 'climb') this._safePos.copy(p.pos);
+    }
+  }
+
+  // Below 45 hp with no medkit: fall back to the last safe point and pull the
+  // nearest medical pickup on the way. Returns true while the retreat owns
+  // the movement this frame.
+  _lowHpRetreat() {
+    const G = this.G, p = G.player, inv = G.inventory;
+    if (!this._lowHp || !p || p.mode === 'dead') return false;
+    if (inv && inv.medkits > 0) return false; // _maybeHeal handles it
+    if (p.healing) return false;
+    let med = null;
+    const list = G.pickups && G.pickups.list;
+    if (list) {
+      let bd = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!e || e.taken || (e.type !== 'medkit' && e.type !== 'medkit_large')) continue;
+        const dx = e.x - p.pos.x, dz = e.z - p.pos.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bd) { bd = d2; med = e; }
+      }
+    }
+    if (med) {
+      const d = Math.hypot(med.x - p.pos.x, med.z - p.pos.z);
+      if (d > 1.1) {
+        this._setMoveWorld(med.x - p.pos.x, med.z - p.pos.z, 1, true);
+        this._retreat = med;
+        return true;
+      }
+      this._retreat = null;
+      return false;
+    }
+    // No medical pickup anywhere: back off to the last safe ground and hold
+    // it, fighting only what is inside 9 m.
+    const d = Math.hypot(this._safePos.x - p.pos.x, this._safePos.z - p.pos.z);
+    if (d > 1.4) {
+      this._setMoveWorld(this._safePos.x - p.pos.x, this._safePos.z - p.pos.z, 1, true);
+      this._retreat = this._safePos;
+      return true;
+    }
+    this._retreat = null;
+    return false;
   }
 
   // -----------------------------------------------------------------------
@@ -686,7 +808,15 @@ export class Bot {
       if (this._fightOpts) this._combatStep(this.dt, this._fightOpts);
       else if (this._stuckT > 0.2 || this._stuckTotal > 0.4) {
         // Something is in the way: stop and shoot it instead of grinding.
-        this._combatStep(this.dt, { keepGoal: true, range: 16 });
+        // This is the *only* long-range engagement outside a required fight:
+        // the target is literally blocking the path.
+        this._combatStep(this.dt, { keepGoal: true, range: 16, force: true });
+      } else if (!this._requiredFight()) {
+        // Goal focus: engage only what is already inside 9 m, and only
+        // while there are at least two of them.  Otherwise keep walking.
+        const close = this._countThreats(9);
+        if (close >= 2) this._combatStep(this.dt, { keepGoal: true, range: 9 });
+        else if (close === 1 && this._lowHp) this._combatStep(this.dt, { keepGoal: true, range: 9 });
       }
       if (this._atGoal()) break;
       elapsed += this.dt;
@@ -1119,6 +1249,10 @@ export class Bot {
   _selectTarget(maxDist = 42) {
     const G = this.G, p = G.player;
     if (!G.zombies || !G.zombies.list || !p) return null;
+    // Goal focus: outside a required fight, only engage what is within 9 m.
+    // The path-blocker case is handled by moveTo()'s stuck combat step, which
+    // calls _combatStep() with a tight range of its own.
+    if (!this._requiredFight()) maxDist = Math.min(maxDist, 9);
     const cur = this._threat;
     if (cur && cur.type && cur.pos && !cur.dead && cur.hp > 0 &&
         cur.state !== 'dead' && this._targetLockT > 0) {
@@ -1322,13 +1456,29 @@ export class Bot {
     }
     const z = target;
     const p = this.G.player;
-    const head = dist < 14;
+    const scale = (z.cfg && z.cfg.scale) ? z.cfg.scale : 1;
+    // Only walkers at knife range get the head; everything else gets the
+    // chest.  The old "head beyond 14 m" rule put the ray 0.46 m above the
+    // chest of a hunched walker and over the skull entirely.
+    const head = z.type === 'walker' && dist < 6;
+    let usedBone = false;
     if (z.rig && typeof z.rig.bonePos === 'function') {
-      z.rig.bonePos(head ? 'head' : 'chest', out);
-      if (!head) out.y += 0.12;
-    } else out.set(z.pos.x, z.pos.y + (head ? 1.55 : 1.05), z.pos.z);
+      const bone = head ? 'head' : 'chest';
+      try {
+        z.rig.bonePos(bone, out);
+        // A live bone is authoritative; a stale/zero socket falls back to the
+        // body-space estimate below.
+        if (isFinite(out.x) && isFinite(out.y) && isFinite(out.z) && out.lengthSq() > 1e-6) {
+          usedBone = true;
+          if (!head) out.y -= 0.05 * scale; // centre of the chest, not its top
+        }
+      } catch (e) { usedBone = false; }
+    }
+    if (!usedBone) {
+      out.set(z.pos.x, z.pos.y + (head ? 1.55 * scale : 1.15 * scale), z.pos.z);
+    }
     // Close range: the target can be inside the player's own capsule, which
-    // would pitch the aim straight down.  Aim at chest/head height along the
+    // would pitch the aim straight down.  Aim at chest height along the
     // horizontal direction to the target instead.
     if (dist < 2.2) {
       let ax = z.pos.x - p.pos.x, az = z.pos.z - p.pos.z;
@@ -1336,7 +1486,7 @@ export class Bot {
       if (al < 0.3) { ax = Math.sin(p.aimYaw); az = Math.cos(p.aimYaw); al = 1; }
       else { ax /= al; az /= al; }
       const push = Math.max(0, 1.4 - al);
-      out.set(z.pos.x + ax * push, z.pos.y + (head ? 1.45 : 1.15), z.pos.z + az * push);
+      out.set(z.pos.x + ax * push, z.pos.y + (head ? 1.45 * scale : 1.15 * scale), z.pos.z + az * push);
     }
     const lead = clamp(dist / (z.type === 'runner' ? 130 : 200), 0.03, 0.25);
     out.addScaledVector(z.vel, lead);
@@ -1404,6 +1554,8 @@ export class Bot {
     opts = opts || {};
     const G = this.G, p = G.player;
     this._combatFrame = true;
+    this._burstMove = false;
+    this._forceCombat = !!opts.force;
     if (!p || p.mode === 'dead') { this._stopMove(); return; }
     const bossStage = this._bossStage();
     const boss = opts.boss ? this._bossTarget() : null;
@@ -1416,6 +1568,18 @@ export class Bot {
       if (add && add !== boss) target = add;
     }
     this._threat = target;
+
+    // Goal focus: with fewer than two infected inside 9 m and no required
+    // fight, keep moving to the objective instead of trading shots at range.
+    if (!this._requiredFight() && !opts.keepGoal && !boss) {
+      const close = this._countThreats(9);
+      if (close < 2 && (!target || this._threatDist(target) > 9)) {
+        this._burstLeft = 0;
+        this._moveToObjective(0.6);
+        this._maybeHeal();
+        return;
+      }
+    }
 
     if (!target) {
       this._burstLeft = 0;
@@ -1464,6 +1628,9 @@ export class Bot {
       const s = W.slots[this._weaponIndex(weapon)];
       if (s && s.mag <= 0) this.intent.reload = true;
     }
+    // Stand still for the length of a burst: the rifle is accurate enough
+    // while aiming that movement is pure loss at anything past 6 m.
+    if (dist > 6 && this._burstLeft > 0) this._burstMove = true;
 
     // Grenade groups of four or more within 6 m of the aim point.
     if (this._grenadeHold <= 0 && this._grenadeCd <= 0 && G.inventory && G.inventory.grenades > 0 && !boss) {
@@ -1510,6 +1677,9 @@ export class Bot {
       // Boss wind-up: sprint away; active phase: dodge roll across the line.
       dx = 0; dz = 0; amount = 0; run = false;
       if (opts.noMove) this._stopMove();
+    } else if (this._burstMove) {
+      // Plant the feet for the burst.
+      dx = 0; dz = 0; amount = 0; run = false;
     } else if (this._evadeFromGroup(target, dist)) {
       // step back and sideways away from the nearest group while shooting
       dx = this._evadeDir.x; dz = this._evadeDir.z;
@@ -1630,7 +1800,12 @@ export class Bot {
     // fight forces it (the bot would otherwise never break off to heal).
     if (!force && this._threatNear(5)) return;
     const inv = G.inventory;
-    if (!inv || inv.medkits <= 0) return;
+    if (!inv || inv.medkits <= 0) {
+      // No medkit: retreat toward the last safe point / nearest medical
+      // pickup instead of standing in the open at 30 hp.
+      if (this._medCd <= 0) { this._medCd = 1.0; this._lowHpRetreat(); }
+      return;
+    }
     this.intent.heal = true;
     this._healCd = 3.0;
   }
@@ -1648,14 +1823,16 @@ export class Bot {
       this._burstPause = 0.20;
       this._burstLeft = 0;
     } else if (id === 'pistol') {
-      if (this._burstLeft <= 0) this._burstLeft = 4;
+      if (this._burstLeft <= 0) this._burstLeft = 3;
       it.fire = true; it.firePressed = true;
       this._burstLeft--;
       this._shotClock = 0.16;
       if (this._burstLeft <= 0) this._burstPause = 0.18;
     } else {
       const first = this._burstLeft <= 0;
-      if (first) this._burstLeft = 4 + (G.rng.next() * 3 | 0);   // 4..6 round bursts
+      // 3..5 round bursts: short enough that the bloom never stacks to the
+      // old 3.3 deg spray, long enough to drop a walker at 20 m.
+      if (first) this._burstLeft = 3 + (G.rng.next() * 3 | 0);
       it.fire = true;
       it.firePressed = first;
       this._burstLeft--;
@@ -1663,6 +1840,14 @@ export class Bot {
       if (this._burstLeft <= 0) this._burstPause = 0.18 + G.rng.range(0, 0.06);
     }
     if (target === G.boss && dist > 20) this._shotClock += 0.025;
+  }
+
+  _threatDist(t) {
+    const p = this.G.player;
+    if (!t || !p) return Infinity;
+    if (t.kind === 'barrel') return Math.hypot(t.x - p.pos.x, t.z - p.pos.z);
+    if (t.pos) return Math.hypot(t.pos.x - p.pos.x, t.pos.z - p.pos.z);
+    return Infinity;
   }
 
   _shootPointStep(pt, dt, barrel) {

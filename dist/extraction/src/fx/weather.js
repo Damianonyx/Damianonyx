@@ -390,13 +390,27 @@ class Paper {
       it.rx += it.wx * dt; it.ry += it.wy * dt; it.rz += it.wz * dt;
       it.mesh.position.set(it.x, it.y, it.z);
       it.mesh.rotation.set(it.rx, it.ry, it.rz);
-      const dx = it.x - cam.x, dz = it.z - cam.z;
+      const dx = it.x - cam.x, dy = it.y - cam.y, dz = it.z - cam.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      /* Never let a sheet fill the lens: inside 3 m it shrinks away and is
+         pushed off the camera, then recycled. Max sheet size stays 0.21x0.30. */
+      const near = Math.sqrt(d2);
+      if (near < 3.0) {
+        const k = clamp((near - 0.9) / 2.1, 0, 1);
+        it.mesh.scale.setScalar(k);
+        if (near > 1e-3) {
+          const push = (3.0 - near) * 3.0 * dt;
+          it.vx += (dx / near) * push; it.vy += (dy / near) * push; it.vz += (dz / near) * push;
+        }
+      } else {
+        it.mesh.scale.setScalar(1);
+      }
       let gy = 0;
       if (ground) {
         gy = ground(it.x, it.z);
         if (gy !== gy || gy === Infinity || gy === -Infinity) gy = 0;
       }
-      if (dx * dx + dz * dz > 45 * 45 || it.y < gy + 0.05 || it.y > cam.y + 14) {
+      if (near < 0.9 || dx * dx + dz * dz > 45 * 45 || it.y < gy + 0.05 || it.y > cam.y + 14) {
         it.active = false;
         it.mesh.visible = false;
       }

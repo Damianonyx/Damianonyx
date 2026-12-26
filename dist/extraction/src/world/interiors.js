@@ -152,6 +152,7 @@ export function buildInteriors (G, batch, group) {
     for (let i = 0; i < LEVEL.furniture.length; i++) buildFurniture(ctx, LEVEL.furniture[i]);
     buildAisleSigns(ctx);
     buildHospitalDressing(ctx);
+    buildAisleLights(ctx);
     /* The hospital beds are baked props (props.js draws the frame); the linen,
        rails and pillow above them are dressing only, so the solid half of the
        bed gets exactly one collider here. */
@@ -175,6 +176,7 @@ export function buildInteriors (G, batch, group) {
 
     glass.build(group);
     const tubes = ctx.tubes;
+    const aisleLights = ctx.aisleLights;
     return {
         glass: glass,
         update: function (dt, time) {
@@ -190,8 +192,55 @@ export function buildInteriors (G, batch, group) {
                     tube.mesh.visible = true;
                 }
             }
+            /* The three HOUSEHOLD-aisle panels: two steady, the middle one on
+               the failing circuit. The point light and the emissive panel
+               flicker together so the aisle never reads as a dead tube. */
+            if (aisleLights) {
+                for (let i = 0; i < aisleLights.length; i++) {
+                    const a = aisleLights[i];
+                    if (a.flicker > 0) {
+                        const f = Math.sin(t * 23.0 + a.phase) * Math.sin(t * 5.1 + a.phase * 0.7);
+                        const drop = Math.sin(t * 1.3 + a.phase) > 0.93;
+                        const on = !drop && f > -0.72;
+                        a.light.intensity = on ? a.base : a.base * 0.12;
+                        if (a.desc) a.desc.on = on;
+                        if (a.mesh) a.mesh.visible = on;
+                    }
+                }
+            }
         }
     };
+}
+
+/* Three working ceiling panels over the HOUSEHOLD aisle (z 36.75) at
+   x -18 / -23 / -28: two steady, the middle one flickering. Each is a real
+   THREE.PointLight (0xdfe8d8, intensity 9, radius 7) so the aisle, the soldier
+   and the stock are lit by geometry rather than falling to the interior
+   ambient cut, plus a descriptor in the global light list so the world shader
+   and the rain pick the same lights up. */
+function buildAisleLights (ctx) {
+    addAisleLight(ctx, -18, 36.75, 0);
+    addAisleLight(ctx, -23, 36.75, 0.8);
+    addAisleLight(ctx, -28, 36.75, 0);
+}
+
+function addAisleLight (ctx, x, z, flicker) {
+    const G = ctx.G, group = ctx.group;
+    const y = 4.2;
+    ctx.batch.box('metal_paint', x, y + 0.07, z, 0.66, 0.05, 0.18,
+        { color: [0.55, 0.56, 0.55] });
+    const panel = ctx.emissive(x, y + 0.02, z, 0.60, 0.03, 0.14, 0xdfe8d8, 2.4);
+    const light = new THREE.PointLight(0xdfe8d8, 9, 7, 1.5);
+    light.position.set(x, y - 0.35, z);
+    light.castShadow = false;
+    group.add(light);
+    const desc = { x: x, y: y - 0.35, z: z, color: new THREE.Color(0xdfe8d8), intensity: 9, on: true, radius: 7 };
+    const gl = G.gfx && G.gfx.lights;
+    const list = gl && (gl.list || gl.items || gl.all);
+    if (Array.isArray(list)) list.push(desc);
+    (ctx.aisleLights || (ctx.aisleLights = [])).push({
+        light: light, mesh: panel, base: 9, flicker: flicker, phase: x * 0.7, desc: desc
+    });
 }
 
 function isIndoor (x, y, z) {

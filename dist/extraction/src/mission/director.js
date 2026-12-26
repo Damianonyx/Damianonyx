@@ -24,6 +24,64 @@ const BOSS_ADD_FIRST = 8;      // s after the intro ends
 const BOSS_ADD_RESPAWN = 9;    // s after an add dies
 const BOSS_ADD_MIN_DIST = 18;  // m from the player
 
+// ---------------------------------------------------------------------------
+// Wave pacing.  Each stage is a finite budget of infected, delivered in
+// waves, with 10-14 s of quiet between them.  When the budget is spent the
+// stage only ever fields a single straggler every STRAGGLER_EVERY seconds.
+// ---------------------------------------------------------------------------
+const WAVE_GAP = [10, 14];     // s of quiet between waves
+const STRAGGLER_EVERY = 25;    // s between lone stragglers once a stage is spent
+const STRAGGLER_MAX_ALIVE = 1;
+
+// stage -> { alive, total, waves: [[type, n], ...], gap }
+// total is the number of infected the stage is allowed to put on the field;
+// waves are the compositions in delivery order.
+const STAGE_PLAN = [
+  { alive: 5, total: 12, gap: [10, 14], waves: [
+    [['walker', 3]],
+    [['walker', 4]],
+    [['walker', 5]],
+  ] },
+  { alive: 6, total: 18, gap: [10, 14], waves: [
+    [['walker', 4]],
+    [['walker', 3], ['runner', 1]],
+    [['walker', 4], ['runner', 2]],
+    [['walker', 2], ['runner', 2]],
+  ] },
+  { alive: 4, total: 10, gap: [10, 14], waves: [
+    [['walker', 3]],
+    [['walker', 3], ['runner', 1]],
+    [['walker', 2], ['runner', 1]],
+  ] },
+  { alive: 9, total: 30, gap: [10, 14], waves: [
+    [['walker', 5]],
+    [['walker', 4], ['spitter', 1]],
+    [['walker', 4], ['spitter', 1], ['runner', 1]],
+    [['walker', 3], ['spitter', 2], ['brute', 1]],
+    [['walker', 4], ['spitter', 1], ['runner', 2]],
+    [['walker', 3], ['spitter', 1], ['brute', 1]],
+  ] },
+  { alive: 11, total: 36, gap: [10, 14], waves: [
+    [['walker', 5]],
+    [['walker', 4], ['stalker', 1]],
+    [['walker', 4], ['stalker', 1], ['spitter', 1]],
+    [['walker', 3], ['stalker', 2], ['brute', 1]],
+    [['walker', 4], ['stalker', 1], ['spitter', 1], ['runner', 1]],
+    [['walker', 3], ['stalker', 2], ['brute', 1]],
+    [['walker', 4], ['stalker', 1], ['spitter', 2]],
+  ] },
+  null, // stage 5: boss arena, handled by _updateBossAdds()
+  { alive: 12, total: Infinity, gap: [10, 14], slow: 0.75, waves: [
+    [['walker', 5]],
+    [['walker', 4], ['runner', 1]],
+    [['walker', 4], ['spitter', 1], ['stalker', 1]],
+    [['walker', 3], ['runner', 2], ['stalker', 1]],
+    [['walker', 4], ['spitter', 2], ['brute', 1]],
+  ] },
+];
+
+const MAX_ATTACKERS = [2, 2, 2, 3, 3, 2, 3];
+
 export class Director {
   constructor(G) {
     this.G = G;
@@ -45,6 +103,12 @@ export class Director {
     this.dormantSpawned = false;
     this.dmgLog = [];
     this.bossDmgLog = [];
+    // Wave pacing state.
+    this.waveIndex = 0;        // next wave of STAGE_PLAN[stage] to deliver
+    this.stageSpawned = 0;     // infected delivered this stage
+    this.waveT = 0;            // time until the next wave
+    this.stragglerT = 0;       // time until the next lone straggler
+    this.plan = null;          // cached STAGE_PLAN[stage]
     // Boss-arena add clock.
     this.bossIntro = true;
     this.bossAddT = 0;
@@ -56,21 +120,16 @@ export class Director {
     this._off.push(G.events.on('zombieDeath', (d) => this._onZombieDeath(d)));
     this._off.push(G.events.on('playerHurt', (d) => { this.recentDamage = Math.min(3, this.recentDamage + (d.dmg || 0) * 0.02); }));
     this._off.push(G.events.on('shot', () => { this.recentDamage = Math.min(3, this.recentDamage + 0.05); }));
+    this._applyPlan(0);
   }
 
   setStage(stage) {
     this.stage = stage;
     this.difficulty = clamp(stage * 0.18, 0, 1);
-    this.aliveBudget = Math.round(12 + stage * 4);
-    this.maxTokens = 2;
+    this._applyPlan(stage);
     this.phaseT = 8;
     this.dmgLog.length = 0;
     this.bossDmgLog.length = 0;
-    if (stage === 0) {
-      // Opening street: keep 6-8 infected closing in on the player.
-      this.aliveBudget = 8;
-      this.phaseT = 4;
-    }
     if (stage === 5) {
       // Boss arena: two small adds at most, and nothing before the intro ends.
       this.aliveBudget = BOSS_ADD_MAX;
@@ -79,6 +138,99 @@ export class Director {
       this.bossAddT = 0;
       this.bossAdds.length = 0;
     }
+  }
+
+  // Bind the pacing table for a stage and reset its delivery counters.
+  _applyPlan(stage) {
+    this.plan = STAGE_PLAN[clamp(stage, 0, STAGE_PLAN.length - 1)] || null;
+    this.waveIndex = 0;
+    this.stageSpawned = 0;
+    this.waveT = 0;
+    this.stragglerT = 0;
+    if (!this.plan) {
+      // Boss arena: the add clock owns everything.
+      this.aliveBudget = BOSS_ADD_MAX;
+      this.maxTokens = 2;
+      return;
+    }
+    this.aliveBudget = this.plan.alive;
+    this.maxTokens = MAX_ATTACKERS[clamp(stage, 0, MAX_ATTACKERS.length - 1)] || 2;
+  }
+
+  // Remaining budget of the current stage, Infinity for the endless stage 6.
+  _budgetLeft() {
+    if (!this.plan) return 0;
+    if (!isFinite(this.plan.total)) return Infinity;
+    return Math.max(0, this.plan.total - this.stageSpawned);
+  }
+
+  // True when the stage has delivered every wave it has.
+  _wavesDone() {
+    if (!this.plan) return true;
+    return this.waveIndex >= this.plan.waves.length;
+  }
+
+  // Deliver the next wave of the plan, if the budget and the alive cap allow
+  // it.  Returns true when a wave was started this frame.
+  _tickWaves(dt) {
+    const G = this.G, plan = this.plan;
+    if (!plan || this.stage === 5) return false;
+    if (this._wavesDone()) return false;
+    this.waveT -= dt;
+    if (this.waveT > 0) return false;
+    const wave = plan.waves[this.waveIndex];
+    if (!wave) return false;
+    // Never start a wave that would blow the alive cap; wait for the field
+    // to thin out instead.
+    if (this._countAdds() >= plan.alive) { this.waveT = 1.0; return false; }
+    const comp = [];
+    let n = 0;
+    for (let i = 0; i < wave.length; i++) {
+      const t = wave[i][0], c = wave[i][1];
+      comp.push({ type: t, n: c });
+      n += c;
+    }
+    // Trim the wave to the remaining budget.
+    let left = this._budgetLeft();
+    if (left < n) {
+      let trimmed = [];
+      for (let i = 0; i < comp.length && left > 0; i++) {
+        const take = Math.min(comp[i].n, left);
+        if (take > 0) { trimmed.push({ type: comp[i].type, n: take }); left -= take; }
+      }
+      comp = trimmed;
+      n = 0;
+      for (let i = 0; i < comp.length; i++) n += comp[i].n;
+    }
+    if (n <= 0) { this.waveIndex++; return false; }
+    this.spawnWave('stage' + this.stage + 'w' + this.waveIndex, comp, this._waveZones(), 1.2);
+    this.stageSpawned += n;
+    this.waveIndex++;
+    const gap = plan.gap || WAVE_GAP;
+    this.waveT = G.rng.range(gap[0], gap[1]);
+    this.phase = 'relax';
+    this.phaseT = this.waveT;
+    return true;
+  }
+
+  // Spawn zones for a wave: the normal pick, but never inside the player's
+  // view and never closer than 16 m (canSpawn enforces the view test).
+  _waveZones() {
+    return this.pickZones();
+  }
+
+  // Once a stage's budget is spent, a single straggler every 25 s.
+  _tickStraggler(dt) {
+    const G = this.G, plan = this.plan;
+    if (!plan || this.stage === 5) return;
+    if (!this._wavesDone()) return;
+    if (this._budgetLeft() > 0) return;
+    if (this.stage === 6) return; // endless stage never straggles
+    this.stragglerT -= dt;
+    if (this.stragglerT > 0) return;
+    this.stragglerT = STRAGGLER_EVERY;
+    if (this._countAdds() >= STRAGGLER_MAX_ALIVE) return;
+    this.trySpawn();
   }
 
   // -------------------------------------------------------------------------
@@ -121,6 +273,20 @@ export class Director {
       const z = list[i];
       if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
       if (p && Math.hypot(z.pos.x - p.pos.x, z.pos.z - p.pos.z) < 40) n++;
+    }
+    return n;
+  }
+
+  // Alive infected anywhere on the field (the alive cap is global, not just
+  // the 40 m ring around the player).
+  _countAlive() {
+    const list = this.G.zombies && this.G.zombies.list;
+    if (!list) return 0;
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      n++;
     }
     return n;
   }
@@ -206,30 +372,27 @@ export class Director {
       }
     }
     this.tokens = attackers;
-    // Never more than two simultaneous attackers, whatever the intensity.
-    this.maxTokens = 2;
+    // Attacker cap per stage: 2 in stages 0-2, 3 later.
+    this.maxTokens = MAX_ATTACKERS[clamp(this.stage, 0, MAX_ATTACKERS.length - 1)] || 2;
     if (this.stage === 5) this.aliveBudget = Math.min(this.aliveBudget, BOSS_ADD_MAX);
 
     this.updateWaves(dt);
+    this._tickWaves(dt);
+    this._tickStraggler(dt);
     this._updateBossAdds(dt);
 
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = lerp(2.6, 0.7, this.intensity) * G.rng.range(0.7, 1.3);
-      let nearCount = 0;
-      if (this.stage === 0) {
-        for (let i = 0; i < list.length; i++) {
-          const z = list[i];
-          if (!z || z.dead || z.state === 'dormant') continue;
-          const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
-          if (dx * dx + dz * dz < 900) nearCount++;
-        }
-      }
+      // Stage 6 is endless but 25 % slower; every other stage is on the
+      // wave clock and only uses this timer for the straggler.
+      const slow = (this.plan && this.plan.slow) ? this.plan.slow : 1;
+      this.spawnTimer = lerp(2.6, 0.7, this.intensity) * G.rng.range(0.7, 1.3) / slow;
       // The boss arena is driven by _updateBossAdds() alone: two adds, on its
       // own clock, never by the generic director spawn.
       if (this.stage !== 5) {
-        if (alive < this.aliveBudget && attackers < this.maxTokens && this.phase !== 'relax') this.trySpawn();
-        else if (this.stage === 0 && nearCount < 6) this.trySpawn();
+        // Waves own the field: the generic timer only tops up the endless
+        // stage 6, and only while the alive cap has room.
+        if (this.stage === 6 && alive < this.aliveBudget && attackers < this.maxTokens) this.trySpawn();
       }
     }
 
@@ -270,14 +433,17 @@ export class Director {
   canSpawn(x, z) {
     const G = this.G, p = G.player, cam = G.camera;
     const dx = x - p.pos.x, dz = z - p.pos.z;
-    if (Math.hypot(dx, dz) < 14) return false;
+    const d = Math.hypot(dx, dz);
+    // Never nearer than 16 m.
+    if (d < 16) return false;
     if (cam) {
       cam.getWorldDirection(_v1);
       _v2.set(x - cam.position.x, 0, z - cam.position.z);
       if (_v2.lengthSq() > 1e-6) {
         _v2.normalize();
         const dot = _v1.x * _v2.x + _v1.z * _v2.z;
-        if (dot > 0.1 && G.physics.clear(cam.position.x, cam.position.y, cam.position.z, x, 1.2, z)) return false;
+        // Never inside the player's view within 28 m.
+        if (dot > 0.1 && d < 28 && G.physics.clear(cam.position.x, cam.position.y, cam.position.z, x, 1.2, z)) return false;
       }
     }
     return true;
@@ -291,6 +457,19 @@ export class Director {
     }
     const comp = COMP[clamp(this.stage, 0, COMP.length - 1)];
     let r = G.rng.next();
+    for (let i = 0; i < comp.length; i++) {
+      if (r < comp[i][1]) return comp[i][0];
+      r -= comp[i][1];
+    }
+    return comp[comp.length - 1][0];
+  }
+
+  // Weighted type pick for a wave composition (already flattened by the
+  // caller into a list, so this is only used by the straggler).
+  _pickFromComp(comp) {
+    let total = 0;
+    for (let i = 0; i < comp.length; i++) total += comp[i][1];
+    let r = this.G.rng.next() * total;
     for (let i = 0; i < comp.length; i++) {
       if (r < comp[i][1]) return comp[i][0];
       r -= comp[i][1];
@@ -427,6 +606,8 @@ export class Director {
       spawnTimer: this.spawnTimer, recentDamage: this.recentDamage, recentKills: this.recentKills,
       nearby: this.nearby, stage: this.stage, difficulty: this.difficulty,
       dormantSpawned: this.dormantSpawned,
+      waveIndex: this.waveIndex, stageSpawned: this.stageSpawned,
+      waveT: this.waveT, stragglerT: this.stragglerT,
       waves: this.waves.map((w) => ({ id: w.id, comp: w.comp.map((c) => [c.type, c.n]), zones: w.zones.slice(), over: w.over, t: w.t, spawned: w.spawned, total: w.total, list: w.list.slice() })),
       stats: { kills: this.stats.kills, spawned: this.stats.spawned, waves: this.stats.waves },
     };
@@ -441,6 +622,15 @@ export class Director {
     this.dormantSpawned = s.dormantSpawned;
     this.waves = s.waves.map((w) => ({ id: w.id, comp: w.comp.map((c) => [c.type, c.n]), zones: w.zones.slice(), over: w.over, t: w.t, spawned: w.spawned, total: w.total, list: w.list.slice() }));
     this.stats.kills = s.stats.kills; this.stats.spawned = s.stats.spawned; this.stats.waves = s.stats.waves;
+    this.waveIndex = s.waveIndex || 0;
+    this.stageSpawned = s.stageSpawned || 0;
+    this.waveT = s.waveT || 0;
+    this.stragglerT = s.stragglerT || 0;
+    this._applyPlan(this.stage);
+    this.waveIndex = s.waveIndex || 0;
+    this.stageSpawned = s.stageSpawned || 0;
+    this.waveT = s.waveT || 0;
+    this.stragglerT = s.stragglerT || 0;
   }
 
   reset() {
@@ -451,5 +641,6 @@ export class Director {
     this.recentDamage = 0; this.recentKills = 0; this.nearby = 0;
     this.stats.kills = 0; this.stats.spawned = 0; this.stats.waves = 0;
     this.bossIntro = true; this.bossAddT = 0; this.bossAdds.length = 0;
+    this._applyPlan(this.stage);
   }
 }

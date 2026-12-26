@@ -301,7 +301,10 @@ export function buildCity (G, group) {
       addBox(fx, 1.4, fz, 2.4, 0.50, 2.4, { mat: 'concrete', climb: true });
     }
     /* 6 broken columns / planters as cover at radius 14-20 from (0,-58) */
-    const cols = [[14, -58, 0.9], [-14, -58, 0.9], [0, -44, 0.9], [0, -72, 0.9], [10, -48, 0.8], [-10, -68, 0.8]];
+    /* Boss arena sightlines: the player starts at (0,-45) and the boss lands
+       near (0,-58). [0,-44] sat exactly on that line and [0,-72] behind the
+       boss, so both are offset to the sides to open the dive shot. */
+    const cols = [[14, -58, 0.9], [-14, -58, 0.9], [6.5, -46, 0.9], [-5.5, -71, 0.9], [10, -48, 0.8], [-10, -68, 0.8]];
     for (const c of cols) {
       const x = c[0], z = c[1], r = c[2];
       const h = rng.range(0.7, 1.5);

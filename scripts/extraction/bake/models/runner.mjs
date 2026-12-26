@@ -343,17 +343,106 @@ export function build(SculptClass = Sculpt, opts = {}) {
     suit.add(tube([vlerp(ua, fa, 0.80), vlerp(ua, fa, 1.02)], [0.064 * S, 0.062 * S], 0.006),
       { k: 0.005, mat: 5, color: rustEdge, rough: 0.88 });
   }
-  // torn chest patches revealing skin
-  const patch = (c, r, seed) => {
+  // Torn chest wounds.  These used to be three overlapping ellipsoid
+  // subtractions per patch, which left a clean circular hole with a hard rim --
+  // at game distance that reads as a black button sewn onto the coverall.
+  // Now each wound is ONE signed-distance blob whose outline is displaced by
+  // two octaves of noise (ragged, never round), with a different aspect,
+  // rotation, size and seed per wound, and a torn lip that is *added* back so
+  // the fabric curls outward instead of ending in a cut edge.
+  const WOUND_WET = C(0.16, 0.03, 0.03);   // dark wet red centre
+  const WOUND_RIM = C(0.24, 0.09, 0.06);   // brownish dried rim
+  const wounds = [];
+  const wound = (c, rx, ry, rot, seed, depth) => {
     const rng = mulberry32(seed);
-    for (let i = 0; i < 3; i++) {
-      const a = rng() * TAU, d = rng() * r * 0.5;
-      suit.sub(ellipsoid(r * (0.7 + rng() * 0.5), r * (0.6 + rng() * 0.5), r * 0.8)
-        .at(c[0] + Math.cos(a) * d, c[1] + Math.sin(a) * d, c[2]), { k: 0.010 });
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const ph1 = rng() * TAU, ph2 = rng() * TAU, ph3 = rng() * TAU;
+    const w = { c, rx, ry, rot, cr, sr, seed, depth, ph1, ph2, ph3 };
+    wounds.push(w);
+    // ragged outline: 1 + two noise octaves, so no two lobes match
+    const shape = fn(function (x, y, z) {
+      const px = x - c[0], py = y - c[1];
+      const u = (px * cr + py * sr) / rx;
+      const v = (-px * sr + py * cr) / ry;
+      const a = Math.atan2(v, u);
+      const rr = Math.hypot(u, v);
+      const n = 0.62 * noise3(Math.cos(a) * 1.7 + ph1, Math.sin(a) * 1.7 + ph2, ph3)
+              + 0.38 * noise3(Math.cos(a) * 4.3 + ph2, Math.sin(a) * 4.3 + ph1, ph3 * 1.7);
+      const edge = 1.0 + 0.42 * n + 0.16 * Math.sin(a * 3.0 + ph1);
+      // depth falloff: the wound is a crater, not a through-hole
+      const dz = (z - c[2]) / depth;
+      const body = (rr / edge) * (rr / edge) + dz * dz * 0.55;
+      return (Math.sqrt(body) - 1.0) * Math.min(rx, ry) * 0.85;
+    }, c, Math.hypot(rx, ry) * 2.2);
+    suit.sub(shape, { k: 0.006 });
+    // torn lip: a thin ragged collar of fabric pushed out around the hole
+    const lip = fn(function (x, y, z) {
+      const px = x - c[0], py = y - c[1];
+      const u = (px * cr + py * sr) / rx;
+      const v = (-px * sr + py * cr) / ry;
+      const a = Math.atan2(v, u);
+      const rr = Math.hypot(u, v);
+      const n = 0.62 * noise3(Math.cos(a) * 1.7 + ph1, Math.sin(a) * 1.7 + ph2, ph3)
+              + 0.38 * noise3(Math.cos(a) * 4.3 + ph2, Math.sin(a) * 4.3 + ph1, ph3 * 1.7);
+      const edge = 1.0 + 0.42 * n + 0.16 * Math.sin(a * 3.0 + ph1);
+      const band = Math.abs(rr - edge * 1.06) / 0.20;
+      const dz = (z - c[2]) / (depth * 0.55);
+      return (band * band + dz * dz - 1.0) * Math.min(rx, ry) * 0.30;
+    }, c, Math.hypot(rx, ry) * 2.0);
+    suit.add(lip, { k: 0.005, mat: 5, color: rustDark, rough: 0.9, bone: 'chest' });
+  };
+  // different sizes, different aspects, no mirror symmetry
+  wound([0.058 * S, Ch[1] + 0.082 * S, Ch[2] + 0.128 * S], 0.040 * S, 0.026 * S, 0.55, 11, 0.030 * S);
+  wound([-0.072 * S, Ch[1] + 0.004 * S, Ch[2] + 0.130 * S], 0.026 * S, 0.043 * S, -0.85, 12, 0.026 * S);
+  wound([0.010 * S, Ch[1] - 0.070 * S, Ch[2] + 0.132 * S], 0.020 * S, 0.015 * S, 1.90, 13, 0.020 * S);
+  // Painted wound interior: wet dark-red centre, dried brown rim, and a run of
+  // blood downwards out of each wound.  Painted on the suit AND on the body so
+  // the crater floor and the skin behind it agree.
+  const woundPaint = function (x, y, z, v) {
+    if (v == null) return;
+    if (v.rough !== undefined && v.rough < 0.12) return;
+    for (let i = 0; i < wounds.length; i++) {
+      const w = wounds[i];
+      const px = x - w.c[0], py = y - w.c[1];
+      const u = (px * w.cr + py * w.sr) / w.rx;
+      const vv = (-px * w.sr + py * w.cr) / w.ry;
+      const a = Math.atan2(vv, u);
+      const rr = Math.hypot(u, vv);
+      const n = 0.62 * noise3(Math.cos(a) * 1.7 + w.ph1, Math.sin(a) * 1.7 + w.ph2, w.ph3)
+              + 0.38 * noise3(Math.cos(a) * 4.3 + w.ph2, Math.sin(a) * 4.3 + w.ph1, w.ph3 * 1.7);
+      const edge = 1.0 + 0.42 * n + 0.16 * Math.sin(a * 3.0 + w.ph1);
+      // inside the wound?
+      if (rr < edge * 1.02) {
+        const t = clamp(1 - rr / (edge * 1.02), 0, 1);
+        // wet centre, dried rim: rim is the outer 35 % of the wound
+        const rim = clamp((t - 0.0) / 0.35, 0, 1);
+        const wet = clamp((t - 0.30) / 0.45, 0, 1);
+        let r = v.r, g = v.g, b = v.b;
+        r = lerp(r, WOUND_RIM[0], rim * 0.85); g = lerp(g, WOUND_RIM[1], rim * 0.85); b = lerp(b, WOUND_RIM[2], rim * 0.85);
+        r = lerp(r, WOUND_WET[0], wet); g = lerp(g, WOUND_WET[1], wet); b = lerp(b, WOUND_WET[2], wet);
+        v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
+        if (v.rough !== undefined) v.rough = clamp(v.rough - wet * 0.35, 0, 1);
+      }
+      // run of blood downwards: a narrow noisy streak below the wound
+      const below = w.c[1] - y;
+      if (below > 0 && below < 0.16 * S) {
+        const drift = 0.006 * S * Math.sin(below * 90 + w.ph1) + 0.004 * S * noise3(x * 60, y * 12, z * 60);
+        const dx = Math.abs(px - drift);
+        const wRun = 0.010 * S * (1 - below / (0.16 * S)) + 0.003 * S;
+        if (dx < wRun) {
+          const t = clamp(1 - dx / wRun, 0, 1) * clamp(1 - below / (0.16 * S), 0, 1);
+          const nn = 0.5 + 0.5 * noise3(x * 120, y * 30, z * 120);
+          const tt = t * nn * 0.85;
+          let r = v.r, g = v.g, b = v.b;
+          r = lerp(r, WOUND_WET[0], tt); g = lerp(g, WOUND_WET[1], tt); b = lerp(b, WOUND_WET[2], tt);
+          v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
+          if (v.rough !== undefined) v.rough = clamp(v.rough - tt * 0.30, 0, 1);
+        }
+      }
     }
   };
-  patch([0.055 * S, Ch[1] + 0.075 * S, Ch[2] + 0.135 * S], 0.045 * S, 11);
-  patch([-0.070 * S, Ch[1] + 0.010 * S, Ch[2] + 0.135 * S], 0.038 * S, 12);
+  suit.paint(woundPaint);
+  body.paint(woundPaint);
   suit.paint(H.paintCloth({ sun: 0.5 }));
   suit.paint(bloodPaint(0.55, bloodWhere));
   suit.paint(grimePaint(0.95));

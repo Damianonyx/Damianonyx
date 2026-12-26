@@ -562,8 +562,15 @@ export class SurfaceMaterials {
             reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.12, 0.04, 0.02) * (1.0 - wxAO);
           }
           float wxIMul = interiorMul(vWPosS);
-          reflectedLight.indirectDiffuse *= wxIMul;
-          reflectedLight.indirectSpecular *= wxIMul;
+          /* Interior ambient lift: the supermarket aisle and the generator bay
+             must read as lit interiors, not caves. 2.4x the interior ambient
+             with a cool grey-green tint. The boost is weighted by the interior
+             mask (1 - interiorMul) so exterior keyframes keep their ambient. */
+          float wxIMask = 1.0 - clamp(wxIMul, 0.0, 1.0);
+          float wxIBoost = mix(1.0, 2.4, wxIMask);
+          vec3 wxITint = mix(vec3(1.0), vec3(0.86, 1.0, 0.90), wxIMask);
+          reflectedLight.indirectDiffuse *= wxIMul * wxIBoost * wxITint;
+          reflectedLight.indirectSpecular *= wxIMul * wxIBoost;
           /* Shade-side ambient trim: the env probe and hemi already carry the
              25 % cut, but the indirect diffuse on a fully shaded facade still
              sums both, so pull the diffuse term down a further notch to hold

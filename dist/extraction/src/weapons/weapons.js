@@ -31,24 +31,36 @@ const DEFS = {
     id: 'rifle', name: 'Rifle', auto: true, rpm: 750, dmg: 34, magSize: 30,
     reserveStart: 120, reserveMax: 240, spreadHip: 2.6, spreadAim: 0.35,
     reloadTactical: 2.3, reloadEmpty: 2.9, range: 220, falloffStart: 45, falloffMin: 0.6,
-    recoilPitch: 0.9, recoilYaw: 0.25, bloomPerShot: 0.9, bloomMax: 6.0, bloomRecover: 3.2,
+    recoilPitch: 0.9, recoilYaw: 0.25, bloomPerShot: 0.10, bloomPerShotAim: 0.10,
+    bloomMax: 2.4, bloomMaxAim: 0.65, bloomRecover: 6.0, bloomRecoverAim: 6.0,
+    moveSpread: 0.30, moveSpreadAim: 0.30,
     kickPitch: 0.012, kickYaw: 0.004, shellKind: 'rifle',
   },
   shotgun: {
     id: 'shotgun', name: 'Shotgun', auto: false, rpm: 0, pump: 0.85, dmg: 17, pellets: 9,
     magSize: 7, reserveStart: 0, reserveMax: 42, spreadHip: 4.2, spreadAim: 3.0,
     reloadShell: 0.52, range: 60, falloffStart: 18, falloffMin: 0.35,
-    recoilPitch: 2.6, recoilYaw: 0.5, bloomPerShot: 2.4, bloomMax: 8, bloomRecover: 2.6,
+    recoilPitch: 2.6, recoilYaw: 0.5, bloomPerShot: 0.0, bloomPerShotAim: 0.0,
+    bloomMax: 0.0, bloomMaxAim: 0.0, bloomRecover: 6.0, bloomRecoverAim: 6.0,
+    moveSpread: 0.0, moveSpreadAim: 0.0,
     kickPitch: 0.03, kickYaw: 0.008, shellKind: 'shotgun',
   },
   pistol: {
     id: 'pistol', name: 'Pistol', auto: false, rpm: 0, semiRate: 6.5, dmg: 27, magSize: 15,
     reserveStart: 60, reserveMax: 120, spreadHip: 1.8, spreadAim: 0.3,
     reloadTactical: 1.7, reloadEmpty: 1.9, range: 120, falloffStart: 35, falloffMin: 0.7,
-    recoilPitch: 0.7, recoilYaw: 0.2, bloomPerShot: 0.7, bloomMax: 4, bloomRecover: 3.6,
+    recoilPitch: 0.7, recoilYaw: 0.2, bloomPerShot: 0.10, bloomPerShotAim: 0.10,
+    bloomMax: 2.0, bloomMaxAim: 0.60, bloomRecover: 6.0, bloomRecoverAim: 6.0,
+    moveSpread: 0.30, moveSpreadAim: 0.30,
     kickPitch: 0.008, kickYaw: 0.003, shellKind: 'pistol',
   },
 };
+
+// Hard ceilings on the *total* cone (base + bloom + movement) in degrees.
+// Aiming is deliberately tight: the rifle never opens past 1.0 deg, so a
+// 9 m target is never more than ~16 cm off the crosshair.
+const SPREAD_CAP_AIM = { rifle: 1.0, pistol: 0.9, shotgun: 3.0 };
+const SPREAD_CAP_HIP = { rifle: 3.6, pistol: 2.6, shotgun: 4.6 };
 
 function makeSlot(def) {
   return {
@@ -78,6 +90,8 @@ export class Weapons {
 
     this.bloom = 0;
     this.spread = 0;
+    this.moveSpread = 0;
+    this._aimT = 0;
     this.recoilHeat = 0;
     this.recoilImpulse = { pitch: 0, yaw: 0 };
     this.raiseT = 0;
@@ -218,7 +232,18 @@ export class Weapons {
     if (this.switchT > 0) this.switchT -= dt;
 
     const def = this.def;
-    this.bloom = damp(this.bloom, 0, def.bloomRecover, dt);
+    const aimT = p.aiming ? 1 : 0;
+    this._aimT = aimT;
+    // Bloom bleeds off at the aiming rate while the sights are up, so a
+    // burst never leaves the cone wide open for long.
+    const recover = lerp(def.bloomRecover, def.bloomRecoverAim, aimT);
+    this.bloom = damp(this.bloom, 0, recover, dt);
+    // Movement penalty: a fraction of the planar speed, hard capped per
+    // weapon and per stance. Standing still is always exactly 0.
+    const msDef = lerp(def.moveSpread, def.moveSpreadAim, aimT);
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    const msWant = clamp(speed * 0.075, 0, msDef);
+    this.moveSpread = damp(this.moveSpread, msWant, 9, dt);
     this.recoilImpulse.pitch = damp(this.recoilImpulse.pitch, 0, 9, dt);
     this.recoilImpulse.yaw = damp(this.recoilImpulse.yaw, 0, 9, dt);
     this.recoilHeat = damp(this.recoilHeat, 0, 2.2, dt);
@@ -260,8 +285,15 @@ export class Weapons {
 
     this._updateGrenades(dt);
 
-    const aimT = p.aiming ? 1 : 0;
-    this.spread = lerp(def.spreadHip, def.spreadAim, aimT) + this.bloom;
+    this.spread = this._spreadDeg(def, aimT);
+  }
+
+  // Total cone in degrees, clamped to the weapon's stance ceiling.
+  _spreadDeg(def, aimT) {
+    const base = lerp(def.spreadHip, def.spreadAim, aimT);
+    const cap = (aimT ? SPREAD_CAP_AIM : SPREAD_CAP_HIP)[def.id];
+    const total = base + this.bloom + this.moveSpread;
+    return cap !== undefined ? Math.min(total, cap) : total;
   }
 
   _tryFire(edge) {
@@ -295,8 +327,7 @@ export class Weapons {
   _spreadRad(def) {
     const p = this.G.player;
     const aimT = p.aiming ? 1 : 0;
-    const base = lerp(def.spreadHip, def.spreadAim, aimT);
-    return (base + this.bloom) * DEG;
+    return this._spreadDeg(def, aimT) * DEG;
   }
 
   _aimDir() {
@@ -371,7 +402,12 @@ export class Weapons {
     s.cooldown = def.auto ? (60 / def.rpm) : (def.semiRate ? 1 / def.semiRate : 0.2);
     if (def.pump) s.pumpT = def.pump;
     this.stats.shots++;
-    this.bloom = Math.min(def.bloomMax, this.bloom + def.bloomPerShot);
+    // Aiming bloom is a fraction of the hip value, so a sustained burst
+    // converges on the tight ADS cone instead of spraying.
+    const aimT = this.G.player.aiming ? 1 : 0;
+    const perShot = lerp(def.bloomPerShot, def.bloomPerShotAim, aimT);
+    const bloomCap = lerp(def.bloomMax, def.bloomMaxAim, aimT);
+    this.bloom = Math.min(bloomCap, this.bloom + perShot);
     this.recoilHeat = Math.min(6, this.recoilHeat + 1);
 
     const rp = def.recoilPitch * (1 + this.recoilHeat * 0.12) * G.rng.range(0.85, 1.15);
@@ -682,6 +718,7 @@ export class Weapons {
       slots: this.slots.map((s) => ({ mag: s.mag, reserve: s.reserve, owned: s.owned })),
       stats: { shots: this.stats.shots, hits: this.stats.hits, headshots: this.stats.headshots, kills: this.stats.kills },
       bloom: this.bloom,
+      moveSpread: this.moveSpread,
     };
   }
 
@@ -694,6 +731,7 @@ export class Weapons {
     }
     if (s.stats) { this.stats.shots = s.stats.shots; this.stats.hits = s.stats.hits; this.stats.headshots = s.stats.headshots; this.stats.kills = s.stats.kills; }
     this.bloom = s.bloom || 0;
+    this.moveSpread = s.moveSpread || 0;
     this.reloading = false;
     this.switchT = 0;
     this.grenadeCook = -1;

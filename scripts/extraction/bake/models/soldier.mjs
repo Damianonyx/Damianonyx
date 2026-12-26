@@ -51,14 +51,29 @@ const GLOVE_DK    = lin(0.052, 0.052, 0.060);
 const BALACLAVA   = lin(0.045, 0.045, 0.050);
 const GOGGLE_FR   = lin(0.050, 0.050, 0.055);
 const LENS        = lin(0.040, 0.060, 0.080);
-const HELMET      = lin(0.150, 0.160, 0.140);
-const HELMET_DK   = lin(0.100, 0.110, 0.095);
-const POLY        = lin(0.090, 0.095, 0.085);
-const VEST        = lin(0.130, 0.140, 0.120);
-const VEST_DK     = lin(0.090, 0.100, 0.085);
-const PACK        = lin(0.150, 0.160, 0.140);
-const PACK_DK     = lin(0.105, 0.115, 0.098);
-const WEBBING     = lin(0.110, 0.120, 0.100);
+// Gear values are authored as *rendered* sRGB: the over-shoulder camera sees the
+// pack / helmet / carrier almost entirely from behind and in shade, so the old
+// 0.09-0.16 values (albedo ~0.01-0.02 linear) collapsed into one black block.
+// These are roughly 2.2x brighter and still read as olive drab, not as grey.
+const HELMET      = lin(0.300, 0.305, 0.250);
+const HELMET_DK   = lin(0.215, 0.220, 0.180);
+const POLY        = lin(0.170, 0.172, 0.158);
+const VEST        = lin(0.265, 0.270, 0.215);
+const VEST_DK     = lin(0.190, 0.195, 0.155);
+const PACK        = lin(0.330, 0.325, 0.255);
+const PACK_DK     = lin(0.235, 0.232, 0.185);
+const WEBBING     = lin(0.255, 0.245, 0.185);
+// Worn edges of straps / buckles / MOLLE rows: the base value rubbed 25 %
+// lighter toward the pale thread colour, so every seam catches a highlight.
+const rub25 = (c) => [lerp(c[0], 0.62, 0.25), lerp(c[1], 0.60, 0.25), lerp(c[2], 0.52, 0.25)];
+const VEST_WORN   = rub25(VEST);
+const VEST_DK_WRN = rub25(VEST_DK);
+const PACK_WORN   = rub25(PACK);
+const PACK_DK_WRN = rub25(PACK_DK);
+const WEBBING_WRN = rub25(WEBBING);
+const HELMET_WRN  = rub25(HELMET);
+// Settled dust on the upward-facing panels of pack and helmet.
+const DUST_TOP    = lin(0.420, 0.380, 0.300);
 const REFLECT     = lin(0.560, 0.570, 0.560);
 const OFFWHITE    = lin(0.820, 0.800, 0.740);
 const RED         = lin(0.550, 0.070, 0.070);
@@ -324,8 +339,11 @@ function paintPack() {
     let r = v.r, g = v.g, b = v.b;
     const curv = v.curv || 0;
     const ao = v.ao === undefined ? 1 : v.ao;
-    const w = clamp(curv * 3, 0, 1) * 0.45;
-    r = lerp(r, 0.34, w * 0.30); g = lerp(g, 0.33, w * 0.30); b = lerp(b, 0.27, w * 0.30);
+    // Convex edges are rubbed toward the *worn* cordura colour, not toward a
+    // fixed grey: at the new pack values a fixed 0.34 target was darker than
+    // the fabric and the seams went black instead of pale.
+    const w = clamp(curv * 3, 0, 1) * 0.55;
+    r = lerp(r, PACK_WORN[0], w * 0.45); g = lerp(g, PACK_WORN[1], w * 0.45); b = lerp(b, PACK_WORN[2], w * 0.45);
     const gr = (1 - ao) * 0.35 + clamp(-curv * 3, 0, 1) * 0.20;
     r *= (1 - gr); g *= (1 - gr); b *= (1 - gr);
     // LX-3 on the main bag back (above the lower pocket, clear of webbing)
@@ -362,6 +380,30 @@ function paintChevron() {
       segDist2(u, vv, -0.028, -0.014, 0, 0.016),
       segDist2(u, vv, 0, 0.016, 0.028, -0.014));
     if (d < 0.0055) { v.r = 0.75; v.g = 0.73; v.b = 0.66; }
+  };
+}
+
+// Settled dust on the TOP of the pack / helmet: only upward-facing normals,
+// broken up by two octaves of noise so it reads as a film, not a flat tint.
+// 30 % coverage at full strength, fading out on vertical and downward faces.
+function paintTopDust(o) {
+  const mats = o.mats || null;
+  const col = o.col || DUST_TOP;
+  const amount = o.amount === undefined ? 0.30 : o.amount;
+  const scale = o.scale || 14;
+  return function (x, y, z, v) {
+    if (v == null || v.mat === undefined) return;
+    if (mats && mats.indexOf(v.mat) < 0) return;
+    const ny = v.ny === undefined ? 0 : v.ny;
+    if (ny <= 0.05) return;
+    const n = 0.6 * (noise3(x * scale, y * scale, z * scale) * 0.5 + 0.5)
+            + 0.4 * (noise3(x * scale * 3.1 + 7, y * scale * 3.1, z * scale * 3.1) * 0.5 + 0.5);
+    const t = clamp(ny, 0, 1) * amount * (0.45 + 0.55 * n);
+    if (t <= 0.004) return;
+    v.r = clamp(lerp(v.r, col[0], t), 0, 1);
+    v.g = clamp(lerp(v.g, col[1], t), 0, 1);
+    v.b = clamp(lerp(v.b, col[2], t), 0, 1);
+    if (v.rough !== undefined) v.rough = clamp(v.rough + t * 0.12, 0, 1);
   };
 }
 
@@ -510,7 +552,7 @@ function buildVest(sculpt, skel, refs) {
   // side MOLLE rows (three per side)
   for (const sgn of [1, -1]) {
     for (const y of [1.12, 1.16, 1.20]) {
-      p.wrap(box(0.020, 0.0125, 0.050, 0.004).at(sgn * 0.165, y, 0), { of: torso, thick: 0.008, off: 0.006, mat: 5, color: WEBBING, rough: 0.88, bone: 'spine', k: 0.002 });
+      p.wrap(box(0.020, 0.0125, 0.050, 0.004).at(sgn * 0.165, y, 0), { of: torso, thick: 0.008, off: 0.006, mat: 5, color: WEBBING_WRN, rough: 0.88, bone: 'spine', k: 0.002 });
       for (const zz of [-0.038, 0, 0.038]) {
         p.groove(box(0.022, 0.014, 0.002, 0.0008).at(sgn * 0.168, y, zz), { width: 0.003, depth: 0.0025, k: 0.002, mat: 5, color: VEST_DK, bone: 'spine' });
       }
@@ -521,7 +563,7 @@ function buildVest(sculpt, skel, refs) {
   const webYs = [1.16, 1.20, 1.24, 1.28, 1.32];
   const webOff = PLATE_OUT + 0.001;
   for (const y of webYs) {
-    p.wrap(box(0.125, 0.0125, 0.06, 0.004).at(0, y, 0.13), { of: torso, thick: 0.008, off: webOff, mat: 5, color: WEBBING, rough: 0.88, bone: 'chest', k: 0.002 });
+    p.wrap(box(0.125, 0.0125, 0.06, 0.004).at(0, y, 0.13), { of: torso, thick: 0.008, off: webOff, mat: 5, color: WEBBING_WRN, rough: 0.88, bone: 'chest', k: 0.002 });
     for (const x of [-0.114, -0.076, -0.038, 0, 0.038, 0.076, 0.114]) {
       p.groove(box(0.0018, 0.014, 0.02, 0.0008).at(x, y, 0.15), { width: 0.003, depth: 0.0025, k: 0.002, mat: 5, color: VEST_DK, bone: 'chest' });
     }
@@ -534,7 +576,7 @@ function buildVest(sculpt, skel, refs) {
     p.sub(box(0.030, 0.062, 0.020, 0.006).at(cx, cy + 0.012, cz), { k: 0.004, mat: 5, color: [0.05, 0.055, 0.04], rough: 0.9, bone: 'chest' });
     p.add(tube([[cx, cy + 0.010, cz + 0.002], [cx, cy + 0.045, cz + 0.006], [cx, cy + 0.078, cz + 0.016]], [0.011, 0.011, 0.010], 0.004), { mat: 10, color: [0.075, 0.078, 0.070], rough: 0.55, bone: 'chest', k: 0.004 });
     p.add(box(0.026, 0.008, 0.016, 0.003).at(cx, cy - 0.040, cz + 0.002), { mat: 10, color: [0.055, 0.055, 0.055], rough: 0.6, bone: 'chest', k: 0.003 });
-    p.add(box(0.042, 0.005, 0.030, 0.002).at(cx, cy + 0.085, cz), { mat: 5, color: [0.075, 0.085, 0.060], rough: 0.9, bone: 'chest', k: 0.003 });
+    p.add(box(0.042, 0.005, 0.030, 0.002).at(cx, cy + 0.085, cz), { mat: 5, color: WEBBING_WRN, rough: 0.9, bone: 'chest', k: 0.003 });
     p.add(cyl(0.004, 0.007, 0.002).rot(Math.PI / 2, 0, 0).at(cx, cy + 0.085, cz + 0.016), { mat: 11, color: METAL, rough: 0.4, metal: 0.8, bone: 'chest', k: 0.002 });
     p.groove(box(0.002, 0.06, 0.002, 0.001).at(cx - 0.030, cy, cz + 0.026), { width: 0.003, depth: 0.002, k: 0.002, mat: 5, color: VEST_DK, bone: 'chest' });
     p.groove(box(0.002, 0.06, 0.002, 0.001).at(cx + 0.030, cy, cz + 0.026), { width: 0.003, depth: 0.002, k: 0.002, mat: 5, color: VEST_DK, bone: 'chest' });
@@ -591,8 +633,8 @@ function buildVest(sculpt, skel, refs) {
   for (const sgn of [1, -1]) {
     const x = sgn * 0.100;
     const path = [[x, 1.435, 0.115], [x, 1.475, 0.070], [x, 1.500, 0.0], [x, 1.475, -0.070], [x, 1.435, -0.115]];
-    p.add(tube(path, 0.022, 0.006), { mat: 5, color: VEST, rough: 0.88, bone: 'chest', k: 0.005 });
-    p.add(box(0.042, 0.018, 0.070, 0.012).at(x, 1.478, 0.0), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'chest', k: 0.005 });
+    p.add(tube(path, 0.022, 0.006), { mat: 5, color: VEST_WORN, rough: 0.88, bone: 'chest', k: 0.005 });
+    p.add(box(0.042, 0.018, 0.070, 0.012).at(x, 1.478, 0.0), { mat: 5, color: VEST_DK_WRN, rough: 0.9, bone: 'chest', k: 0.005 });
     p.add(box(0.030, 0.012, 0.020, 0.004).at(x, 1.462, 0.082), { mat: 10, color: [0.060, 0.062, 0.055], rough: 0.5, bone: 'chest', k: 0.003 });
   }
 
@@ -603,11 +645,14 @@ function buildVest(sculpt, skel, refs) {
       [0.090, 1.460, 0.090], [0.100, 1.492, 0.000], [0.090, 1.460, -0.090], [0.060, 1.390, -0.178],
       [0.000, 1.270, -0.198], [-0.070, 1.140, -0.188], [-0.120, 1.000, -0.150],
     ];
-    p.add(tube(slingPath, 0.011, 0.006), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'chest', k: 0.006 });
+    p.add(tube(slingPath, 0.011, 0.006), { mat: 5, color: VEST_DK_WRN, rough: 0.9, bone: 'chest', k: 0.006 });
   }
 
   p.paint(paintWear({ wear: 0.35, dust: 0.25, grime: 0.4, mats: [5, 10, 11, 3] }));
   p.paint(paintDirt({ amount: 0.6, mud: MUD }));
+  // the carrier is seen from behind: dust the top of the shoulder straps and
+  // the upper edge of the back plate so the silhouette is not a black slab
+  p.paint(paintTopDust({ mats: [5], amount: 0.22, scale: 16 }));
 }
 
 // ===========================================================================
@@ -643,7 +688,7 @@ function buildBelt(sculpt, skel, refs) {
     const y = 0.905 + (i % 2) * 0.012;
     const ry = -bp.a;
     p.add(box(bp.w, bp.h, bp.d, 0.008).rot(0, ry, 0).at(x, y, z), { mat: 5, color: VEST, rough: 0.88, bone: 'hips', k: 0.005 });
-    p.add(box(bp.w + 0.004, 0.016, bp.d + 0.004, 0.005).rot(0, ry, 0).at(x, y + bp.h * 0.5 + 0.006, z), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'hips', k: 0.004 });
+    p.add(box(bp.w + 0.004, 0.016, bp.d + 0.004, 0.005).rot(0, ry, 0).at(x, y + bp.h * 0.5 + 0.006, z), { mat: 5, color: VEST_WORN, rough: 0.9, bone: 'hips', k: 0.004 });
     p.add(cyl(0.004, 0.007, 0.002).rot(Math.PI / 2, 0, ry).at(x + Math.sin(bp.a) * (bp.d + 0.004), y + bp.h * 0.30, z - Math.cos(bp.a) * (bp.d + 0.004)), { mat: 11, color: METAL, rough: 0.4, metal: 0.8, bone: 'hips', k: 0.002 });
   }
 
@@ -660,7 +705,7 @@ function buildBelt(sculpt, skel, refs) {
 
   // ---- dump pouch rear left (soft, sagging) ----
   p.add(box(0.055, 0.070, 0.040, 0.015).at(-0.13, 0.90, -0.115), { mat: 5, color: VEST, rough: 0.9, bone: 'hips', k: 0.006 });
-  p.add(box(0.058, 0.02, 0.044, 0.008).at(-0.13, 0.97, -0.115), { mat: 5, color: VEST_DK, rough: 0.9, bone: 'hips', k: 0.004 });
+  p.add(box(0.058, 0.02, 0.044, 0.008).at(-0.13, 0.97, -0.115), { mat: 5, color: VEST_WORN, rough: 0.9, bone: 'hips', k: 0.004 });
 
   p.displace((x, y, z, d) => -0.004 * (0.5 + 0.5 * fbm3(x * 5, y * 5, z * 5, 3)) * clamp((1.0 - y) / 0.2, 0, 1), 0.004);
   p.paint(paintWear({ wear: 0.5, dust: 0.2, grime: 0.5, mats: [5, 10, 11] }));
@@ -688,8 +733,8 @@ function buildPack(sculpt, skel, refs) {
   p.add(lower, { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.008 });
   p.add(sideL, { mat: 5, color: PACK, rough: 0.9, bone: 'chest', k: 0.006 });
   p.add(sideR, { mat: 5, color: PACK, rough: 0.9, bone: 'chest', k: 0.006 });
-  p.add(lid, { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.008 });
-  p.add(flap, { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.006 });
+  p.add(lid, { mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.008 });
+  p.add(flap, { mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.006 });
   p.add(bedroll, { mat: 21, color: PACK_DK, rough: 0.92, bone: 'chest', k: 0.006 });
 
   // fabric displacement: sagging panels, wrinkles along the seams, general noise
@@ -708,19 +753,19 @@ function buildPack(sculpt, skel, refs) {
     p.add(box(0.026, 0.020, 0.010, 0.004).at(x, 1.330, -0.398), { mat: 10, color: [0.055, 0.058, 0.050], rough: 0.5, bone: 'chest', k: 0.003 });
     p.groove(box(0.018, 0.012, 0.012, 0.003).at(x, 1.330, -0.398), { width: 0.003, depth: 0.002, k: 0.002, mat: 10, color: [0.032, 0.034, 0.028], bone: 'chest' });
     // flap strap over the lid
-    p.add(tube([[x, 1.400, -0.190], [x, 1.452, -0.240], [x, 1.458, -0.300], [x, 1.425, -0.362], [x, 1.360, -0.382], [x, 1.330, -0.392]], [0.011, 0.011, 0.011, 0.010, 0.010, 0.010], 0.004), { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.004 });
+    p.add(tube([[x, 1.400, -0.190], [x, 1.452, -0.240], [x, 1.458, -0.300], [x, 1.425, -0.362], [x, 1.360, -0.382], [x, 1.330, -0.392]], [0.011, 0.011, 0.011, 0.010, 0.010, 0.010], 0.004), { mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.004 });
   }
 
   // ---- rows of webbing on the hanging flap ----
   for (const y of [1.310, 1.350]) {
-    p.wrap(box(0.120, 0.0125, 0.030, 0.004).at(0, y, -0.385), { of: flap, thick: 0.008, off: 0.004, mat: 5, color: WEBBING, rough: 0.9, bone: 'chest', k: 0.002 });
+    p.wrap(box(0.120, 0.0125, 0.030, 0.004).at(0, y, -0.385), { of: flap, thick: 0.008, off: 0.004, mat: 5, color: WEBBING_WRN, rough: 0.9, bone: 'chest', k: 0.002 });
     for (const x of [-0.100, -0.060, -0.020, 0.020, 0.060, 0.100]) {
       p.groove(box(0.0018, 0.014, 0.02, 0.0008).at(x, y, -0.398), { width: 0.003, depth: 0.0025, k: 0.002, mat: 5, color: PACK_DK, bone: 'chest' });
     }
   }
   // ---- rows of webbing on the lower pocket (clear of the red-cross patch) ----
   for (const y of [1.000, 1.120]) {
-    p.wrap(box(0.110, 0.0125, 0.030, 0.004).at(0, y, -0.392), { of: lower, thick: 0.008, off: 0.004, mat: 5, color: WEBBING, rough: 0.9, bone: 'chest', k: 0.002 });
+    p.wrap(box(0.110, 0.0125, 0.030, 0.004).at(0, y, -0.392), { of: lower, thick: 0.008, off: 0.004, mat: 5, color: WEBBING_WRN, rough: 0.9, bone: 'chest', k: 0.002 });
     for (const x of [-0.090, -0.050, -0.010, 0.030, 0.070]) {
       p.groove(box(0.0018, 0.014, 0.02, 0.0008).at(x, y, -0.405), { width: 0.003, depth: 0.0025, k: 0.002, mat: 5, color: PACK_DK, bone: 'chest' });
     }
@@ -729,36 +774,38 @@ function buildPack(sculpt, skel, refs) {
   for (const sgn of [1, -1]) {
     const sx = sgn * 0.155;
     for (const y of [1.110, 1.170]) {
-      p.wrap(box(0.030, 0.0125, 0.050, 0.004).at(sx + sgn * 0.030, y, -0.270), { of: sgn > 0 ? sideL : sideR, thick: 0.008, off: 0.004, mat: 5, color: WEBBING, rough: 0.9, bone: 'chest', k: 0.002 });
+      p.wrap(box(0.030, 0.0125, 0.050, 0.004).at(sx + sgn * 0.030, y, -0.270), { of: sgn > 0 ? sideL : sideR, thick: 0.008, off: 0.004, mat: 5, color: WEBBING_WRN, rough: 0.9, bone: 'chest', k: 0.002 });
     }
   }
 
   // ---- compression straps with buckles and loose tails ----
   for (const sgn of [1, -1]) {
     const sx = sgn * 0.150;
-    p.add(tube([[sx, 1.330, -0.300], [sx + sgn * 0.010, 1.300, -0.330], [sx + sgn * 0.012, 1.260, -0.345]], [0.010, 0.010, 0.009], 0.004), { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.004 });
+    p.add(tube([[sx, 1.330, -0.300], [sx + sgn * 0.010, 1.300, -0.330], [sx + sgn * 0.012, 1.260, -0.345]], [0.010, 0.010, 0.009], 0.004), { mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.004 });
     p.add(box(0.024, 0.018, 0.010, 0.004).at(sx + sgn * 0.012, 1.290, -0.340), { mat: 10, color: [0.055, 0.058, 0.050], rough: 0.5, bone: 'chest', k: 0.003 });
-    p.add(tube([[sx + sgn * 0.012, 1.280, -0.345], [sx + sgn * 0.020, 1.230, -0.352], [sx + sgn * 0.014, 1.180, -0.348]], [0.008, 0.007, 0.006], 0.004), { mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.004 });
+    p.add(tube([[sx + sgn * 0.012, 1.280, -0.345], [sx + sgn * 0.020, 1.230, -0.352], [sx + sgn * 0.014, 1.180, -0.348]], [0.008, 0.007, 0.006], 0.004), { mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.004 });
   }
 
   // ---- bed roll straps ----
   for (const x of [-0.080, 0.080]) {
-    p.wrap(cyl(0.012, 0.055, 0.004).rot(0, 0, Math.PI / 2).at(x, 0.940, -0.270), { of: bedroll, thick: 0.008, off: 0.002, mat: 5, color: PACK_DK, rough: 0.9, bone: 'chest', k: 0.003 });
+    p.wrap(cyl(0.012, 0.055, 0.004).rot(0, 0, Math.PI / 2).at(x, 0.940, -0.270), { of: bedroll, thick: 0.008, off: 0.002, mat: 5, color: PACK_DK_WRN, rough: 0.9, bone: 'chest', k: 0.003 });
   }
 
   // ---- shoulder straps going over the vest ----
   for (const sgn of [1, -1]) {
     const x = sgn * 0.110;
     const path = [[x, 1.455, -0.170], [x, 1.505, -0.060], [x, 1.505, 0.050], [x, 1.440, 0.100]];
-    p.wrap(tube(path, 0.038), { of: refs.torso, thick: 0.012, off: 0.030, mat: 5, color: VEST, rough: 0.88, bone: 'chest', k: 0.005 });
+    p.wrap(tube(path, 0.038), { of: refs.torso, thick: 0.012, off: 0.030, mat: 5, color: VEST_WORN, rough: 0.88, bone: 'chest', k: 0.005 });
   }
 
   // ---- drag handle as a soft loop ----
-  p.add(tube([[-0.050, 1.440, -0.250], [-0.040, 1.478, -0.272], [0.000, 1.490, -0.280], [0.040, 1.478, -0.272], [0.050, 1.440, -0.250]], [0.010, 0.010, 0.010, 0.010, 0.010], 0.006), { mat: 5, color: PACK, rough: 0.9, bone: 'chest', k: 0.005 });
+  p.add(tube([[-0.050, 1.440, -0.250], [-0.040, 1.478, -0.272], [0.000, 1.490, -0.280], [0.040, 1.478, -0.272], [0.050, 1.440, -0.250]], [0.010, 0.010, 0.010, 0.010, 0.010], 0.006), { mat: 5, color: PACK_WORN, rough: 0.9, bone: 'chest', k: 0.005 });
 
   p.paint(paintPack());
   p.paint(paintWear({ wear: 0.55, dust: 0.35, grime: 0.5, mats: [5, 10, 11, 21] }));
   p.paint(paintDirt({ amount: 0.9, mud: MUD }));
+  // settled dust on the lid, the side pouches and the bed roll
+  p.paint(paintTopDust({ mats: [5, 21], amount: 0.30, scale: 13 }));
 }
 
 // ===========================================================================
@@ -794,6 +841,16 @@ function buildHelmet(sculpt, skel, refs) {
   const cover = ellipsoid(0.105, 0.125, 0.130).at(HC[0], HC[1], HC[2]).shell(0.006);
   p.add(polymer, { mat: 10, color: POLY, rough: 0.55, bone: 'head', k: 0.006 });
   p.add(cover, { mat: 21, color: HELMET, rough: 0.9, bone: 'head', k: 0.004 });
+  // the cover is a separate shell over the polymer: keep its own value so the
+  // two read as cloth over a hard shell instead of one black dome
+  p.paint(function (x, y, z, v) {
+    if (v == null || v.mat !== 21) return;
+    const n = noise3(x * 22, y * 22, z * 22) * 0.5 + 0.5;
+    const t = 0.10 + 0.14 * n;
+    v.r = clamp(lerp(v.r, HELMET_WRN[0], t), 0, 1);
+    v.g = clamp(lerp(v.g, HELMET_WRN[1], t), 0, 1);
+    v.b = clamp(lerp(v.b, HELMET_WRN[2], t), 0, 1);
+  });
   p.sub(cutAll, { k: 0.006, mat: 10, color: POLY, bone: 'head' });
 
   // ---- cloth cover seams (thin grooves, not rings) ----
@@ -860,6 +917,8 @@ function buildHelmet(sculpt, skel, refs) {
 
   p.paint(paintHelmetCover());
   p.paint(paintWear({ wear: 0.30, dust: 0.2, grime: 0.4, mats: [10, 11, 5] }));
+  // dust film over the crown of the cover (the top of the frame from behind)
+  p.paint(paintTopDust({ mats: [21, 10], amount: 0.30, scale: 17 }));
 }
 
 // ===========================================================================

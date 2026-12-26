@@ -111,6 +111,10 @@ export class Demo {
     this._focusDist = -1;
     this._camConeActive = false;
     this._camConeLook = new THREE.Vector3();
+    // Generator bay: flood flicker timer, warm hold lamp, carry-shot fill.
+    this._genFlicker = 0;
+    this._genWarm = null;
+    this._carryFill = null;
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
@@ -236,24 +240,39 @@ export class Demo {
     this._camChoice = 0;
     this._camChoiceT = 0;
     this._cineShake = 0;
+    this._genFlicker = 0;
 
     this._applySegmentTod(i);
     this._setupSegment(i);
     this.bot.reset();
     this.bot.lookAhead();
     this.intent = this.bot.update(0);
-    this._warmup(i);
-    this._postSetupSegment(i);
-    this.bot.reset();
-    this.bot.script(this._scriptForSegment(i));
-    this.intent = this.bot.update(0);
+    if (i === 4) {
+      // GENERATOR pre-roll: install the script BEFORE the warm-up and keep the
+      // bot state across it, so the first 1.7 s of the 3.05 s hold are already
+      // done when recording starts. The engine therefore catches at segment
+      // t = 1.35 s and the floods get ~2 s of lit footage.
+      this.bot.script(this._scriptForSegment(i));
+      this.intent = this.bot.update(0);
+      this._warmup(i);
+      this._postSetupSegment(i);
+      this.intent = this.bot.update(0);
+    } else {
+      this._warmup(i);
+      this._postSetupSegment(i);
+      this.bot.reset();
+      this.bot.script(this._scriptForSegment(i));
+      this.intent = this.bot.update(0);
+    }
     this._applyHoldAim();
     this._updateCamera(0);
     this._updateOverlay();
   }
 
   _warmup(i) {
-    const durations = [1.0, 0.8, 0.8, 0.8, 0.6, 0.8];
+    // Interaction pre-rolls 1.7 s of the 3.05 s generator hold (see
+    // _enterSegment), so the engine catches at segment t = 1.35 s.
+    const durations = [1.0, 0.8, 0.8, 0.8, 1.7, 0.8];
     const dur = durations[i] || 0.8;
     const steps = Math.max(1, Math.round(dur * 30));
     // Warm-up only settles the simulation; it must not pollute the audio log
@@ -340,6 +359,7 @@ export class Demo {
     this._setWeapons();
     this._setInventory();
     this._setCameraBase();
+    this._setGenWarm(false);
     if (G.gfx) {
       G.gfx.flash = 0;
       G.gfx.hurt = 0;
@@ -617,7 +637,7 @@ export class Demo {
     if (!this._genFloods) {
       this._genFloods = [];
       const mk = (x, y, z) => {
-        const s = new THREE.SpotLight(0xdfe8ff, 0, 26, Math.PI / 3.4, 0.55, 1.4);
+        const s = new THREE.SpotLight(0xe8f0ff, 0, 26, Math.PI / 3.4, 0.55, 1.4);
         s.position.set(x, y, z);
         s.target = new THREE.Object3D();
         s.target.position.set(-9, 0.8, -19.5);
@@ -744,6 +764,9 @@ export class Demo {
     this._setCheckpointLights(false);
     const gen = this._generatorEntity();
     if (gen) gen.on = false;
+    // Warm lamp at the machine so hands, face and the generator are readable
+    // during the hold, before the cold floods catch.
+    this._setGenWarm(true);
     /* The generator bay at dusk is otherwise too dark to read: a cold ambient
        lift over the bay so the soldier and the machine are visible before the
        floods come on. */
@@ -939,8 +962,25 @@ export class Demo {
       if (G.mission && G.mission.generatorOn && !this._cueFlags.genOn) {
         this._cueFlags.genOn = 1;
         this._setCheckpointLights(true);
+        this._setGenWarm(false);
+        this._genFlicker = 0.5;
         const gen = this._generatorEntity();
-        if (gen) { gen.on = true; gen.shakeT = 1.2; this._sparks(gen.x, gen.y + 1.0, gen.z, 24); }
+        if (gen) {
+          gen.on = true; gen.shakeT = 1.2;
+          this._sparks(gen.x, gen.y + 1.0, gen.z, 24);
+          this._exhaustPuff(gen.x, gen.y + 1.1, gen.z, 14);
+          this._exhaustPuff(gen.x, gen.y + 1.2, gen.z, 8);
+        }
+      }
+      // Short flicker on the two cold floods as the generator catches, so the
+      // bay reads as powered rather than snapping on.
+      if (this._genFlicker > 0) {
+        this._genFlicker = Math.max(0, this._genFlicker - dt);
+        const u = 1 - this._genFlicker / 0.5;
+        const fl = 0.30 + 0.70 * Math.abs(Math.sin(u * 43.0) * Math.sin(u * 19.0 + 1.7));
+        if (this._genFloods) {
+          for (let i = 0; i < this._genFloods.length; i++) this._genFloods[i].intensity = 260 * fl;
+        }
       }
     } else if (id === 'boss') {
       this._cue('lightning1', t > 0.35, () => this._lightning('thunder1'));
@@ -1001,6 +1041,90 @@ export class Demo {
       tpl.soft = 0.12; tpl.stretch = 0.7; tpl.rot = 0; tpl.rotV = 0;
       tpl.fire = 1.0; tpl.turb = 0.4;
       pool.spawn(tpl);
+    }
+  }
+
+  // Warm work lamp clipped to the generator during the hold. Created lazily so
+  // segments that never visit the bay pay nothing.
+  _setGenWarm(on) {
+    const G = this.G;
+    if (!this._genWarm) {
+      if (!G.scene) return;
+      const l = new THREE.PointLight(0xffc98a, 0, 8, 1.6);
+      l.position.set(-9, 1.7, -18.4);
+      l.castShadow = false;
+      l.visible = false;
+      G.scene.add(l);
+      this._genWarm = l;
+    }
+    const l = this._genWarm;
+    l.visible = !!on;
+    l.intensity = on ? 10 : 0;
+  }
+
+  // Grey exhaust puff from the generator when it catches. Uses the smoke pool
+  // when fx exposes one, otherwise the glow pool with a smoke frame.
+  _exhaustPuff(x, y, z, n) {
+    const G = this.G, fx = G.fx;
+    if (!fx) return;
+    const pool = (fx.smoke && typeof fx.smoke.spawn === 'function') ? fx.smoke
+      : (fx.glow && typeof fx.glow.spawn === 'function') ? fx.glow : null;
+    const tpl = fx._p;
+    if (!pool || !tpl) return;
+    const r = G.rngFx || G.rng;
+    const kind = (KIND && KIND.SMOKE !== undefined) ? KIND.SMOKE : 1;
+    const frame = (FR && FR.smoke0 !== undefined) ? FR.smoke0 : 0;
+    const count = n || 12;
+    for (let i = 0; i < count; i++) {
+      const s = 0.22 + r.next() * 0.26;
+      tpl.size = s; tpl.size1 = s * 2.4;
+      tpl.x = x + r.range(-0.10, 0.10);
+      tpl.y = y + r.range(0.0, 0.15);
+      tpl.z = z + r.range(-0.10, 0.10);
+      tpl.vx = r.range(-0.35, 0.35);
+      tpl.vy = r.range(0.9, 1.8);
+      tpl.vz = r.range(-0.35, 0.35);
+      tpl.kind = kind;
+      tpl.life = 0.9 + r.next() * 0.9;
+      tpl.drag = 1.3;
+      tpl.gy = 0.5; tpl.gx = 0; tpl.gz = 0;
+      tpl.color = [0.38, 0.39, 0.41];
+      tpl.color1 = [0.12, 0.12, 0.13];
+      tpl.frame = frame;
+      tpl.alpha = 0.55; tpl.aIn = 0.08; tpl.aOut = 0.85;
+      tpl.soft = 0.45; tpl.stretch = 0; tpl.rot = r.range(0, TAU); tpl.rotV = r.range(-1.2, 1.2);
+      tpl.fire = 0; tpl.turb = 0.9;
+      pool.spawn(tpl);
+    }
+  }
+
+  // Soft warm camera-side fill for the carry shot only (rescue t 3..7). The
+  // evac-tent approach sits in building shade at sunset; this spot lifts the
+  // soldier and the carried civilian without touching any other shot.
+  _ensureCarryFill() {
+    if (this._carryFill) return this._carryFill;
+    const G = this.G;
+    if (!G.scene) return null;
+    const s = new THREE.SpotLight(0xffd2a0, 0, 16, Math.PI / 3.0, 0.9, 1.5);
+    s.castShadow = false;
+    s.visible = false;
+    s.target = new THREE.Object3D();
+    G.scene.add(s); G.scene.add(s.target);
+    this._carryFill = s;
+    return s;
+  }
+
+  // Hard corridor for the supermarket aisle: the solved cine pose may never
+  // leave the free volume between the shelf fronts (z 35.65 / 37.85), under the
+  // 3.4 m ceiling, or closer than 2 m in front of the soldier once the OTS shot
+  // is running. The damped state is clamped too so it does not fight the clamp.
+  _clampMarketCam(pl) {
+    const cp = this._cinePos;
+    cp.z = clamp(cp.z, 36.0, 37.5);
+    cp.y = clamp(cp.y, 1.35, 1.9);
+    if (this.segmentTime >= 2.0 && pl) {
+      const minX = pl.pos.x + 2.0;
+      if (cp.x < minX) cp.x = minX;
     }
   }
 
@@ -1393,17 +1517,19 @@ export class Demo {
     } else if (id === 'supermarket') {
       addSubj(this._chest.set(p.x, p.y + 1.30, p.z));
       const z = this._marketZombie;
-      if (t < 3.0) {
-        // Tracking side-front at chest height down the aisle; the gondola
-        // ends pass through the foreground.
-        key = 'market:aisle'; blend = 0.9; fov = 50;
-        pos.set(p.x - 3.3, p.y + 1.28, p.z + 0.62);
-        look.set(p.x + 0.3, p.y + 1.22, p.z - 0.05);
+      if (t < 2.0) {
+        // Front shot: camera west of the soldier looking back east at him and
+        // the bright entrance behind. Hard corridor z 36.0..37.5, y 1.35..1.9.
+        key = 'market:front'; blend = 0.9; fov = 50;
+        pos.set(p.x - 3.2, 1.62, 37.2);
+        look.set(p.x + 0.6, p.y + 1.30, 36.85);
       } else {
-        // Over-shoulder down the aisle at the zombie that steps out.
+        // Over the right shoulder: soldier on the left third, the zombie that
+        // steps out at the far end readable in the centre. Camera stays >= 2 m
+        // behind (east of) the soldier and inside the aisle corridor.
         key = 'market:ots'; blend = 1; fov = 52;
-        pos.set(p.x + 1.95, p.y + 1.62, p.z + 0.52);
-        look.set(p.x - 7.0, p.y + 1.30, p.z - 0.10);
+        pos.set(p.x + 2.4, 1.62, 36.35);
+        look.set(p.x - 6.5, p.y + 1.28, 36.95);
         if (z && !z.dead && z.pos) addSubj(this._mid.set(z.pos.x, z.pos.y + 1.1, z.pos.z));
       }
     } else if (id === 'street_fight') {
@@ -1469,16 +1595,14 @@ export class Demo {
       addSubj(this._chest.set(p.x, p.y + 1.30, p.z));
       const gen = this._generatorEntity();
       if (gen) addSubj(this._mid.set(gen.x, gen.y + 0.9, gen.z));
-      if (t < 2.7) {
-        // 2.6 m side-on: soldier on the right, machine on the left.
-        key = 'gen:close'; blend = 1; fov = 50;
-        pos.set(-8.0, 1.35, -16.9);
-        look.set(-8.0, 1.05, -19.5);
-      } else {
-        key = 'gen:wide'; blend = 1; fov = 58;
-        pos.set(-4.5, 1.6, -15.5);
-        look.set(-9.0, 1.2, -19.5);
-      }
+      // Hold: 2.8 m side-on at (-9.6, 1.45, -17.0). When the engine catches
+      // (~t 1.35) pull back smoothly to (-6.2, 2.1, -14.6) so the floods and
+      // the whole bay read. Both ends are >= 1.5 m clear of the crate / fire /
+      // barrel cluster that sits south of z -18.
+      const u = smoothstep(1.35, 2.3, t);
+      key = 'gen'; blend = 1; fov = lerp(50, 56, u);
+      pos.set(lerp(-9.6, -6.2, u), lerp(1.45, 2.1, u), lerp(-17.0, -14.6, u));
+      look.set(lerp(-8.0, -9.0, u), lerp(1.1, 1.2, u), -19.5);
     } else if (id === 'boss') {
       const b = G.boss;
       // Never alias the boss's live position vector: look.copy(bp) followed by
@@ -1526,6 +1650,7 @@ export class Demo {
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
     this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0);
+    if (id === 'supermarket') this._clampMarketCam(pl);
     this._cut = false;
 
     // Light handheld noise, deterministic value noise, plus explosion shake.
@@ -1543,6 +1668,22 @@ export class Demo {
       const s = this._cineShake * this._cineShake * 0.14;
       this._cine.pos.x += valueNoise(G.time * 43.0) * s;
       this._cine.pos.y += valueNoise(G.time * 51.0 + 7.0) * s;
+    }
+    // CARRY FILL: the evac-tent approach at sunset puts the pair in building
+    // shade. A soft warm camera-side spot (no shadow) lifts the soldier and the
+    // carried civilian for this shot only (rescue t 3..7).
+    if (id === 'rescue' && t >= 3.0 && t < 7.0) {
+      const cf = this._ensureCarryFill();
+      if (cf) {
+        cf.visible = true;
+        cf.position.copy(this._cine.pos);
+        cf.position.y += 0.4;
+        const mp = this._maya && this._maya.pos ? this._maya.pos : p;
+        cf.target.position.set((p.x + mp.x) * 0.5, p.y + 1.0, (p.z + mp.z) * 0.5);
+        cf.intensity = 55;
+      }
+    } else if (this._carryFill) {
+      this._carryFill.visible = false;
     }
     if (this._cine.blend > 0.001) {
       c.setCine(this._cine);
