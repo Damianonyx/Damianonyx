@@ -975,6 +975,16 @@ export class Props {
     }
   }
 
+  // A wreck only screams once in a while: an endless siren per car would stack
+  // three or four of them on top of each other and bury the whole mix.
+  _startAlarm(e) {
+    const G = this.G;
+    const now = G.time || 0;
+    if (this._lastAlarmT !== undefined && now - this._lastAlarmT < 9) return;
+    this._lastAlarmT = now;
+    e.alarmHandle = G.audio.play('siren_far', { x: e.x, y: e.y + 1, z: e.z, vol: 0.20, loop: false });
+  }
+
   _damageVehicle(e, dmg, x, y, z, dx, dy, dz) {
     const G = this.G;
     e.hp -= dmg;
@@ -982,7 +992,6 @@ export class Props {
       e.alarm = true;
       e.alarmT = 12;
       e.alarmNoiseT = 0;
-      e.alarmHandle = G.audio.play('siren_far', { x: e.x, y: e.y + 1, z: e.z, vol: 0.8, loop: true });
       if (G.gfx && G.gfx.lights) {
         e.alarmLights = [
           G.gfx.lights.add({ x: e.x - 0.8, y: e.y + 1.2, z: e.z, color: 0xff2222, intensity: 6, radius: 8 }),
@@ -999,6 +1008,7 @@ export class Props {
     if (!e.exploded && e.hp <= 0) {
       e.exploded = true;
       if (e.fireAudio) { e.fireAudio.stop(); e.fireAudio = null; }
+      this._startAlarm(e);
       this._detonate(e.x, e.y + 0.8, e.z, 5, 150);
     }
   }
@@ -1112,6 +1122,7 @@ export class Props {
   restore(s) {
     if (!s) return;
     const G = this.G;
+    this._lastAlarmT = -Infinity;
     for (let i = 0; i < s.ents.length; i++) {
       const a = s.ents[i];
       const e = this.byId.get(a.id);

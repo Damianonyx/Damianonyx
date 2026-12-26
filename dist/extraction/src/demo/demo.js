@@ -2068,8 +2068,8 @@ export class Demo {
       const y1 = h * 0.42 + 105 * s;
       const band = ctx.createLinearGradient(0, y0, 0, y1);
       band.addColorStop(0, 'rgba(8,9,10,0)');
-      band.addColorStop(0.3, 'rgba(8,9,10,0.58)');
-      band.addColorStop(0.7, 'rgba(8,9,10,0.58)');
+      band.addColorStop(0.3, 'rgba(8,9,10,0.34)');
+      band.addColorStop(0.7, 'rgba(8,9,10,0.34)');
       band.addColorStop(1, 'rgba(8,9,10,0)');
       ctx.globalAlpha = title;
       ctx.fillStyle = band;

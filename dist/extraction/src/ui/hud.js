@@ -315,11 +315,15 @@ export class Hud {
 
   draw() {
     const ctx = this.ctx;
-    if (!ctx || !this.visible || this.opacity <= 0.001) return;
-    const base = this._computeBase();
-    if (base <= 0.002) return;
+    if (!ctx) return;
+    /* Always clear first: the demo overlay is painted on top of this canvas
+       every frame, so a skipped clear would let stale HUD pixels accumulate
+       into solid black. */
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
+    if (!this.visible || this.opacity <= 0.001) return;
+    const base = this._computeBase();
+    if (base <= 0.002) return;
     ctx.textBaseline = 'alphabetic';
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';

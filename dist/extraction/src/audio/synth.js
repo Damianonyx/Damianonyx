@@ -442,9 +442,14 @@ function finalize(buf, sr, opts) {
   for (let i = 0; i < n; i++) mean += buf[i];
   mean /= n;
   for (let i = 0; i < n; i++) buf[i] -= mean;
-  // gentle high-pass at 18 Hz (removes DC drift)
+  // Gentle high-pass at 18 Hz (removes DC drift).  One-pole HP derived from
+  // the low-pass y += a * (x - y) with a = 1 - R / (1 + R) = 1 / (1 + R):
+  //   y[n] = a * (y[n-1] + x[n] - x[n-1])
+  // Using R / (1 + R) here (~0.0012 at 44.1 kHz) instead makes the filter a
+  // differentiator (+6 dB/octave), which stripped the bass out of every
+  // one-shot and left them hissing.
   const R = Math.tan(PI * 18 / sr);
-  const a = R / (1 + R);
+  const a = 1 / (1 + R);
   let y = 0, x1 = 0;
   for (let i = 0; i < n; i++) {
     const x = buf[i];
@@ -613,13 +618,13 @@ function gunshot(sr, rng, o) {
   for (let i = 0; i < cn; i++) {
     const p = i / cn;
     const v = Math.exp(-Math.pow((p - 0.22) / 0.10, 2)) - Math.exp(-Math.pow((p - 0.78) / 0.10, 2));
-    out[i] += v * 1.3 * o.crack;
+    out[i] += v * 1.3 * o.crack * 2.6;
   }
-  // bright noise burst, 12 ms decay
-  const bn = Math.floor(0.014 * sr);
+  // bright noise burst, 30 ms tail with a 6.5 ms decay
+  const bn = Math.floor(0.030 * sr);
   const nb = white(rng, bn);
   biquad(nb, sr, 'hp', 2400, 0.7);
-  for (let i = 0; i < bn; i++) out[i] += nb[i] * Math.exp(-(i / sr) / 0.0035) * 0.9 * o.crack;
+  for (let i = 0; i < bn; i++) out[i] += nb[i] * Math.exp(-(i / sr) / 0.0065) * 0.9 * o.crack * 2.6;
   // 2. body thump with pitch drop, saturated
   const bn2 = Math.floor(0.28 * sr);
   let ph = 0;
@@ -650,6 +655,17 @@ function gunshot(sr, rng, o) {
       const st = Math.floor(taps[k][0] * sr);
       for (let i = 0; i < dryLen && st + i < n; i++) out[st + i] += c[i] * taps[k][1] * o.slap;
     }
+  }
+  // The supersonic N-wave crack is a near-impulse: it sets the global peak and
+  // the final normalisation scales everything to match, which buries the body
+  // thump at ~-31 dB RMS.  Normalise to the buffer's own peak and run the whole
+  // thing through a soft clipper before the reverb so the crack's crest is
+  // shaved off and the body/mechanics ride up underneath it.
+  let pk = 0;
+  for (let i = 0; i < n; i++) { const v = Math.abs(out[i]); if (v > pk) pk = v; }
+  if (pk > 1e-6) {
+    const inv = 1 / pk;
+    for (let i = 0; i < n; i++) out[i] = Math.tanh(out[i] * inv * 3.2);
   }
   const rev = reverb(out, sr, { decay: o.verb, mix: 0.28, predelay: 0.012, damp: 0.5, tail: o.verb });
   return finalize(rev, sr, { fadeOut: 0.06 });
@@ -762,13 +778,13 @@ function explosion(sr, rng) {
   biquad(nb, sr, 'lp', (t) => 9000 * Math.exp(-t * 2.5) + 200, 0.6);
   for (let i = 0; i < n; i++) {
     const t = i / sr;
-    out[i] += nb[i] * Math.exp(-t / 0.35) * 0.8;
+    out[i] += nb[i] * Math.exp(-t / 0.35) * 0.8 * 2.2;
   }
   // crackling debris grains
   for (let k = 0; k < 90; k++) {
     const t = rng.range(0.02, 2.2);
     const len = rng.range(0.01, 0.06);
-    addGrain(out, sr, rng, t, len, rng.range(0.05, 0.25), (b, s, l, r) => {
+    addGrain(out, sr, rng, t, len, rng.range(0.05, 0.25) * 2.2, (b, s, l, r) => {
       const w = white(r, l);
       biquad(w, s, 'bp', r.range(600, 5000), 1.2);
       for (let i = 0; i < l; i++) b[i] = w[i] * Math.exp(-(i / s) / (len * 0.3));
@@ -776,6 +792,15 @@ function explosion(sr, rng) {
   }
   // distortion
   shape(out, 1.6);
+  // Same crest problem as the gunshot: the initial blast transient owns the
+  // peak, so normalise to it and soft-clip at 2.2 to pull the sub drop and the
+  // crackling debris up into a usable range before the reverb.
+  let pk = 0;
+  for (let i = 0; i < n; i++) { const v = Math.abs(out[i]); if (v > pk) pk = v; }
+  if (pk > 1e-6) {
+    const inv = 1 / pk;
+    for (let i = 0; i < n; i++) out[i] = Math.tanh(out[i] * inv * 2.2);
+  }
   const rev = reverb(out, sr, { decay: 2.2, mix: 0.35, predelay: 0.015, damp: 0.55, tail: 2.2 });
   return finalize(rev, sr, { fadeOut: 0.3 });
 }
@@ -1010,7 +1035,9 @@ function growl(sr, rng, variant) {
     rattle[i] = nb[i] * (0.5 + 0.5 * Math.sin(TAU * (28 + variant * 6) * t)) * 0.12;
   }
   for (let i = 0; i < n; i++) out[i] += rattle[i];
-  return finalize(out, sr, { fadeOut: 0.1 });
+  biquad(out, sr, 'peak', 1500, 0.6, 9);
+  biquad(out, sr, 'peak', 2900, 0.8, 5);
+  return finalize(out, sr, { fadeOut: 0.06 });
 }
 
 function moan(sr, rng, variant) {
@@ -1020,12 +1047,15 @@ function moan(sr, rng, variant) {
   const F = vowelTrack([[0, 'o'], [dur * 0.4, 'a'], [dur * 0.75, 'u'], [dur, 'o']]);
   const BW = bwTrack([[0, [100, 120, 140, 170, 200]], [dur, [130, 150, 170, 190, 220]]]);
   const G = [1, 0.8, 0.6, 0.4, 0.25].map(constFn);
-  return vocal(sr, rng, {
+  const out = vocal(sr, rng, {
     dur, f0, F, BW, G,
     jitter: 0.015, shimmer: 0.14, sub: 0.4, breath: 0.28,
     amFreq: 18 + variant * 5, amDepth: 0.3, drive: 1.6,
     attack: 0.2, release: 0.5, verb: 1.6, verbMix: 0.35,
   });
+  biquad(out, sr, 'peak', 1500, 0.6, 9);
+  biquad(out, sr, 'peak', 2900, 0.8, 5);
+  return finalize(out, sr, { fadeOut: 0.06 });
 }
 
 function snarl(sr, rng, variant) {
@@ -1076,12 +1106,15 @@ function zdeath(sr, rng, variant) {
   const F = vowelTrack([[0, 'a'], [dur * 0.4, 'o'], [dur * 0.8, 'u'], [dur, 'u']]);
   const BW = bwTrack([[0, [120, 140, 160, 190, 220]], [dur, [160, 180, 200, 230, 260]]]);
   const G = [1, 0.8, 0.6, 0.4, 0.25].map(constFn);
-  return vocal(sr, rng, {
+  const out = vocal(sr, rng, {
     dur, f0, F, BW, G,
     jitter: 0.025, shimmer: 0.2, sub: 0.45, breath: 0.35,
     amFreq: 20 + variant * 6, amDepth: 0.4, drive: 2.0,
     attack: 0.05, release: 0.6, verb: 1.8, verbMix: 0.35,
   });
+  biquad(out, sr, 'peak', 1500, 0.6, 9);
+  biquad(out, sr, 'peak', 2900, 0.8, 5);
+  return finalize(out, sr, { fadeOut: 0.06 });
 }
 
 function runnerScream(sr, rng) {
@@ -1131,7 +1164,9 @@ function bruteRoar(sr, rng) {
   formants(src2, sr, F, BW, G);
   shape(src2, 2.0);
   for (let i = 0; i < n; i++) out[i] += src2[i] * 0.5;
-  return finalize(out, sr, { fadeOut: 0.2 });
+  biquad(out, sr, 'peak', 1500, 0.6, 9);
+  biquad(out, sr, 'peak', 2900, 0.8, 5);
+  return finalize(out, sr, { fadeOut: 0.06 });
 }
 
 function spitterGurgle(sr, rng) {
@@ -1664,7 +1699,9 @@ function bossRoar(sr, rng) {
     src3[i] = Math.sin(ph3) * Math.exp(-t / 1.2) * 0.12;
   }
   for (let i = 0; i < n; i++) out[i] += src3[i];
-  return finalize(out, sr, { fadeOut: 0.3 });
+  biquad(out, sr, 'peak', 1500, 0.6, 9);
+  biquad(out, sr, 'peak', 2900, 0.8, 5);
+  return finalize(out, sr, { fadeOut: 0.06 });
 }
 
 function bossScreech(sr, rng) {
