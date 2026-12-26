@@ -307,10 +307,6 @@ function bezier(p0, p1, p2, p3, t) {
   return a * a * a * p0 + 3 * a * a * t * p1 + 3 * a * t * t * p2 + t * t * t * p3;
 }
 
-function triangleNormalHint() {
-  return new THREE.Vector3();
-}
-
 export function buildFuselage() {
   const group = new THREE.Group();
   group.name = 'Fuselage';

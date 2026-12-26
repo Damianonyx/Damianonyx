@@ -173,24 +173,41 @@ function tableRead(table, phase) {
 }
 
 function parseTelemetry(data) {
-  if (!data || !Array.isArray(data.columns) || !Array.isArray(data.rows)) {
-    throw new Error('Invalid telemetry JSON');
-  }
-  const col = {};
-  data.columns.forEach((c, i) => {
-    col[c] = i;
-  });
   const required = [
     't', 'n1', 'thr', 'V', 'h', 'alpha', 'sep', 'stalled', 'onGround',
     'gear', 'flap', 'spoiler', 'qbar', 'nz', 'rate', 'blending',
   ];
-  for (const k of required) {
-    if (col[k] === undefined) throw new Error(`Missing column ${k}`);
+  const columnar = data && !Array.isArray(data.columns) &&
+    typeof data.columns === 'object' && data.columns !== null;
+  let col = null;
+  let rows = null;
+  let len = 0;
+  if (columnar) {
+    col = data.columns;
+    for (const k of required) {
+      if (!Array.isArray(col[k])) throw new Error(`Missing column ${k}`);
+    }
+    len = Infinity;
+    for (const k of required) {
+      if (col[k].length < len) len = col[k].length;
+    }
+    if (len === 0) throw new Error('No telemetry rows');
+  } else {
+    if (!data || !Array.isArray(data.columns) || !Array.isArray(data.rows)) {
+      throw new Error('Invalid telemetry JSON');
+    }
+    col = {};
+    data.columns.forEach((c, i) => {
+      col[c] = i;
+    });
+    for (const k of required) {
+      if (col[k] === undefined) throw new Error(`Missing column ${k}`);
+    }
+    rows = data.rows;
+    len = rows.length;
+    if (len === 0) throw new Error('No telemetry rows');
   }
-  const rows = data.rows;
-  if (rows.length === 0) throw new Error('No telemetry rows');
   const fps = Number(data.fps) || 60;
-  const len = rows.length;
   const times = new Float64Array(len);
   const n1s = new Float64Array(len);
   const thrs = new Float64Array(len);
@@ -208,25 +225,45 @@ function parseTelemetry(data) {
   const rates = new Float64Array(len);
   const blendings = new Float64Array(len);
   for (let i = 0; i < len; i++) {
-    const r = rows[i];
-    let t = col.t !== undefined ? Number(r[col.t]) : i / fps;
+    let t;
+    if (columnar) {
+      t = Number(col.t[i]);
+      n1s[i] = Number(col.n1[i]) || 0;
+      thrs[i] = Number(col.thr[i]) || 0;
+      vels[i] = Number(col.V[i]) || 0;
+      hs[i] = Number(col.h[i]) || 0;
+      alphas[i] = Number(col.alpha[i]) || 0;
+      seps[i] = Number(col.sep[i]) || 0;
+      stalleds[i] = Number(col.stalled[i]) || 0;
+      onGrounds[i] = Number(col.onGround[i]) || 0;
+      gears[i] = Number(col.gear[i]) || 0;
+      flaps[i] = Number(col.flap[i]) || 0;
+      spoilers[i] = Number(col.spoiler[i]) || 0;
+      qbars[i] = Number(col.qbar[i]) || 0;
+      nzs[i] = Number(col.nz[i]) || 0;
+      rates[i] = Number(col.rate[i]) || 0;
+      blendings[i] = Number(col.blending[i]) || 0;
+    } else {
+      const r = rows[i];
+      t = col.t !== undefined ? Number(r[col.t]) : i / fps;
+      n1s[i] = Number(r[col.n1]) || 0;
+      thrs[i] = Number(r[col.thr]) || 0;
+      vels[i] = Number(r[col.V]) || 0;
+      hs[i] = Number(r[col.h]) || 0;
+      alphas[i] = Number(r[col.alpha]) || 0;
+      seps[i] = Number(r[col.sep]) || 0;
+      stalleds[i] = Number(r[col.stalled]) || 0;
+      onGrounds[i] = Number(r[col.onGround]) || 0;
+      gears[i] = Number(r[col.gear]) || 0;
+      flaps[i] = Number(r[col.flap]) || 0;
+      spoilers[i] = Number(r[col.spoiler]) || 0;
+      qbars[i] = Number(r[col.qbar]) || 0;
+      nzs[i] = Number(r[col.nz]) || 0;
+      rates[i] = Number(r[col.rate]) || 0;
+      blendings[i] = Number(r[col.blending]) || 0;
+    }
     if (!Number.isFinite(t)) t = i / fps;
     times[i] = t;
-    n1s[i] = Number(r[col.n1]) || 0;
-    thrs[i] = Number(r[col.thr]) || 0;
-    vels[i] = Number(r[col.V]) || 0;
-    hs[i] = Number(r[col.h]) || 0;
-    alphas[i] = Number(r[col.alpha]) || 0;
-    seps[i] = Number(r[col.sep]) || 0;
-    stalleds[i] = Number(r[col.stalled]) || 0;
-    onGrounds[i] = Number(r[col.onGround]) || 0;
-    gears[i] = Number(r[col.gear]) || 0;
-    flaps[i] = Number(r[col.flap]) || 0;
-    spoilers[i] = Number(r[col.spoiler]) || 0;
-    qbars[i] = Number(r[col.qbar]) || 0;
-    nzs[i] = Number(r[col.nz]) || 0;
-    rates[i] = Number(r[col.rate]) || 0;
-    blendings[i] = Number(r[col.blending]) || 0;
   }
   let duration = Number(data.duration);
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -240,10 +277,6 @@ function parseTelemetry(data) {
     fps, duration, times, n1s, thrs, vels, hs, alphas, seps, stalleds,
     onGrounds, gears, flaps, spoilers, qbars, nzs, rates, blendings, clicks, beats,
   };
-}
-
-function readTelemetry(file) {
-  return parseTelemetry(JSON.parse(fs.readFileSync(file, 'utf8')));
 }
 
 function findSteadyMoments(times, n1s, duration) {

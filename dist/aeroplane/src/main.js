@@ -625,6 +625,7 @@ function boot() {
   }
 
   setupResize();
+  setupStageObserver();
   window.sim = { tick, draw, state: S, flight, stage };
   resizeAll();
   startLoop();
