@@ -437,15 +437,38 @@ export class Bot {
     const dx = goal.x - p.pos.x, dz = goal.z - p.pos.z;
     const d = Math.hypot(dx, dz);
     this.lookAt(goal.x, p.pos.y + 1.2, goal.z);
-    if (d > 1.5) {
-      this.intent.interact = false;
+    // The fuselage stops the player ~1.66 m from the door, so the old 1.5 m
+    // test could never be met: the bot stood in front of the door until it
+    // died.  Hold interact as soon as the world interaction is the helicopter,
+    // or when we are close enough that the door is reachable, and keep walking
+    // towards the door at the same time while d > 1.2.
+    const it = this.intent;
+    const onHeli = this._interactIsHeli();
+    if (onHeli || d <= 2.8) {
+      if (it.interact !== true) it.interactPressed = true;
+      it.interact = true;
+    } else {
+      it.interact = false;
+    }
+    if (d > 1.2) {
       this._setMoveWorld(dx, dz, 1, true);
       return true;
     }
     this._stopMove();
-    this.intent.interact = true;
-    this.intent.interactPressed = true;
+    it.interact = true;
+    if (!onHeli) it.interactPressed = true;
     return true;
+  }
+
+  // True when the player's current world interaction target is the mission's
+  // helicopter boarding interaction.
+  _interactIsHeli() {
+    const G = this.G, p = G.player, m = G.mission;
+    if (!p || !m || !m._heliInteract) return false;
+    const it = p.interact;
+    if (!it) return false;
+    if (!it.label) return false;
+    return it.target === m._heliInteract || it.obj === m._heliInteract || it.ent === m._heliInteract;
   }
 
   // -----------------------------------------------------------------------
@@ -1884,15 +1907,36 @@ export class Bot {
     }
 
     const carrying = !!p.carrying;
-    let weapon = 'rifle';
-    if (carrying) weapon = 'pistol';
-    else if (dist < 6.0 && this._weaponOwned(1)) weapon = 'shotgun';
-    else if (dist > 24 && this._weaponOwned(0)) weapon = 'rifle';
-    if (boss) weapon = this._weaponOwned(0) ? 'rifle' : (this._weaponOwned(2) ? 'pistol' : 'shotgun');
-    if (p.grabbedBy) weapon = 'pistol';
+    const W = G.weapons;
+    // A weapon with an empty magazine AND an empty reserve is dead weight: the
+    // bot used to hold an empty shotgun for minutes while the rifle was full.
+    // Pick by distance, then fall back through rifle -> shotgun -> pistol until
+    // something actually has ammunition.
+    let weapon = null;
+    if (carrying) {
+      if (this._weaponLoaded(2)) weapon = 'pistol';
+      else weapon = this._fallbackWeapon();
+    } else if (dist < 6.0 && this._weaponLoaded(1)) {
+      weapon = 'shotgun';
+    } else if (dist > 24 && this._weaponLoaded(0)) {
+      weapon = 'rifle';
+    }
+    if (!weapon && boss) weapon = this._weaponLoaded(0) ? 'rifle' : (this._weaponLoaded(2) ? 'pistol' : (this._weaponLoaded(1) ? 'shotgun' : null));
+    if (!weapon) weapon = this._fallbackWeapon();
+    if (p.grabbedBy) weapon = this._weaponLoaded(2) ? 'pistol' : weapon;
+    // Whatever is in the hands right now is empty and something else is not:
+    // switch this frame, not at the next target.
+    if (weapon && this._currentEmpty() && this._weaponLoaded(this._weaponIndex(weapon))) {
+      this._switchNow(weapon);
+    } else if (!weapon) {
+      // Nothing to shoot with at all: drop the gun, shove, and walk to the
+      // nearest ammo pickup instead of standing there dry-firing.
+      this._emptyHandsStep(dt, tp);
+      this._maybeHeal();
+      return;
+    }
     this.setWeapon(weapon);
 
-    const W = G.weapons;
     if (W && W.reloading) {
       // keep backing off while the magazine goes in, and kick anything that
       // is already inside arm's reach
@@ -2005,6 +2049,106 @@ export class Bot {
     return !!(W && W.slots && W.slots[i] && W.slots[i].owned);
   }
 
+  _weaponIdOf(i) {
+    const W = this.G.weapons;
+    if (!W || !W.slots || !W.slots[i]) return '';
+    const s = W.slots[i];
+    return s.id || (i === 1 ? 'shotgun' : i === 2 ? 'pistol' : 'rifle');
+  }
+
+  // A slot counts as usable only when it is owned and holds at least one round
+  // in the magazine or in the reserve.
+  _weaponLoaded(i) {
+    const W = this.G.weapons;
+    if (!W || !W.slots || !W.slots[i]) return false;
+    const s = W.slots[i];
+    if (!s.owned) return false;
+    return (num(s.mag, 0) + num(s.reserve, 0)) > 0;
+  }
+
+  // The weapon currently in the hands, if it has nothing left to fire.
+  _currentEmpty() {
+    const W = this.G.weapons;
+    if (!W || !W.slots) return false;
+    const s = W.slots[W.current];
+    if (!s || !s.owned) return false;
+    return (num(s.mag, 0) + num(s.reserve, 0)) <= 0;
+  }
+
+  // Preferred order when the distance-based choice is empty: rifle, shotgun,
+  // pistol.  Returns the id of the first loaded one, or null.
+  _fallbackWeapon() {
+    if (this._weaponLoaded(0)) return 'rifle';
+    if (this._weaponLoaded(1)) return 'shotgun';
+    if (this._weaponLoaded(2)) return 'pistol';
+    return null;
+  }
+
+  // Switch immediately: the intent slot field is consumed by _buildIntent on
+  // the same frame, so the swap is not deferred to the next target.
+  _switchNow(id) {
+    const idx = this._weaponIndex(id);
+    const W = this.G.weapons;
+    if (idx < 0 || !W || !W.slots || !W.slots[idx] || !W.slots[idx].owned) return;
+    if (W.current === idx) return;
+    this.weaponDesired = id;
+    this._weaponCd = 0;
+    this.intent.slot = idx;
+    this._weaponCd = 0.28;
+  }
+
+  // No ammunition anywhere: shove what is close and walk to the nearest ammo
+  // pickup.  Returns true when the frame was owned by this fallback.
+  _emptyHandsStep(dt, tp) {
+    const G = this.G, p = G.player;
+    if (!p) return true;
+    this.lookAhead();
+    const close = this._threatNear(1.4);
+    if (close && this._meleeCd <= 0) {
+      this.intent.melee = true;
+      this._meleeCd = 0.9;
+    }
+    const ammo = this._nearestAmmo();
+    if (ammo) {
+      const dx = ammo.x - p.pos.x, dz = ammo.z - p.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.9) {
+        this._setMoveWorld(dx, dz, 1, true);
+        this._setStatus('seeking ammo');
+        return true;
+      }
+      this._stopMove();
+      this.intent.interact = true;
+      this.intent.interactPressed = true;
+      return true;
+    }
+    // No ammo on the ground either: back off from the target and shove.
+    if (tp) {
+      const ax = p.pos.x - tp.x, az = p.pos.z - tp.z;
+      const al = Math.hypot(ax, az) || 1;
+      this._setMoveWorld(ax / al, az / al, 0.6, false);
+    } else this._stopMove();
+    return true;
+  }
+
+  // Nearest live ammo pickup of any kind.
+  _nearestAmmo() {
+    const G = this.G, p = G.player;
+    const list = G.pickups && G.pickups.list;
+    if (!list || !p) return null;
+    let best = null, bd = Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!e || e.taken) continue;
+      const t = e.type || '';
+      if (t !== 'ammo_rifle' && t !== 'ammo_shell' && t !== 'ammo_pistol' && t !== 'ammo') continue;
+      const dx = e.x - p.pos.x, dz = e.z - p.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = e; }
+    }
+    return best;
+  }
+
   _moveTowardLeash(leash, amount) {
     const p = this.G.player;
     if (!leash || !p) return;
@@ -2112,7 +2256,16 @@ export class Bot {
     if (!W || this._shotClock > 0 || this._burstPause > 0) return;
     const idx = W.current;
     const s = W.slots[idx];
-    if (!s || s.mag <= 0) { it.reload = true; return; }
+    if (!s || s.mag <= 0) {
+      // The weapon in the hands is dry: swap to a loaded one immediately.
+      const alt = this._fallbackWeapon();
+      if (alt && alt !== (s.id || (idx === 1 ? 'shotgun' : idx === 2 ? 'pistol' : 'rifle'))) {
+        this._switchNow(alt);
+        this._shotClock = 0.2;
+        return;
+      }
+      it.reload = true; return;
+    }
     const id = s.id || (idx === 1 ? 'shotgun' : idx === 2 ? 'pistol' : 'rifle');
     if (id === 'shotgun') {
       it.fire = true; it.firePressed = true;
@@ -2152,7 +2305,13 @@ export class Bot {
     if (!W || W.reloading || W.switchT > 0 || this._shotClock > 0) return;
     if (!this._canFire() || !this._losTo(pt.x, pt.y, pt.z) || this._civilianBlock(pt.x, pt.y, pt.z)) return;
     const s = W.slots[W.current];
-    if (!s || s.mag <= 0) { it.reload = true; this._shotClock = 0.3; return; }
+    if (!s || s.mag <= 0) {
+      // Empty in hand: switch to whatever is loaded right now instead of
+      // reloading a weapon that has no reserve left.
+      const alt = this._fallbackWeapon();
+      if (alt && alt !== this._weaponIdOf(W.current)) { this._switchNow(alt); this._shotClock = 0.2; return; }
+      it.reload = true; this._shotClock = 0.3; return;
+    }
     it.fire = true; it.firePressed = true; it.aim = true;
     this._shotClock = barrel ? 0.34 : 0.22;
   }

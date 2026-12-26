@@ -3,6 +3,14 @@ import { clamp, lerp, damp, TAU } from '../core/math.js';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
+// Door-gunner scratch: the burst direction is a module-level Vector3 because
+// Zombie.hit() expects one and must never allocate inside the fire loop.
+const _gunDir = new THREE.Vector3();
+const GUNNER_RANGE = 16;      // m from the helicopter
+const GUNNER_PLAYER_SAFE = 1.2; // m of clearance around the line to the player
+const GUNNER_BURST = 3;
+const GUNNER_INTERVAL = 0.9;  // s between bursts
+const GUNNER_DMG = 45;
 
 function makeVehMat(G, tint) {
   const surf = G.gfx && G.gfx.surface;
@@ -51,6 +59,9 @@ export class Heli {
     this.flyDur = 18;
     this.blinkT = 0;
     this.washT = 0;
+    this.gunnerT = 0;
+    this.gunnerLeft = 0;
+    this.gunnerShotT = 0;
     this.sound = null;
     this.light = null;
     this.doorLight = null;
@@ -238,6 +249,84 @@ export class Heli {
     this.pos.y = 0;
     this.root.position.copy(this.pos);
     this.root.rotation.set(0, this.yaw, 0);
+    this._updateGunner(dt);
+  }
+
+  // Door gunner: while the helicopter is on the pad it defends the pad by
+  // itself.  A burst every GUNNER_INTERVAL seconds at the nearest living
+  // infected inside GUNNER_RANGE, as long as it is not standing on the line
+  // between the helicopter and the player.
+  _updateGunner(dt) {
+    const G = this.G, Z = G.zombies;
+    if (!Z || !Z.list || !Array.isArray(Z.list) || !G.player) return;
+    const ax = this.root.position.x, ay = this.root.position.y + 1.35, az = this.root.position.z;
+    const px = G.player.pos.x, pz = G.player.pos.z;
+    const pdx = px - ax, pdz = pz - az;
+    const plen2 = pdx * pdx + pdz * pdz;
+    this.gunnerT -= dt;
+    if (this.gunnerLeft > 0) {
+      this.gunnerShotT -= dt;
+      if (this.gunnerShotT <= 0) {
+        this.gunnerShotT = 0.11;
+        this.gunnerLeft--;
+        const z = this._gunnerTarget(ax, az, px, pz, pdx, pdz, plen2);
+        if (z) this._gunnerFire(z, ax, ay, az);
+      }
+      return;
+    }
+    if (this.gunnerT > 0) return;
+    const z = this._gunnerTarget(ax, az, px, pz, pdx, pdz, plen2);
+    if (!z) { this.gunnerT = 0.25; return; }
+    this.gunnerT = GUNNER_INTERVAL;
+    this.gunnerLeft = GUNNER_BURST;
+    this.gunnerShotT = 0;
+  }
+
+  // Nearest living infected inside GUNNER_RANGE that is not within
+  // GUNNER_PLAYER_SAFE of the helicopter -> player line.
+  _gunnerTarget(ax, az, px, pz, pdx, pdz, plen2) {
+    const list = this.G.zombies.list;
+    let best = null, bd = GUNNER_RANGE * GUNNER_RANGE;
+    for (let i = 0; i < list.length; i++) {
+      const z = list[i];
+      if (!z || !z.pos || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      const dx = z.pos.x - ax, dz = z.pos.z - az;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > bd) continue;
+      if (plen2 > 1e-6) {
+        // Distance from the target to the segment helicopter -> player.
+        let t = (dx * pdx + dz * pdz) / plen2;
+        t = t < 0 ? 0 : (t > 1 ? 1 : t);
+        const cx = ax + pdx * t, cz = az + pdz * t;
+        const ex = z.pos.x - cx, ez = z.pos.z - cz;
+        if (ex * ex + ez * ez < GUNNER_PLAYER_SAFE * GUNNER_PLAYER_SAFE) continue;
+      }
+      bd = d2;
+      best = z;
+    }
+    return best;
+  }
+
+  _gunnerFire(z, ax, ay, az) {
+    const G = this.G;
+    const bx = z.pos.x, by = z.pos.y + 1.2, bz = z.pos.z;
+    _gunDir.set(bx - ax, by - ay, bz - az);
+    if (_gunDir.lengthSq() < 1e-8) _gunDir.set(0, 0, 1);
+    else _gunDir.normalize();
+    if (typeof z.hit === 'function') {
+      try { z.hit(GUNNER_DMG, 'body', _gunDir, bx, by, bz); } catch (e) { /* target died mid-burst */ }
+    }
+    if (G.fx) {
+      if (typeof G.fx.tracer === 'function') {
+        try { G.fx.tracer(ax, ay, az, bx, by, bz); } catch (e) { /* cosmetic */ }
+      }
+      if (typeof G.fx.muzzle === 'function') {
+        try { G.fx.muzzle(ax, ay, az, _gunDir.x, _gunDir.y, _gunDir.z, 'rifle'); } catch (e) { /* cosmetic */ }
+      }
+    }
+    // No 'shot' event on purpose: that event feeds the player's shot counter
+    // and the director's recent-damage pressure, neither of which may see the
+    // gunner's rounds.
   }
 
   _updateTakeoff(dt) {
@@ -313,6 +402,9 @@ export class Heli {
     this.root.visible = false;
     this.rotorTarget = 0;
     this.rotorSpeed = 0;
+    this.gunnerT = 0;
+    this.gunnerLeft = 0;
+    this.gunnerShotT = 0;
     this._stopSound();
     if (this.cone) this.cone.visible = false;
     if (this.light) this.light.intensity = 0;

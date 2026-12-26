@@ -44,7 +44,12 @@ export class Input {
     this.touchMoveX = 0; this.touchMoveY = 0;
     this.touchFire = false; this.touchAim = false;
     this.touchInteract = false; this.touchSprint = false;
+    /* The device is owned by the touch layer (ui/touch.js); the input only
+       ever reads this flag.  It starts false: a laptop with a touch screen is
+       a mouse device until a real finger lands on it. */
     this.touchActive = false;
+    this._mouseSeen = false;
+    this._interactHeld = false;
     this.mouseFire = false; this.mouseAim = false;
     this.dragging = false; this.dragX = 0; this.dragY = 0;
     this.locked = false;
@@ -64,6 +69,26 @@ export class Input {
     this._bound.push([target, type, fn, opts]);
   }
 
+  /* The touch layer owns the device switch.  These two hooks are the single
+     place where the pointer lock follows the active device. */
+  setTouchActive(b) {
+    b = !!b;
+    if (b === this.touchActive) return;
+    this.touchActive = b;
+    if (b) {
+      /* A lock freezes clientX / clientY of every pointer event, which kills
+         the touch stick and the look zone: drop it the moment touch owns the
+         device. */
+      this.exitLock();
+      this.mouseFire = false;
+      this.mouseAim = false;
+      this.dragging = false;
+      this.mouseDX = 0; this.mouseDY = 0;
+    }
+  }
+
+  setTouchDevice(b) { this.setTouchActive(b); }
+
   _isTyping(t) {
     if (!t) return false;
     const tag = t.tagName;
@@ -82,6 +107,10 @@ export class Input {
     this._on(document, 'pointerlockchange', this._onLockChange);
     this._on(document, 'pointerlockerror', this._onLockError);
     this._on(this.canvas, 'wheel', this._onWheel, { passive: false });
+    // The touch layer listens in the capture phase on window; these only
+    // record that a real mouse is in use (the layer itself does the switch).
+    this._on(window, 'pointerdown', this._onPointerDown, { capture: true, passive: true });
+    this._on(window, 'pointermove', this._onPointerMove, { capture: true, passive: true });
   }
 
   _onKeyDown = (e) => {
@@ -89,6 +118,8 @@ export class Input {
     const c = e.code;
     if (SCROLL_KEYS.has(c)) e.preventDefault();
     if (e.repeat) return;
+    // A game key is a deliberate switch back to the mouse / keyboard device.
+    if (this.touchActive) this._releaseTouchDevice();
     this.keys.add(c);
     switch (c) {
       case 'Space': this.pending.jump = true; break;
@@ -117,6 +148,10 @@ export class Input {
     this.touchFire = false; this.touchAim = false;
     this.touchInteract = false; this.touchSprint = false;
     this.touchMoveX = 0; this.touchMoveY = 0;
+    this.mouseDX = 0; this.mouseDY = 0; this.touchDX = 0; this.touchDY = 0;
+    this._interactHeld = false;
+    const t = this.G && this.G.touch;
+    if (t && typeof t._reset === 'function') { try { t._reset(); } catch (e) {} }
   };
 
   _onMouseDown = (e) => {
@@ -138,7 +173,33 @@ export class Input {
     else if (e.button === 2) { this.mouseAim = false; }
   };
 
+  /* A real mouse: hand the device back from the touch layer.  This runs in the
+     capture phase, before the canvas handler below can request pointer lock,
+     so the lock is never taken while a finger owns the screen. */
+  _onPointerDown = (e) => {
+    if (e.pointerType === 'mouse') {
+      this._mouseSeen = true;
+      if (this.touchActive) this._releaseTouchDevice();
+    }
+  };
+
+  _onPointerMove = (e) => {
+    if (e.pointerType === 'mouse' && (e.movementX || e.movementY)) {
+      this._mouseSeen = true;
+      if (this.touchActive) this._releaseTouchDevice();
+    }
+  };
+
+  _releaseTouchDevice() {
+    const t = this.G && this.G.touch;
+    if (t && typeof t._deactivateTouch === 'function') {
+      try { t._deactivateTouch(); return; } catch (e) { /* fall through */ }
+    }
+    this.setTouchActive(false);
+  }
+
   _onMouseMove = (e) => {
+    if (this.touchActive) return;
     if (this.locked) {
       this.mouseDX += e.movementX || 0;
       this.mouseDY += e.movementY || 0;
@@ -159,15 +220,22 @@ export class Input {
   _onLockChange = () => {
     this.locked = document.pointerLockElement === this.canvas;
     if (this.locked) this.dragging = false;
-    if (this.G && this.G.events) this.G.events.emit('lock', this.locked);
+    /* Never report a lock loss while touch owns the device: the pause that
+       hangs off the 'lock' event must not fire because a finger landed (or
+       because the lock was dropped to make room for the stick). */
+    if (this.G && this.G.events) this.G.events.emit('lock', this.locked && !this.touchActive);
   };
 
   _onLockError = () => {
     this.locked = false;
-    if (this.G && this.G.events) this.G.events.emit('lock', false);
+    if (this.G && this.G.events) this.G.events.emit('lock', this.locked && !this.touchActive);
   };
 
   requestLock() {
+    // Pointer lock freezes clientX / clientY of every pointer event, which
+    // kills the touch stick and the touch look zone.  While touch is the
+    // active device there is nothing to lock.
+    if (this.touchActive) return;
     const c = this.canvas;
     if (!c || !c.requestPointerLock) return;
     if (document.pointerLockElement === c) return;
@@ -188,11 +256,14 @@ export class Input {
   setBot(fn) { this.bot = fn; }
   clearBot() { this.bot = null; }
 
-  setTouchMove(x, y) { this.touchMoveX = x; this.touchMoveY = y; }
-  addLook(dx, dy) { this.touchDX += dx; this.touchDY += dy; }
-  setTouchFire(b) { if (b && !this.touchFire) this.pending.fire = true; this.touchFire = !!b; }
+  setTouchMove(x, y) {
+    this.touchMoveX = isFinite(x) ? x : 0;
+    this.touchMoveY = isFinite(y) ? y : 0;
+  }
+  addLook(dx, dy) { this.touchDX += dx || 0; this.touchDY += dy || 0; }
+  setTouchFire(b) { b = !!b; if (b && !this.touchFire) this.pending.fire = true; this.touchFire = b; }
   setTouchAim(b) { this.touchAim = !!b; }
-  setTouchInteract(b) { if (b && !this.touchInteract) this.pending.interact = true; this.touchInteract = !!b; }
+  setTouchInteract(b) { b = !!b; if (b && !this.touchInteract) this.pending.interact = true; this.touchInteract = b; }
   setTouchSprint(b) { this.touchSprint = !!b; }
 
   touchPress(name) {
@@ -270,6 +341,12 @@ export class Input {
     const G = this.G;
     dt = dt || 0;
 
+    /* A held interact button keeps the interact intent asserted for as long
+       as the finger is down (long carry / put-down), without re-firing the
+       edge every frame. */
+    if (this.touchInteract) this._interactHeld = true;
+    else this._interactHeld = false;
+
     it.mx = 0; it.my = 0; it.lookX = 0; it.lookY = 0;
     it.fire = false; it.firePressed = false; it.aim = false; it.sprint = false;
     it.crouchPressed = false; it.jumpPressed = false; it.reload = false;
@@ -292,7 +369,7 @@ export class Input {
       it.my += this.touchMoveY;
       if (this.touchFire) it.fire = true;
       if (this.touchAim) it.aim = true;
-      if (this.touchInteract) it.interact = true;
+      if (this.touchInteract || this._interactHeld) it.interact = true;
       if (this.touchSprint) it.sprint = true;
       it.assist = 1;
     }
@@ -305,12 +382,16 @@ export class Input {
 
     const p = G && G.player;
     const aimFactor = (p && p.aiming) ? 0.55 : 1;
+    /* Touch look is a drag in CSS pixels, so it must not shrink with the
+       mouse sensitivity or with the aim-down-sight factor: a finger has to
+       be able to turn around on a 390 px tall screen. */
     const sens = this.sensitivity * MOUSE_SENS * aimFactor;
+    const touchSens = TOUCH_SENS * this.sensitivity;
     const inv = this.invertY ? -1 : 1;
     it.lookX += -this.mouseDX * sens;
     it.lookY += -this.mouseDY * sens * inv;
-    it.lookX += -this.touchDX * sens * TOUCH_SENS;
-    it.lookY += -this.touchDY * sens * TOUCH_SENS * inv;
+    it.lookX += -this.touchDX * touchSens;
+    it.lookY += -this.touchDY * touchSens * inv;
     this.mouseDX = 0; this.mouseDY = 0; this.touchDX = 0; this.touchDY = 0;
 
     it.firePressed = this.pending.fire || (it.fire && !this.prevFire);

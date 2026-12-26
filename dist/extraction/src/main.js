@@ -479,6 +479,9 @@ async function boot() {
   G.input = new Input(G, viewCanvas);
   G.touch = new TouchControls(G, G.input);
   G.hud = new Hud(G, hudCanvas);
+  // The touch layer owns the device switch and has already told the input
+  // whether touch is active; make sure the flag and the lock agree with it.
+  if (G.touch) G.input.setTouchActive(!!G.touch.active);
   const hooks = {
     onStart: function () { startMission(); },
     onDemo: function () { startDemo(); },
@@ -558,6 +561,9 @@ async function boot() {
     G.camCtl.setMode('menu');
     menus.showTitle();
   }
+  /* One sync after the state has been chosen, so the controls are correct from
+     the very first frame (and in manual mode, where no loop runs). */
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   if (!manual) startLoop();
 }
 
@@ -644,6 +650,10 @@ function step(rawDt) {
     }
   }
   if (st === 'play') {
+    /* The controls are only visible while they can be used.  This is here (and
+       not only in the rAF loop) so the manual test hook LX.step() keeps them in
+       sync with the world. */
+    if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
     G.player.update(dt, intent);
     G.weapons.update(dt, intent);
     G.zombies.update(dt);
@@ -708,10 +718,18 @@ function step(rawDt) {
     safe('hud', function () { G.hud.update(dt); });
     if (G.menus && typeof G.menus.update === 'function') safe('menus', function () { G.menus.update(dt); });
   }
+  /* The controls must hide over every non-play screen (pause, death, victory,
+     title) and reappear on resume, including in manual mode where no rAF loop
+     runs.  sync() is a no-op when nothing changed. */
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
 }
 
 function render() {
   if (!G || !G.gfx || !G.hud) return;
+  /* The touch layer is synced here as well as in step(): the manual test hook
+     (LX.step / LX.render) and the menu states never run the play branch, but
+     the controls must still hide over a menu and reappear on resume. */
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   /* Lightning decay lives in Gfx.render(): it is driven by the simulated
      clock (G.time) so the demo's 30 Hz tick and a paused/seeking clock both
      decay at the same rate. Nothing to do here but draw. */
@@ -797,6 +815,9 @@ function startMission() {
   if (G.audio) { G.audio.resume(); G.audio.music('music_tension'); }
   if (G.mission) G.mission.setStage(0, true);
   revivePlayer();
+  /* The controls must be in their final state before the lock is requested:
+     on a phone the lock must never be taken at all. */
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   if (!manual && !botParam && !demoParam && G.input) G.input.requestLock();
 }
 
@@ -806,6 +827,7 @@ function resumeGame() {
   markStateChange();
   if (G.menus) G.menus.hide();
   if (G.audio) G.audio.resume();
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   if (!manual && G.input) G.input.requestLock();
 }
 
@@ -829,6 +851,7 @@ function pauseGame() {
   markStateChange();
   if (G.menus) G.menus.showPause();
   if (G.input) G.input.exitLock();
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
 }
 
 function restartCheckpoint() {
@@ -842,6 +865,7 @@ function restartCheckpoint() {
   if (G.menus) G.menus.hide();
   if (G.camCtl) G.camCtl.setMode('follow');
   if (G.audio) G.audio.resume();
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   if (!manual && G.input) G.input.requestLock();
 }
 
@@ -856,6 +880,7 @@ function restartFull() {
   if (G.menus) G.menus.hide();
   if (G.camCtl) G.camCtl.setMode('follow');
   if (G.audio) G.audio.resume();
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
   if (!manual && G.input) G.input.requestLock();
 }
 
@@ -867,6 +892,7 @@ function quitToTitle() {
   if (G.camCtl) G.camCtl.setMode('menu');
   if (G.menus) G.menus.showTitle();
   if (G.input) G.input.exitLock();
+  if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
 }
 
 function startBot() {
@@ -965,6 +991,7 @@ LX.step = function (dt, n) {
   dt = (typeof dt === 'number' && dt > 0) ? dt : 1 / 60;
   n = (typeof n === 'number' && n > 0) ? n : 1;
   for (let i = 0; i < n; i++) step(dt);
+  if (G && G.touch && typeof G.touch.sync === 'function') G.touch.sync();
 };
 LX.render = function () { render(); };
 LX.hudCanvas = hudCanvas;

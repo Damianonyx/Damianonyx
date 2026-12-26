@@ -8,7 +8,7 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 const ARENA_SUPPLY = [
   { x: -30, z: -58 }, { x: 30, z: -58 }, { x: 0, z: -80 }, { x: 0, z: -36 },
 ];
-const ARENA_SUPPLY_RESPAWN = 20;
+const ARENA_SUPPLY_RESPAWN = 16;
 const ARENA_SUPPLY_FIRST = 1.5;
 
 const STAGES = [
@@ -59,10 +59,16 @@ export class Mission {
     this.hospitalSpawnsDone = false;
     this.heli = G.heli || null;
     this._musicState = null;
-    this._genInteract = { x: -9, y: 1.0, z: -19.5, r: 2.5, label: 'Start generator', hold: 2.0, fn: () => this.startGenerator(), enabled: true };
-    this._heliInteract = { x: 0, y: 1.0, z: -60, r: 4.0, label: 'Board helicopter', hold: 1.5, fn: () => this.boardHeli(), enabled: true };
+    // reach / noLos: the generator and the helicopter are large colliders, so
+    // the eye->target ray is always blocked by the object itself and the plain
+    // 2.6 m cap is too tight to reach the door from the fuselage.
+    this._genInteract = { x: -9, y: 1.0, z: -19.5, r: 2.5, reach: 2.8, noLos: true, label: 'Start generator', hold: 2.0, fn: () => this.startGenerator(), enabled: true };
+    this._heliInteract = { x: 0, y: 1.0, z: -60, r: 4.0, reach: 3.6, noLos: true, label: 'Board helicopter', hold: 1.5, fn: () => this.boardHeli(), enabled: true };
     this._off = [];
     this._off.push(G.events.on('playerHurt', (d) => this._onPlayerHurt(d)));
+    // Set by boardHeli(): the extraction is scripted, so nothing may kill the
+    // player once he is aboard. Cleared again on restart / checkpoint restore.
+    this._winShield = false;
     this._off.push(G.events.on('playerDeath', () => this._onPlayerDeath()));
     this._off.push(G.events.on('zombieDeath', () => { this.stats.kills++; }));
     this._off.push(G.events.on('civSaved', (d) => this._onCivSaved(d)));
@@ -103,7 +109,14 @@ export class Mission {
     this.bossSpawned = false;
     this.bossDead = false;
     this.winT = 0;
-    if (id === 5 || id === 6) this._resetArenaSupply();
+    // Leaving the win stage (restart, checkpoint restore, stage jump) drops the
+    // extraction shield.  The demo may own its own invulnerability flag, so only
+    // clear the field when this mission is the one that set it.
+    if (id < 7 && this._winShield) {
+      this._winShield = false;
+      if (G.player) G.player.invulnerable = false;
+    }
+    if (id === 4 || id === 5 || id === 6) this._resetArenaSupply();
     else this._clearArenaSupply();
     const st = STAGES[id];
     this.objective = { text: st.text, x: st.x, y: G.level.groundY(st.x, st.z), z: st.z };
@@ -333,6 +346,7 @@ export class Mission {
           this.holdRemaining -= dt;
           this.progress = 75 - this.holdRemaining;
           this.updatePowerWaves(dt);
+          this._arenaSupplies(dt);
           if (this.holdRemaining <= 0) this.setStage(5);
         }
         break;
@@ -352,7 +366,7 @@ export class Mission {
       }
       case 7: {
         this.winT += dt;
-        if (this.winT > 6 && G.state !== 'won') {
+        if (this.winT > 3.5 && G.state !== 'won') {
           G.state = 'won';
           G.events.emit('win', {});
         }
@@ -421,15 +435,32 @@ export class Mission {
   updatePowerWaves(dt) {
     const G = this.G;
     this.powerWaveT -= dt;
-    if (this.powerWaveT <= 0) {
-      this.powerWaveT = 12;
-      const comp = [{ type: 'walker', n: 3 }, { type: 'walker', n: 2 }, { type: 'runner', n: 2 }, { type: 'stalker', n: 1 }];
-      G.director.spawnWave('power' + this.powerWaveN++, comp, ['checkpoint', 'plaza_s', 'plaza_e', 'plaza_w'], 6);
-      if (this.holdRemaining < 40 && !this.powerBrute) {
-        this.powerBrute = true;
-        G.director.spawnWave('power_brute', [{ type: 'brute', n: 1 }], ['plaza_n'], 1);
-      }
+    if (this.powerWaveT > 0) return;
+    this.powerWaveT = 12;
+    // The director already fields its own stage-4 plan; these defence waves are
+    // a top-up, never an addition.  The whole stage is capped at 8 living
+    // infected, otherwise the ammo economy is impossible to sustain.
+    const D = G.director;
+    const alive = (D && typeof D._countAlive === 'function') ? D._countAlive() : 0;
+    const room = Math.max(0, 8 - alive);
+    if (room < 2) return;
+    const full = [{ type: 'walker', n: 3 }, { type: 'walker', n: 2 }, { type: 'runner', n: 2 }, { type: 'stalker', n: 1 }];
+    let left = Math.min(8, room), comp = [];
+    for (let i = 0; i < full.length && left > 0; i++) {
+      const take = Math.min(full[i].n, left);
+      if (take > 0) { comp.push({ type: full[i].type, n: take }); left -= take; }
     }
+    if (comp.length) G.director.spawnWave('power' + this.powerWaveN++, comp, ['checkpoint', 'plaza_s', 'plaza_e', 'plaza_w'], 6);
+    if (this.holdRemaining < 40 && !this.powerBrute && room >= 4) {
+      this.powerBrute = true;
+      G.director.spawnWave('power_brute', [{ type: 'brute', n: 1 }], ['plaza_n'], 1);
+    }
+  }
+
+  // The caches are live in the boss arena and on the pad, and also at the
+  // checkpoint once the generator is running (the defence needs the ammo).
+  _supplyActive() {
+    return this.stage === 5 || this.stage === 6 || (this.stage === 4 && this.generatorOn);
   }
 
   _resetArenaSupply() {
@@ -449,6 +480,7 @@ export class Mission {
   _arenaSupplies(dt) {
     const G = this.G, pk = G.pickups;
     if (!pk || typeof pk.dropItem !== 'function') return;
+    if (!this._supplyActive()) { this._clearArenaSupply(); return; }
     for (let i = 0; i < this._supply.length; i++) {
       const s = this._supply[i];
       if (s.active) {
@@ -464,6 +496,7 @@ export class Mission {
       const y = G.level.groundY(s.x, s.z);
       s.item = pk.dropItem('medkit', s.x, y, s.z, 1);
       pk.dropItem('ammo_rifle', s.x + 1.2, y, s.z, 1);
+      pk.dropItem('ammo_shell', s.x - 1.2, y, s.z, 1);
       s.active = true;
       G.events.emit('message', { text: 'Supplies dropped at the arena edge', sub: '', time: 2.5 });
     }
@@ -486,6 +519,14 @@ export class Mission {
 
   boardHeli() {
     if (this.stage !== 6) return;
+    // The extraction is a cutscene: nothing may kill the player after he is
+    // aboard, or the run ends 'dead' instead of 'won'.
+    const p = this.G.player;
+    if (p) {
+      p.invulnerable = true;
+      p.hp = Math.max(p.hp, 1);
+    }
+    this._winShield = true;
     this.setStage(7);
   }
 
@@ -613,6 +654,10 @@ export class Mission {
     if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
     this.pendingRespawn = false;
     this.deathT = 0;
+    if (this._winShield) {
+      this._winShield = false;
+      if (G.player) G.player.invulnerable = false;
+    }
     this.bossDead = false;
     this.bossSpawned = false;
     this.generatorOn = false;

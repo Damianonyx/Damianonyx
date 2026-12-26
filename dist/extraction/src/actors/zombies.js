@@ -69,10 +69,10 @@ export const TYPES = {
     id: 'brute',
     models: ['brute'],
     tints: [0xd8ccbe, 0xccc4b8],
-    hp: 900, speed: [1.9, 1.9], damage: 26, reach: 2.1, stop: 1.9,
+    hp: 480, speed: [1.9, 1.9], damage: 26, reach: 2.1, stop: 1.9,
     turn: 1.6, scale: 1.35, sight: 24, fov: 120 * Math.PI / 180,
     attackWind: 0.6, attackLunge: 0.25, attackRec: 0.7, attackCd: 2.2, lungeSpeed: 2.0,
-    crawlSpeed: 0, legBreak: false, mass: 4.0, staggerThreshold: 250,
+    crawlSpeed: 0, legBreak: false, mass: 4.0, staggerThreshold: 160,
   },
   spitter: {
     id: 'spitter',

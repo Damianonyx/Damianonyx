@@ -234,6 +234,16 @@ export class Menus {
         else if (self._current === 'pause') { e.preventDefault(); self._action('resume'); }
       }
     });
+    // The touch layer owns the device switch; a tap on a menu button is a
+    // deliberate mouse-like action, so the controls must be hidden.
+    this.root.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse') self._noteMouse();
+    }, { capture: true, passive: true });
+    /* A tap on a menu button is a deliberate mouse-like action on a hybrid
+       device too: the touch controls must be hidden for it. */
+    this.root.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'touch') self._noteTouch();
+    }, { capture: true, passive: true });
     const bind = (el) => { if (el) el.addEventListener('input', function () { self._readSettings(); }); };
     bind(this.el.quality); bind(this.el.res); bind(this.el.sens); bind(this.el.invert); bind(this.el.vol);
   }
@@ -255,6 +265,20 @@ export class Menus {
   _hook(name) { const f = this.hooks[name]; if (typeof f === 'function') { try { f(); } catch (e) {} } }
   _return() { const p = this._prev || 'title'; this._prev = null; this.show(p); }
 
+  _noteMouse() {
+    const G = this.G;
+    if (G && G.touch && typeof G.touch._deactivateTouch === 'function') {
+      try { G.touch._deactivateTouch(); } catch (e) {}
+    }
+  }
+
+  _noteTouch() {
+    const G = this.G;
+    if (G && G.touch && typeof G.touch._activateTouch === 'function') {
+      try { G.touch._activateTouch(); } catch (e) {}
+    }
+  }
+
   show(name) {
     const keys = Object.keys(this.screens);
     for (let i = 0; i < keys.length; i++) {
@@ -271,6 +295,12 @@ export class Menus {
         const btn = el.querySelector('button');
         if (btn) setTimeout(function () { try { btn.focus({ preventScroll: true }); } catch (e) { btn.focus(); } }, 0);
       }
+    }
+    // A menu on screen means the touch controls must not be: sync immediately
+    // so a paused / dead / won screen never keeps a finger-sized overlay.
+    const G = this.G;
+    if (G && G.touch && typeof G.touch.sync === 'function') {
+      try { G.touch.sync(); } catch (e) {}
     }
   }
 

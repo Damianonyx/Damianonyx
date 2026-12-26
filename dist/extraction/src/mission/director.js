@@ -23,6 +23,9 @@ const BOSS_ADD_MAX = 2;
 const BOSS_ADD_FIRST = 8;      // s after the intro ends
 const BOSS_ADD_RESPAWN = 9;    // s after an add dies
 const BOSS_ADD_MIN_DIST = 18;  // m from the player
+// Entering the arena: the two nearest infected are kept as the opening adds,
+// everything else that is not already on top of the player is removed.
+const BOSS_KEEP_NEAR = 9;
 
 // Stage changes are a hard reset of the field: everything farther than this
 // from the player is culled so a stage's alive cap counts what is actually
@@ -73,7 +76,7 @@ const STAGE_PLAN = [
     [['walker', 4], ['spitter', 1], ['runner', 2]],
     [['walker', 3], ['spitter', 1], ['brute', 1]],
   ] },
-  { alive: 11, total: 36, gap: [10, 14], waves: [
+  { alive: 8, total: 22, gap: [10, 14], waves: [
     [['walker', 5]],
     [['walker', 4], ['stalker', 1]],
     [['walker', 4], ['stalker', 1], ['spitter', 1]],
@@ -83,7 +86,7 @@ const STAGE_PLAN = [
     [['walker', 4], ['stalker', 1], ['spitter', 2]],
   ] },
   null, // stage 5: boss arena, handled by _updateBossAdds()
-  { alive: 12, total: Infinity, gap: [10, 14], slow: 0.75, waves: [
+  { alive: 7, total: Infinity, gap: [10, 14], slow: 0.75, waves: [
     [['walker', 5]],
     [['walker', 4], ['runner', 1]],
     [['walker', 4], ['spitter', 1], ['stalker', 1]],
@@ -165,6 +168,43 @@ export class Director {
       this.bossIntro = true;
       this.bossAddT = 0;
       this.bossAdds.length = 0;
+      this._trimForBoss();
+    }
+  }
+
+  // The previous stage can leave a dozen infected standing next to the player;
+  // they would eat the whole boss add budget and never be removed.  Keep the
+  // two nearest (they become the opening adds) and drop everything else that
+  // is not already within BOSS_KEEP_NEAR of the player.
+  _trimForBoss() {
+    const G = this.G, Z = G.zombies, p = G.player;
+    if (!Z || !Z.list || !Array.isArray(Z.list) || !p) return;
+    const near = [];
+    for (let i = 0; i < Z.list.length; i++) {
+      const z = Z.list[i];
+      if (!z || !z.pos || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      near.push({ z: z, d2: dx * dx + dz * dz });
+    }
+    near.sort((a, b) => a.d2 - b.d2);
+    const keep = new Set();
+    for (let i = 0; i < near.length && i < BOSS_ADD_MAX; i++) keep.add(near[i].z);
+    const r2 = BOSS_KEEP_NEAR * BOSS_KEEP_NEAR;
+    for (let i = Z.list.length - 1; i >= 0; i--) {
+      const z = Z.list[i];
+      if (!z || !z.pos) { Z.list.splice(i, 1); continue; }
+      if (keep.has(z)) continue;
+      const dx = z.pos.x - p.pos.x, dz = z.pos.z - p.pos.z;
+      if (dx * dx + dz * dz <= r2) continue;
+      if (z.rig && typeof Z._releaseRig === 'function') Z._releaseRig(z.rig);
+      else if (z.rig && typeof z.rig.dispose === 'function') z.rig.dispose();
+      Z.list.splice(i, 1);
+    }
+    // The survivors are the opening adds: they respawn on the add clock.
+    this.bossAdds.length = 0;
+    for (let i = 0; i < Z.list.length; i++) {
+      const z = Z.list[i];
+      if (z && z.pos && !z.dead && z.hp > 0 && z.state !== 'dead' && z.state !== 'dormant') this.bossAdds.push(z);
     }
   }
 
@@ -362,6 +402,9 @@ export class Director {
     const G = this.G, p = G.player;
     if (!p || !G.zombies) return;
     if (this.bossIntro) return;
+    // Hard ceiling: the arena never fields more than BOSS_ADD_MAX infected,
+    // including the ones carried over from the previous stage.
+    if (this._countAlive() >= BOSS_ADD_MAX) { this.bossAddT = Math.max(this.bossAddT, 1.0); return; }
     this.bossAddT -= dt;
     if (this.bossAddT > 0) return;
     if (this._countAlive() >= BOSS_ADD_MAX) { this.bossAddT = 1.0; return; }

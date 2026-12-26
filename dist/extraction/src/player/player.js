@@ -867,13 +867,30 @@ export class Player {
     else if (kind === 'pickup') _v3.y += 0.25;
     const dx = _v3.x - eye.x, dy = _v3.y - eye.y, dz = _v3.z - eye.z;
     const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const reach = Math.min(2.6, num(o.r, kind === 'civ' ? 2.3 : 2.1));
+    // o.reach (a number) replaces both the 2.6 m hard cap and o.r: big props
+    // such as the helicopter door need a reach their own collider would
+    // otherwise make unreachable.
+    const reach = o.reach !== undefined && typeof o.reach === 'number' && isFinite(o.reach)
+      ? Math.max(0, o.reach)
+      : Math.min(2.6, num(o.r, kind === 'civ' ? 2.3 : 2.1));
     if (d > reach) return Infinity;
     const hd = Math.hypot(dx, dz);
     const dot = hd > 1e-5 ? (dx * forward.x + dz * forward.z) / hd : 1;
     if (d > 1.05 && dot < 0.05) return Infinity;
-    if (d > 1.1 && this.G.physics && typeof this.G.physics.clear === 'function') {
-      if (!this.G.physics.clear(eye.x, eye.y, eye.z, _v3.x, _v3.y, _v3.z)) return Infinity;
+    if (d > 1.1 && o.noLos !== true && this.G.physics && typeof this.G.physics.clear === 'function') {
+      // Stop the visibility ray 0.45 m short of the target point for props and
+      // pickups: their own collider otherwise blocks the ray and the object can
+      // never be seen from the very spot it is meant to be used at.
+      let ex = _v3.x, ey = _v3.y, ez = _v3.z;
+      if (kind === 'prop' || kind === 'pickup') {
+        const sx = _v3.x - eye.x, sy = _v3.y - eye.y, sz = _v3.z - eye.z;
+        const sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        if (sl > 0.45) {
+          const k = (sl - 0.45) / sl;
+          ex = eye.x + sx * k; ey = eye.y + sy * k; ez = eye.z + sz * k;
+        }
+      }
+      if (!this.G.physics.clear(eye.x, eye.y, eye.z, ex, ey, ez)) return Infinity;
     }
     return d - num(o.priority, 0);
   }

@@ -87,9 +87,9 @@ function pustulesOn(part, c, rad, n, seed, bone, glowChance) {
     part.add(sphere(r).at(x, y, z), {
       k: 0.004,
       mat: glow ? 20 : 19,
-      color: glow ? [0.175, 0.470, 0.048] : [0.310, 0.280, 0.095],
+      color: glow ? [0.110, 0.260, 0.040] : [0.310, 0.280, 0.095],
       rough: glow ? 0.20 : 0.15,
-      emit: glow ? 0.7 + rng() * 0.5 : 0.08,
+      emit: glow ? (0.7 + rng() * 0.5) * 0.30 : 0.08,
       bone,
     });
   }
@@ -116,7 +116,7 @@ function splitSkin(part, c, r, bone, seed) {
     ]);
   }
   part.add(tube(ring, 0.004, 0.004),
-    { k: 0.004, mat: 20, color: [0.260, 0.790, 0.070], rough: 0.30, emit: 0.35, bone });
+    { k: 0.004, mat: 20, color: [0.110, 0.260, 0.040], rough: 0.30, emit: 0.105, bone });
   for (let i = 0; i < 3; i++) {
     const a = rng() * TAU;
     const p0 = [c[0] + Math.cos(a) * rx * 0.5, c[1] + Math.sin(a) * ry * 0.5, c[2] - rz * 0.3];
@@ -129,7 +129,7 @@ function splitSkin(part, c, r, bone, seed) {
     const x = c[0] + (rng() - 0.5) * rx * 1.2;
     const y0 = c[1] - ry * 0.6;
     part.groove(capsule([x, y0, c[2] + 0.002], [x + (rng() - 0.5) * 0.01, y0 - 0.05 - rng() * 0.05, c[2] + 0.002], 0.003),
-      { width: 0.005, depth: 0.003, k: 0.003, mat: 20, color: [0.210, 0.690, 0.065], rough: 0.25, emit: 0.25, bone });
+      { width: 0.005, depth: 0.003, k: 0.003, mat: 20, color: [0.110, 0.260, 0.040], rough: 0.25, emit: 0.075, bone });
   }
 }
 
@@ -188,7 +188,7 @@ function acidStain() {
     if (n > 0.62) {
       const t = clamp((n - 0.62) * 1.8, 0, 1) * 0.40;
       let r = v.r, g = v.g, b = v.b;
-      r = lerp(r, 0.170, t); g = lerp(g, 0.300, t); b = lerp(b, 0.032, t);
+      r = lerp(r, 0.110, t); g = lerp(g, 0.260, t); b = lerp(b, 0.040, t);
       v.r = clamp(r, 0, 1); v.g = clamp(g, 0, 1); v.b = clamp(b, 0, 1);
       if (v.rough !== undefined) v.rough = clamp(v.rough - t * 0.15, 0.04, 1);
     }
@@ -241,7 +241,7 @@ export function build() {
   const skinHi = C(0.51, 0.48, 0.38);
   const veinCol = C(0.34, 0.25, 0.31);
   const sacCol = C(0.55, 0.58, 0.30);
-  const sacCore = C(0.46, 0.72, 0.24);
+  const sacCore = C(0.110, 0.260, 0.040);
   const pustCol = C(0.60, 0.57, 0.33);
   const gownCol = C(0.62, 0.72, 0.72);
   const gownDk = C(0.52, 0.62, 0.62);
@@ -312,7 +312,7 @@ export function build() {
   ];
   const sacUnion = unionShape(sacLobes, 0.020);
   torso.add(sacUnion,
-    { k: 0.020, mat: 19, color: sacCol, rough: 0.14, emit: 0.18, bone: 'neck' });
+    { k: 0.020, mat: 19, color: sacCol, rough: 0.14, emit: 0.054, bone: 'neck' });
 
   // emissive cores poking through the translucent membrane
   const sacCores = [
@@ -323,7 +323,7 @@ export function build() {
     sphere(0.008 * hs).at(...L(-0.058, -0.020, 0.104)),
   ];
   torso.add(unionShape(sacCores, 0.004),
-    { k: 0.006, mat: 20, color: sacCore, rough: 0.20, emit: 0.90, bone: 'neck' });
+    { k: 0.006, mat: 20, color: sacCore, rough: 0.20, emit: 0.270, bone: 'neck' });
 
   // veins crawling over the sac
   const sacVeins = [
