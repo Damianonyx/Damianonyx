@@ -994,7 +994,12 @@ function handleEvent(e) {
   // events. In demo mode a 'finish' event only shows the "WINNER!" message;
   // the results panel is opened explicitly by showDemoResults().
   if (hud) hud.event(e);
-  if (audio) audio.event(e);
+  // Shift/boost events are emitted for all five cars; only the player's may
+  // reach the audio engine, otherwise opponents duck the player's engine at
+  // full volume. Every other event type is passed on unchanged.
+  if (audio && (e.type !== 'shift' && e.type !== 'boost' || e.car === undefined || e.car === (race && race.player))) {
+    audio.event(e);
+  }
   switch (e.type) {
     case 'hit': {
       const p = race ? race.player : null;

@@ -709,29 +709,20 @@ export class DemoDirector {
       const brakeSkid = brk > 0.6 ? (brk - 0.6) * 0.8 : 0;
       skid[i] = clamp(Math.abs(be) * 2.6 + launch * 0.9 + brakeSkid, 0, 1);
 
-      // Gearbox (7 speeds, 97% upshift, 55% hysteresis, rpm dip on shift).
+      // Gearbox (7 speeds, 97% upshift, 80% downshift, one shift per sample).
       const uAbs = Math.abs(u);
       let gg = g;
-      let shifted = false;
-      if (gg < GEAR_N) {
-        const lo = gg === 1 ? 0 : GEAR_TOP[gg - 2];
-        const hi = GEAR_TOP[gg - 1];
-        if ((uAbs - lo) / (hi - lo) > 0.97) { gg++; shifted = true; }
-      }
-      if (!shifted && gg > 1) {
-        const lo = GEAR_TOP[gg - 2];
-        const hi = GEAR_TOP[gg - 1];
-        if ((uAbs - lo) / (hi - lo) < 0.55) gg--;
+      if (gg < GEAR_N && uAbs > 0.97 * GEAR_TOP[gg - 1]) {
+        gg++;
+      } else if (gg > 1 && uAbs < 0.80 * GEAR_TOP[gg - 2]) {
+        gg--;
       }
       g = gg;
       gear[i] = g;
-      const lo = g === 1 ? 0 : GEAR_TOP[g - 2];
-      const hi = GEAR_TOP[g - 1];
-      const frac = clamp((uAbs - lo) / (hi - lo), 0, 1);
+      const ratio = clamp(uAbs / GEAR_TOP[g - 1], 0, 1);
       const moving = clamp(uAbs / 3, 0, 1);
-      const rpmT = lerp(900, 8500 * (0.45 + 0.55 * frac), moving);
+      const rpmT = lerp(900, 8500 * Math.max(0.30, ratio), moving);
       rp = damp(rp, rpmT, 18, dt);
-      if (i > 0 && gear[i] !== gear[i - 1]) rp *= 0.8;
       rpm[i] = rp;
 
       // Body attitude: critically damped springs, physics constants.

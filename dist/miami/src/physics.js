@@ -14,6 +14,7 @@ const CIRCLE_R = 1.02;
 const CIRCLE_OFF = 1.2;
 const GRAVITY = 9.81;
 const WALL_REST = 0.22;
+const DRIVE = 0.78;
 
 // Reused track sample (TRACK.at writes into it).
 const _at = { x: 0, z: 0, tx: 0, tz: 0, rx: 0, rz: 0, h: 0, k: 0, line: 0, vmax: 0 };
@@ -225,8 +226,8 @@ export function stepCar(car, input, dt, env) {
   car.slipstream = damp(car.slipstream, slipT, 3.5, dt);
 
   // ---- longitudinal forces ------------------------------------------
-  let aE = Math.min(11.5, 620 * spec.power / (Math.max(u, 0) + 1)) * thr;
-  if (car.shiftT > 0) aE *= 0.65;
+  let aE = Math.min(11.5, 620 * spec.power / (Math.max(u, 0) + 1)) * thr * DRIVE;
+  if (car.shiftT > 0) aE *= 0.6;
   car.boosting = nit && car.nitro > 0.02 && u > 8;
   if (car.boosting) aE += 8.5;
 
@@ -290,27 +291,23 @@ export function stepCar(car, input, dt, env) {
 
   // ---- gearbox -------------------------------------------------------
   const uAbs = Math.abs(u);
-  let g = car.gear - 1;
-  if (g < 0) g = 0; else if (g >= GEAR_N) g = GEAR_N - 1;
-  let lo = g === 0 ? 0 : GEAR_TOP[g - 1];
-  let hi = GEAR_TOP[g];
-  let frac = (uAbs - lo) / (hi - lo);
-  if (frac > 0.97 && car.gear < GEAR_N) {
-    car.gear++;
-    car.shiftT = 0.09;
-    g++;
-  } else if (frac < 0.55 && car.gear > 1) {
-    car.gear--;
-    car.shiftT = 0.09;
-    g--;
+  let g = car.gear;
+  if (g < 1) g = 1; else if (g > GEAR_N) g = GEAR_N;
+  // One shift per step, and never while the shift cut is still active.
+  if (car.shiftT <= 0) {
+    if (g < GEAR_N && uAbs > 0.97 * GEAR_TOP[g - 1]) {
+      car.gear = ++g;
+      car.shiftT = 0.12;
+    } else if (g > 1 && uAbs < 0.80 * GEAR_TOP[g - 2]) {
+      car.gear = --g;
+      car.shiftT = 0.12;
+    }
   }
-  lo = g === 0 ? 0 : GEAR_TOP[g - 1];
-  hi = GEAR_TOP[g];
-  frac = clamp((uAbs - lo) / (hi - lo), 0, 1);
+  const ratio = clamp(uAbs / GEAR_TOP[g - 1], 0, 1);
   const moving = clamp(uAbs / 3, 0, 1);
   const flare = thr * (1 - clamp(uAbs / 10, 0, 1)) * 2200;
   const idleRpm = IDLE_RPM + flare + (car.boosting ? 700 : 0);
-  const rpmTarget = lerp(idleRpm, REDLINE * (0.45 + 0.55 * frac), moving);
+  const rpmTarget = lerp(idleRpm, REDLINE * Math.max(0.30, ratio), moving);
   car.rpm = clamp(damp(car.rpm, rpmTarget, 18, dt), IDLE_RPM, MAX_RPM);
 
   // ---- body attitude -------------------------------------------------
