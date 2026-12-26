@@ -87,6 +87,8 @@ What is staged, so nobody has to guess:
 - **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
   crouching, firing, aiming, reloading, switching weapons, grenade, melee,
   flashlight, pause menu.
+- **Dying and retrying**: the retry screen appears and the checkpoint restores a
+  living player with full health.
 - **Touch** in an emulated phone (844 x 390): stick, looking around, buttons,
   weapon switching, pause. Not on a physical phone.
 - **Not tested:** the frame rate on a real graphics card. The machine used for
