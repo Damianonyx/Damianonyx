@@ -51,7 +51,7 @@ const PROGRESS_INTERVAL_MS = 15000; // print loading progress every 15 s
 function parseArgs(argv) {
   const args = {
     out: 'dist/extraction/last-extraction-demo.mp4',
-    workers: 2,
+    workers: Math.max(1, Math.min(4, os.cpus().length)),
     width: 1920,
     height: 1080,
     from: 0,
@@ -148,6 +148,10 @@ function chromiumArgs() {
   if (process.getuid && process.getuid() === 0) args.push('--no-sandbox');
   args.push('--disable-dev-shm-usage');
   return args;
+}
+
+async function launchBrowser(pw) {
+  return pw.chromium.launch({ headless: true, args: chromiumArgs() });
 }
 
 async function loadPlaywright() {
@@ -275,7 +279,12 @@ async function setupPage(page, gameUrl) {
     if (window.LX && !window.LX.demo) await window.LX.startDemo();
     window.__lxCaptureFrame = async (frameIndex, W, H, doStep) => {
       const LX = window.LX;
+      // The WebGL drawing buffer is cleared after compositing, so a
+      // render() from a previous evaluate() is gone by the time we
+      // drawImage() here. Always render in the same synchronous task,
+      // immediately before drawImage().
       if (doStep) { LX.step(1 / 60, 2); LX.render(); }
+      else { LX.render(); }
       const canvas = document.createElement('canvas');
       canvas.width = W; canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -306,11 +315,14 @@ function buildJobs(segments, args) {
     const chunkEnd = Math.min(endFrame, segEndFrame);
     while (chunkStart < chunkEnd) {
       const chunkEndFrame = Math.min(chunkStart + 60, chunkEnd);
+      const frames = [];
+      for (let f = chunkStart; f < chunkEndFrame; f++) frames.push(f);
       jobs.push({
         segIndex: i,
         segStart: seg.start,
         firstFrame: chunkStart,
         frameCount: chunkEndFrame - chunkStart,
+        frames,
       });
       chunkStart = chunkEndFrame;
     }
@@ -358,61 +370,119 @@ async function processChunk(page, job, framesDir, args) {
   }
 }
 
-async function worker(id, browser, gameUrl, framesDir, args, jobs, state, totalFrames) {
-  const context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
-  let page = await context.newPage();
-  await setupPage(page, gameUrl);
-  while (true) {
-    const jobIndex = state.nextJob++;
-    if (jobIndex >= jobs.length) break;
-    const job = jobs[jobIndex];
-    let retries = 0;
-    while (retries < 3) {
-      try {
-        await processChunk(page, job, framesDir, args);
-        break;
-      } catch (err) {
-        retries++;
-        console.error(`[worker ${id}] chunk ${jobIndex} failed (attempt ${retries}/3): ${err.message}`);
-        if (retries >= 3) throw err;
-        try { await page.close(); } catch (e) { /* ignore */ }
-        page = await context.newPage();
-        await setupPage(page, gameUrl);
-      }
-    }
-    state.framesDone += job.frameCount;
-    const now = Date.now();
-    const elapsed = (now - state.startTime) / 1000;
-    const spf = elapsed / Math.max(1, state.framesDone);
-    const eta = (totalFrames - state.framesDone) * spf;
-    // Print seconds per frame and estimated remaining time every 10 frames.
-    if (state.framesDone % 10 === 0 || state.framesDone === totalFrames) {
-      console.log(`[worker ${id}] ${state.framesDone}/${totalFrames} frames (${((state.framesDone / totalFrames) * 100).toFixed(1)}%), ${spf.toFixed(3)} s/frame, ETA ${formatTime(eta)}`);
-    }
-  }
-  await context.close();
-}
-
-async function runVideo(browser, gameUrl, framesDir, args) {
-  const context = await browser.newContext({ viewport: { width: args.width, height: args.height } });
+async function openWorkerPage(browser, gameUrl) {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
   const page = await context.newPage();
   await setupPage(page, gameUrl);
-  const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
-  await context.close();
+  return { context, page };
+}
 
-  const jobs = buildJobs(segments, args);
-  const totalFrames = jobs.reduce((s, j) => s + j.frameCount, 0);
-  if (totalFrames === 0) {
-    console.log('No video frames to record.');
-    return;
+async function worker(id, pw, gameUrl, framesDir, args, state) {
+  // Each worker gets its own chromium process: the software renderer
+  // uses exactly one CPU core per browser, so sharing one browser
+  // across workers gives no parallelism.
+  let browser = await launchBrowser(pw);
+  try {
+    let context = null;
+    let page = null;
+    try {
+      ({ context, page } = await openWorkerPage(browser, gameUrl));
+    } catch (err) {
+      try { await browser.close(); } catch (e) { /* ignore */ }
+      browser = await launchBrowser(pw);
+      ({ context, page } = await openWorkerPage(browser, gameUrl));
+    }
+    // Only the first worker reads the segments (no extra page just for
+    // them) and builds the deterministic job list; the others wait for
+    // state.ready before touching state.jobs.
+    if (id === 0) {
+      try {
+        const segments = await page.evaluate(() => window.LX.demo.SEGMENTS);
+        state.jobs = buildJobs(segments, args);
+        state.total = state.jobs.reduce((s, j) => s + j.frameCount, 0);
+        state.startTime = Date.now();
+        console.log(`Recording ${state.total} video frames in ${state.jobs.length} chunks using ${args.workers} worker(s)...`);
+        state.readyResolve();
+      } catch (err) {
+        state.readyReject(err);
+        throw err;
+      }
+    } else {
+      await state.ready;
+    }
+    while (true) {
+      const jobIndex = state.nextJob++;
+      if (jobIndex >= state.jobs.length) break;
+      const job = state.jobs[jobIndex];
+      // --resume: skip chunks whose frames all exist without stepping
+      // through them in the browser. buildJobs has no frames array, so
+      // the frame range is derived from firstFrame + frameCount.
+      let allExist = true;
+      for (let f = job.firstFrame; f < job.firstFrame + job.frameCount; f++) {
+        if (!frameExists(framesDir, f)) { allExist = false; break; }
+      }
+      if (args.resume && allExist) {
+        state.framesDone += job.frameCount;
+        printProgress(id, state);
+        continue;
+      }
+      let retries = 0;
+      while (retries < 3) {
+        try {
+          await processChunk(page, job, framesDir, args);
+          break;
+        } catch (err) {
+          retries++;
+          console.error(`[worker ${id}] chunk ${jobIndex} failed (attempt ${retries}/3): ${err.message}`);
+          if (retries >= 3) throw err;
+          // The renderer may be in a bad state after a failed chunk:
+          // close and relaunch the whole browser, not just the page.
+          try { await context.close(); } catch (e) { /* ignore */ }
+          try { await browser.close(); } catch (e) { /* ignore */ }
+          browser = await launchBrowser(pw);
+          ({ context, page } = await openWorkerPage(browser, gameUrl));
+        }
+      }
+      state.framesDone += job.frameCount;
+      // Print progress after every finished chunk.
+      printProgress(id, state);
+    }
+    await context.close();
+  } finally {
+    try { await browser.close(); } catch (e) { /* ignore */ }
   }
-  console.log(`Recording ${totalFrames} video frames in ${jobs.length} chunks using ${args.workers} worker(s)...`);
-  const state = { nextJob: 0, framesDone: 0, lastProgress: Date.now(), startTime: Date.now() };
-  const workers = [];
-  for (let i = 0; i < args.workers; i++) {
-    workers.push(worker(i, browser, gameUrl, framesDir, args, jobs, state, totalFrames));
-  }
-  await Promise.all(workers);
+}
+
+function printProgress(id, state) {
+  const now = Date.now();
+  const elapsed = (now - state.startTime) / 1000;
+  const spf = elapsed / Math.max(1, state.framesDone);
+  const eta = (state.total - state.framesDone) * spf;
+  console.log(`[worker ${id}] ${state.framesDone}/${state.total} frames (${((state.framesDone / state.total) * 100).toFixed(1)}%), ${spf.toFixed(3)} s/frame, ETA ${formatTime(eta)}`);
+}
+
+async function runVideo(pw, gameUrl, framesDir, args) {
+  let readyResolve = null;
+  let readyReject = null;
+  const ready = new Promise((resolve, reject) => {
+    readyResolve = resolve;
+    readyReject = reject;
+  });
+  // All workers are started at once; only worker 0 builds state.jobs.
+  // Attach a catch handler so a rejection before any worker awaits
+  // ready never surfaces as an unhandled rejection.
+  ready.catch(() => {});
+  const state = {
+    jobs: null,
+    total: 0,
+    nextJob: 0,
+    framesDone: 0,
+    startTime: 0,
+    ready,
+    readyResolve,
+    readyReject,
+  };
+  await Promise.all(Array.from({ length: args.workers }, (_, i) => worker(i, pw, gameUrl, framesDir, args, state)));
   console.log('Video recording complete.');
 }
 
@@ -529,7 +599,10 @@ async function runStills(browser, gameUrl, framesDir, args) {
     if (skipSteps > 0) {
       await page.evaluate((n) => window.LX.step(1 / 60, n), skipSteps);
     }
-    await page.evaluate(() => { for (let k = 0; k < 4; k++) window.LX.render(); });
+    // Warm-up renders (shaders, textures, HUD caches) happen in their own
+    // evaluate(); the final render must happen in the same synchronous
+    // task as drawImage() or the drawing buffer is already cleared.
+    await page.evaluate(() => { for (let k = 0; k < 3; k++) window.LX.render(); });
 
     // Capture via the upload endpoint into framesDir, then move the file
     // into the stills directory. The upload filename is computed here in
@@ -542,6 +615,8 @@ async function runStills(browser, gameUrl, framesDir, args) {
     const renderStart = Date.now();
     await page.evaluate(async ([name, W, H]) => {
       const LX = window.LX;
+      // Render immediately before drawImage in the same synchronous task.
+      LX.render();
       const canvas = document.createElement('canvas');
       canvas.width = W; canvas.height = H;
       const ctx = canvas.getContext('2d');
@@ -684,19 +759,23 @@ async function main() {
   let browser = null;
   try {
     const pw = await loadPlaywright();
-    browser = await pw.chromium.launch({ headless: true, args: chromiumArgs() });
     if (args.stills) {
+      browser = await launchBrowser(pw);
       await runStills(browser, gameUrl, framesDir, args);
       console.log('Stills complete.');
       return;
     }
     let audioFile = null;
     if (!args.videoOnly) {
+      browser = await launchBrowser(pw);
       console.log('Recording audio...');
       audioFile = await runAudio(browser, gameUrl, framesDir, args);
+      try { await browser.close(); } catch (e) { /* ignore */ }
+      browser = null;
     }
     if (!args.audioOnly) {
-      await runVideo(browser, gameUrl, framesDir, args);
+      // runVideo launches one browser per worker; no shared browser here.
+      await runVideo(pw, gameUrl, framesDir, args);
     }
     await encode(audioFile, framesDir, args);
   } catch (err) {
