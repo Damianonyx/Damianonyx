@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Art of Sound</title>
+  <meta name="description" content="A 45-second retro-futuristic motion graphics film: vinyl, kinetic lettering, city light, instruments, chrome ribbons and rhythm.">
+  <link rel="canonical" href="https://damianonyx.dev/sound">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://damianonyx.dev/sound">
+  <meta property="og:title" content="The Art of Sound">
+  <meta property="og:description" content="A retro-futuristic kinetic typography film drawn in the browser, scored at 120 bpm.">
+  <meta property="og:image" content="https://damianonyx.dev/sound/assets/preview.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="The Art of Sound">
+  <meta name="twitter:description" content="Vinyl, kinetic lettering, city light, instruments, chrome ribbons and rhythm in one 45-second browser film.">
+  <meta name="twitter:image" content="https://damianonyx.dev/sound/assets/preview.jpg">
+  <meta name="theme-color" content="#0d0620">
+
+  <script>
+    if (location.pathname.endsWith('/sound')) {
+      location.replace(location.pathname + '/' + location.search + location.hash);
+    }
+  </script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/",
+        "gsap": "./vendor/index.js"
+      }
+    }
+  </script>
+
+  <style>
+    :root { color-scheme: dark; background: #0d0620; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d0620;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #f6ead2;
+      font-family: 'Space Grotesk', 'Grotesk', sans-serif;
+    }
+    .frame {
+      position: relative;
+      width: min(100vw, 177.7778vh);
+      height: min(100vh, 56.25vw);
+      line-height: 0;
+    }
+    #film {
+      display: block;
+      width: min(100vw, 177.7778vh);
+      height: min(100vh, 56.25vw);
+      background: #0d0620;
+      cursor: pointer;
+      outline: none;
+      touch-action: manipulation;
+    }
+    .poster {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: #0d0620;
+    }
+    .poster img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    body.still .poster { display: flex; }
+    body.still #film { visibility: hidden; }
+    body.still #hint { display: none; }
+    #hint {
+      position: fixed;
+      right: 18px;
+      bottom: 16px;
+      z-index: 4;
+      padding: 7px 10px;
+      border: 1px solid rgba(167, 139, 240, 0.35);
+      border-radius: 3px;
+      background: rgba(22, 10, 46, 0.72);
+      color: #f6ead2;
+      font-family: 'Space Grotesk', 'Grotesk', sans-serif;
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      line-height: 1;
+      pointer-events: none;
+      transition: opacity 350ms ease, visibility 350ms ease;
+    }
+    #hint.gone { opacity: 0; visibility: hidden; }
+    noscript {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #0d0620;
+    }
+    noscript img {
+      width: min(100vw, 177.7778vh);
+      height: min(100vh, 56.25vw);
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body>
+  <main class="frame" aria-label="The Art of Sound motion graphics film">
+    <canvas
+      id="film"
+      width="1920"
+      height="1080"
+      role="img"
+      tabindex="0"
+      aria-label="A retro-futuristic film about a spinning record, kinetic sound lettering, a night city, waveforms, instruments, chrome ribbons, headphones and rhythm."
+    ></canvas>
+    <div class="poster" aria-hidden="true">
+      <img src="assets/preview.jpg" alt="">
+    </div>
+  </main>
+
+  <div id="hint" aria-live="polite">Click for sound</div>
+  <noscript>
+    <img src="assets/preview.jpg" alt="The Art of Sound — a retro-futuristic kinetic typography film.">
+  </noscript>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
