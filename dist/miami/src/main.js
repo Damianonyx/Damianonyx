@@ -868,12 +868,23 @@ function cycleCamera() {
   if (mode === 'replay') replayAutoCam = false;
 }
 
+function syncMuteButton() {
+  const btn = document.getElementById('tool-mute');
+  if (!btn) return;
+  const muted = !settings.sound;
+  btn.classList.toggle('is-muted', muted);
+  const label = muted ? 'Unmute (M)' : 'Mute (M)';
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('title', label);
+}
+
 function toggleMute() {
   settings.sound = !settings.sound;
   if (audio) audio.setMuted(!settings.sound);
   const chk = document.getElementById('chk-sound');
   if (chk) chk.checked = settings.sound;
   saveSettings();
+  syncMuteButton();
 }
 
 function toggleFullscreen() {
@@ -1330,6 +1341,7 @@ function wireUI() {
       settings.sound = chkSound.checked;
       if (audio) audio.setMuted(!settings.sound);
       saveSettings();
+      syncMuteButton();
     });
   }
 
@@ -1447,6 +1459,7 @@ async function init() {
     setupPost();
     wireUI();
     loadSettings();
+    syncMuteButton();
     applyQualitySetting();
     layout();
 

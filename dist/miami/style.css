@@ -484,6 +484,9 @@ button, select, input { font-family: inherit; }
 }
 .tool svg { width: 60%; height: 60%; display: block; }
 .tool.active { color: var(--aqua); border-color: var(--aqua); }
+#tool-mute .ico-off { display: none; }
+#tool-mute.is-muted .ico-off { display: inline; }
+#tool-mute.is-muted .ico-on { display: none; }
 
 /* ---------------- body-mode driven visibility ---------------- */
 body.mode-menu #toolbar { display: none; }

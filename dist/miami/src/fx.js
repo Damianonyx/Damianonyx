@@ -52,7 +52,7 @@ void main() {
 	mvCenter.xy += p;
 	vec4 mvPosition = mvCenter;
 	gl_Position = projectionMatrix * mvPosition;
-	vWorldY = aOffset.y;
+	vWorldY = (inverse(viewMatrix) * mvPosition).y;
 	#include <fog_vertex>
 }
 `;
@@ -79,7 +79,8 @@ void main() {
 	vec3 col = mix(uShadeColor, uSunColor, lit);
 	float under = 1.0 - smoothstep(0.0, 0.5, vUv.y);
 	col = mix(col, uShadeColor * vec3(0.75, 0.85, 1.1), under * 0.5);
-	a *= smoothstep(0.0, 0.35, vWorldY);
+	a *= 1.15;
+	a *= smoothstep(0.02, 0.55, vWorldY);
 	a *= 0.85 + 0.15 * sin(vSeed * 13.0 + vUv.x * 9.0 + uTime * 0.7);
 	col *= vTint;
 	gl_FragColor = vec4(col, a);
@@ -970,7 +971,7 @@ export function createFx(ctx) {
 				const lz = -1.32;
 				const wx = car.x + lz * sinH + lx * cosH;
 				const wz = car.z + lz * cosH - lx * sinH;
-				const wy = 0.05;
+				const wy = 0.25;
 				const wi = ci * 2 + w;
 				const skid = car.skid;
 				const slip = car.slip || 0;

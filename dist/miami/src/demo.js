@@ -335,12 +335,15 @@ export class DemoDirector {
 
     // AZUL special window: keep |d_AZUL - d_player| >= 2.7 on the outer side.
     const dAzul = oppD[1];
+    const outerS = new Float64Array(N);
+    for (let i = 0; i < N; i++) outerS[i] = kTrack[i] >= 0 ? 1 : -1;
+    gaussSmooth(outerS, 14, N);
     for (let i = 0; i < N; i++) {
       const p = P[i];
       if (p < 1080 || p > 1360) continue;
       const w = segWeight(p, 1120, 1300, 40, 60);
       if (w <= 0) continue;
-      const outer = kTrack[i] >= 0 ? 1 : -1;
+      const outer = outerS[i];
       let az = dPlayer[i] + outer * 3.0;
       if (az > 7) { az = 7; dPlayer[i] = az - outer * 3.0; }
       else if (az < -7) { az = -7; dPlayer[i] = az - outer * 3.0; }
@@ -361,6 +364,8 @@ export class DemoDirector {
       const denom = 1 + kTrack[i] * dPlayer[i];
       hPath[i] = hTrack[i] - Math.atan2(dPrime, denom);
     }
+    // Unwrap headings in place so linear sampling never crosses the ±π seam.
+    for (let i = 1; i < N; i++) hPath[i] = hPath[i - 1] + wrapAngle(hPath[i] - hPath[i - 1]);
     for (let i = 0; i < N; i++) {
       const im = Math.max(0, i - 5), ip = Math.min(N - 1, i + 5);
       const span = ip - im;
@@ -455,6 +460,8 @@ export class DemoDirector {
         const denom = Qp * (1 + kT * d[i]);
         hP[i] = hT - Math.atan2(dPrime[i], denom);
       }
+      // Unwrap headings in place so linear sampling never crosses the ±π seam.
+      for (let i = 1; i < N; i++) hP[i] = hP[i - 1] + wrapAngle(hP[i] - hP[i - 1]);
       const kP = new Float64Array(N);
       for (let i = 0; i < N; i++) {
         const im = Math.max(0, i - 1), ip = Math.min(N - 1, i + 1);
@@ -815,7 +822,7 @@ export class DemoDirector {
       const s = TRACK.wrap(P);
       const idx = Math.floor(s / TRACK.step) % TRACK.n;
 
-      car.x = x; car.z = z; car.h = h;
+      car.x = x; car.z = z; car.h = wrapAngle(h);
       car.vx = vx; car.vz = vz;
       car.u = u; car.v = v; car.speed = V; car.slip = be;
       car.yawRate = this._sample(this.yawRate, P);
@@ -868,7 +875,7 @@ export class DemoDirector {
       const os = TRACK.wrap(prog);
       const oidx = Math.floor(os / TRACK.step) % TRACK.n;
 
-      c.x = ox; c.z = oz; c.h = oh;
+      c.x = ox; c.z = oz; c.h = wrapAngle(oh);
       c.vx = ovx; c.vz = ovz;
       c.u = ou; c.v = ov; c.speed = oV; c.slip = obe;
       c.yawRate = this._sample(der.yawRate, P);
