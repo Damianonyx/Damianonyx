@@ -112,7 +112,7 @@ export class Heli {
     }
     this.root.add(this.tail);
     // motion-blur discs
-    const discMat = new THREE.MeshBasicMaterial({ color: 0x9aa0a0, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+    const discMat = new THREE.MeshBasicMaterial({ color: 0x14181a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
     this.discMain = new THREE.Mesh(new THREE.CircleGeometry(5.2, 28), discMat);
     this.discMain.rotation.x = -Math.PI / 2;
     this.discMain.position.copy(this.rotor.position);
@@ -124,8 +124,21 @@ export class Heli {
     this.discTail.visible = false;
     this.root.add(this.discTail);
     // searchlight cone (additive, no SpotLight)
-    const coneMat = new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true, opacity: 0.10, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    this.cone = new THREE.Mesh(new THREE.ConeGeometry(4.5, 18, 20, 1, true), coneMat);
+    const coneMat = new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true, opacity: 0.045, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, vertexColors: true });
+    const coneGeo = new THREE.ConeGeometry(4.5, 18, 20, 1, true);
+    {
+      // Apex vertices (y > 0) stay full white, base vertices (y < 0) go black;
+      // with additive blending the black end fades the beam out instead of
+      // ending in a hard-edged triangle.
+      const pos = coneGeo.attributes.position;
+      const col = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const k = pos.getY(i) > 0 ? 1 : 0;
+        col[i * 3] = k; col[i * 3 + 1] = k; col[i * 3 + 2] = k;
+      }
+      coneGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
+    this.cone = new THREE.Mesh(coneGeo, coneMat);
     this.cone.position.set(0, -9, 2.5);
     this.cone.visible = false;
     this.root.add(this.cone);

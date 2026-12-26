@@ -317,8 +317,8 @@ class Paper {
     geo.computeVertexNormals();
     this.geo = geo;
     this.mat = new THREE.MeshStandardMaterial({
-      color: 0xc4bba8, roughness: 0.96, metalness: 0.0,
-      emissive: 0x14110c, emissiveIntensity: 1.0,
+      color: 0x7d7565, roughness: 0.96, metalness: 0.0,
+      emissive: 0x000000, emissiveIntensity: 0.0,
       side: THREE.DoubleSide
     });
     this.items = [];
@@ -342,7 +342,7 @@ class Paper {
     it.active = true;
     it.mesh.visible = true;
     const a = r.range(0, TAU);
-    const d = 6 + r.range(0, 22);
+    const d = 12 + r.range(0, 20);
     it.x = cam.x + Math.cos(a) * d;
     it.z = cam.z + Math.sin(a) * d;
     it.y = cam.y - 1.5 + r.range(0, 6);
@@ -392,25 +392,23 @@ class Paper {
       it.mesh.rotation.set(it.rx, it.ry, it.rz);
       const dx = it.x - cam.x, dy = it.y - cam.y, dz = it.z - cam.z;
       const d2 = dx * dx + dy * dy + dz * dz;
-      /* Never let a sheet fill the lens: inside 3 m it shrinks away and is
-         pushed off the camera, then recycled. Max sheet size stays 0.21x0.30. */
+      /* Never let a sheet fill the lens: full size only beyond 9 m, shrinking
+         to nothing at 4 m, and recycled once it gets that close. Inside the
+         6 m push radius it is also shoved off the camera. Max sheet size
+         stays 0.21x0.30. */
       const near = Math.sqrt(d2);
-      if (near < 3.0) {
-        const k = clamp((near - 0.9) / 2.1, 0, 1);
-        it.mesh.scale.setScalar(k);
-        if (near > 1e-3) {
-          const push = (3.0 - near) * 3.0 * dt;
-          it.vx += (dx / near) * push; it.vy += (dy / near) * push; it.vz += (dz / near) * push;
-        }
-      } else {
-        it.mesh.scale.setScalar(1);
+      const k = clamp((near - 4) / 5, 0, 1);
+      it.mesh.scale.setScalar(k);
+      if (near < 6.0 && near > 1e-3) {
+        const push = (6.0 - near) * 3.0 * dt;
+        it.vx += (dx / near) * push; it.vy += (dy / near) * push; it.vz += (dz / near) * push;
       }
       let gy = 0;
       if (ground) {
         gy = ground(it.x, it.z);
         if (gy !== gy || gy === Infinity || gy === -Infinity) gy = 0;
       }
-      if (near < 0.9 || dx * dx + dz * dz > 45 * 45 || it.y < gy + 0.05 || it.y > cam.y + 14) {
+      if (near < 4.0 || dx * dx + dz * dz > 45 * 45 || it.y < gy + 0.05 || it.y > cam.y + 14) {
         it.active = false;
         it.mesh.visible = false;
       }

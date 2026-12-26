@@ -557,6 +557,13 @@ export class SurfaceMaterials {
         `)
         .replace('#include <lights_fragment_end>', `
           #include <lights_fragment_end>
+          /* Soft-clamp the summed direct specular: a near point light (muzzle
+             flash, boss light) otherwise blows out to an unbounded orange blob
+             on the wet ground. 1/(1+S/0.35) rolls the peak off smoothly. */
+          {
+            float wxS = max(max(reflectedLight.directSpecular.r, reflectedLight.directSpecular.g), reflectedLight.directSpecular.b);
+            reflectedLight.directSpecular *= 1.0 / (1.0 + wxS / 0.35);
+          }
           if (wxMat == 0) {
             // SKIN — warm subsurface term
             reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.12, 0.04, 0.02) * (1.0 - wxAO);

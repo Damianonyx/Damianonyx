@@ -66,7 +66,7 @@ What is staged, so nobody has to guess:
 - The 45 seconds are cuts between points of the mission, not one continuous run.
 - Camera moves, the order of the scenes and where enemies stand at the start of
   a scene are directed (`src/demo/demo.js`).
-- To fit a whole fight into a few seconds, the boss enters the demo with 1,250
+- To fit a whole fight into a few seconds, the boss enters the demo with 700
   health instead of 6,500, and a few of the infected are weakened. In the game
   they are not.
 - The published video was drawn on a processor without a graphics card, frame by

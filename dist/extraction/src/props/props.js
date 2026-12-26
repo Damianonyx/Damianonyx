@@ -1,6 +1,6 @@
 // props.js — LAST EXTRACTION
 // Interactive + destructible world: explosive barrels, crates, glass panes,
-// breakable barricades, vehicles (alarms / fire / explosion), hinged doors,
+// breakable barricades, vehicles (alarms / fire / explosion),
 // generator, ladders, light fittings, gun case, rigid debris, checkpoint state.
 
 import * as THREE from 'three';
@@ -146,7 +146,6 @@ export class Props {
     this.matGlassCracked = this.matGlass.clone();
     this.matGlassCracked.opacity = 0.42;
     this.matGlassCracked.color = new THREE.Color(0xcfe8f0);
-    this.matDoor = new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 0.8 });
     this.matFrame = new THREE.MeshStandardMaterial({ color: 0x2a2d31, roughness: 0.5, metalness: 0.6 });
     this.matBurnt = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.95 });
     this.fixtureGeo = new THREE.BoxGeometry(0.5, 0.12, 0.2);
@@ -211,13 +210,6 @@ export class Props {
     for (let i = 0; i < L.crates.length; i++) this._addCrate(L.crates[i]);
     for (let i = 0; i < L.panes.length; i++) this._addGlass(L.panes[i]);
     for (let i = 0; i < L.props.length; i++) this._addProp(L.props[i]);
-    for (let i = 0; i < L.walls.length; i++) {
-      const w = L.walls[i];
-      const ops = w.openings || [];
-      for (let j = 0; j < ops.length; j++) {
-        if (ops[j].kind === 'door' || ops[j].kind === 'double') this._addDoor(w, ops[j]);
-      }
-    }
     this._addGenerator();
     for (let i = 0; i < L.furniture.length; i++) {
       const f = L.furniture[i];
@@ -240,8 +232,7 @@ export class Props {
   }
 
   // The nav grid is baked once at boot from the live collider set, so it has
-  // to happen after every prop (and every nav flag) exists. Doors register
-  // with nav:false and are therefore skipped by NavGrid._markCollider.
+  // to happen after every prop (and every nav flag) exists.
   _buildNav() {
     const G = this.G;
     const nav = G.nav || (G.navgrid && G.navgrid.grid);
@@ -255,7 +246,7 @@ export class Props {
     }
   }
 
-  // Called by the game when a door leaf is destroyed / removed for good.
+  // Called by the game when the static geometry is rebuilt.
   rebuildNav() { this._buildNav(); }
 
   _addBarrel(b) {
@@ -507,47 +498,6 @@ export class Props {
     this._register(e);
   }
 
-  _addDoor(wall, op) {
-    const G = this.G;
-    const dx = wall.x1 - wall.x0, dz = wall.z1 - wall.z0;
-    const len = Math.hypot(dx, dz) || 1;
-    const ux = dx / len, uz = dz / len;
-    const a = op.a, b = op.b;
-    const width = b - a;
-    const y0 = op.y0, y1 = op.y1;
-    const height = y1 - y0;
-    const thick = wall.t || 0.3;
-    const hx = wall.x0 + ux * a;
-    const hz = wall.z0 + uz * a;
-    const cx = wall.x0 + ux * (a + b) * 0.5;
-    const cz = wall.z0 + uz * (a + b) * 0.5;
-    const yaw = Math.atan2(-uz, ux);
-
-    const geo = new THREE.BoxGeometry(width, height, thick);
-    geo.translate(width * 0.5, height * 0.5, 0);
-    const mesh = new THREE.Mesh(geo, this.matDoor);
-    mesh.position.set(hx, y0, hz);
-    mesh.rotation.y = yaw;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    if (G.scene) G.scene.add(mesh);
-
-    const e = {
-      id: this._newId(), kind: 'door', tag: 'door',
-      x: cx, y: y0, z: cz, yaw: yaw, hx: width * 0.5, hy: height * 0.5, hz: thick * 0.5,
-      h: height, hingeX: hx, hingeZ: hz, width: width, height: height, thick: thick,
-      nx: uz, nz: -ux,
-      angle: 0, angVel: 0, dead: false, colId: -1, colSpec: null, mesh: mesh,
-    };
-    // nav: false — a hinged door must never wall off a room in the nav grid.
-    // The grid is baked once at boot from the collider set, and doors swing
-    // open as actors approach, so marking it as an obstacle would permanently
-    // seal the storeroom / wards / pharmacy / hospital / supermarket.
-    e.colSpec = { x: cx, y: y0 + height * 0.5, z: cz, hx: width * 0.5, hy: height * 0.5, hz: thick * 0.5, yaw: yaw, mat: 'wood', tag: e.id, nav: false };
-    e.colId = G.physics.addBox(e.colSpec);
-    this._register(e);
-  }
-
   _addGenerator() {
     const G = this.G;
     const g = G.level.generator || { x: -9, z: -19.5 };
@@ -611,7 +561,6 @@ export class Props {
   update(dt) {
     this._updateBarrels(dt);
     this._updateVehicles(dt);
-    this._updateDoors(dt);
     this._updateGlass(dt);
     this._updateRigid(dt);
     this._updateGenerator(dt);
@@ -650,80 +599,6 @@ export class Props {
         }
       }
     }
-  }
-
-  _updateDoors(dt) {
-    const G = this.G, p = G.player;
-    for (let i = 0; i < this.ents.length; i++) {
-      const e = this.ents[i];
-      if (e.kind !== 'door' || e.dead) continue;
-      let near = false, side = 0;
-      const dx = p.pos.x - e.x, dz = p.pos.z - e.z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < 2.2 * 2.2 && Math.abs(p.pos.y - e.y) < 2.0) {
-        near = true;
-        side = Math.sign(dx * e.nx + dz * e.nz) || 1;
-      }
-      if (!near && G.zombies && G.zombies.list) {
-        for (let k = 0; k < G.zombies.list.length; k++) {
-          const z = G.zombies.list[k];
-          if (!z || z.state === 'dead' || !z.pos) continue;
-          const zx = z.pos.x - e.x, zz = z.pos.z - e.z;
-          if (zx * zx + zz * zz < 1.4 * 1.4) { near = true; side = Math.sign(zx * e.nx + zz * e.nz) || 1; break; }
-        }
-      }
-      if (near) {
-        e.angle = damp(e.angle, -side * 1.4, 5, dt);
-        e.angVel = 0;
-      } else {
-        e.angVel += (-6.0 * e.angle - 3.0 * e.angVel) * dt;
-        e.angle += e.angVel * dt;
-      }
-      e.angle = clamp(e.angle, -1.7, 1.7);
-      if (Math.abs(e.angle) < 0.01 && Math.abs(e.angVel) < 0.05) { e.angle = 0; e.angVel = 0; }
-      e.mesh.rotation.y = e.yaw + e.angle;
-      if (Math.abs(e.angle) > 0.6 && e.colId >= 0) { G.physics.remove(e.colId); e.colId = -1; }
-      else if (Math.abs(e.angle) <= 0.6 && e.colId < 0 && !this._doorBlocked(e)) { e.colId = G.physics.addBox(e.colSpec); }
-    }
-  }
-
-  // True when the player, a zombie or a civilian is standing in the door's
-  // swing / closing volume. The collider must stay removed in that case or
-  // the door would spawn inside a body and trap (or shove) the actor.
-  _doorBlocked(e) {
-    const G = this.G;
-    const p = G.player;
-    if (p && p.pos && p.mode !== 'dead' && this._doorNear(e, p.pos.x, p.pos.z, p.pos.y)) return true;
-    const zl = G.zombies && G.zombies.list;
-    if (zl) {
-      for (let k = 0; k < zl.length; k++) {
-        const z = zl[k];
-        if (!z || z.state === 'dead' || !z.pos) continue;
-        if (this._doorNear(e, z.pos.x, z.pos.z, z.pos.y)) return true;
-      }
-    }
-    const cl = G.civilians && (G.civilians.list || G.civilians.ents);
-    if (cl) {
-      for (let k = 0; k < cl.length; k++) {
-        const c = cl[k];
-        if (!c || c.dead || c.state === 'dead' || !c.pos) continue;
-        if (this._doorNear(e, c.pos.x, c.pos.z, c.pos.y)) return true;
-      }
-    }
-    return false;
-  }
-
-  _doorNear(e, x, z, y) {
-    if (y !== undefined && Math.abs(y - e.y) > 2.0) return false;
-    const dx = x - e.x, dz = z - e.z;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > 0.9 * 0.9) return false;
-    // distance to the door's centre line (the leaf plane), not just its origin
-    const tx = dx * e.nx + dz * e.nz;
-    const lx = dx - tx * e.nx, lz = dz - tx * e.nz;
-    const along2 = lx * lx + lz * lz;
-    const half = (e.hx || 0) + 0.45;
-    return along2 <= half * half;
   }
 
   _updateGlass(dt) {
@@ -1102,7 +977,7 @@ export class Props {
       const a = {
         id: e.id, kind: e.kind, hp: e.hp, dead: !!e.dead, exploded: !!e.exploded,
         cracked: !!e.cracked, shattered: !!e.shattered, on: !!e.on, opened: !!e.opened,
-        burnT: e.burnT || 0, alarmT: e.alarmT || 0, angle: e.angle || 0, angVel: e.angVel || 0,
+        burnT: e.burnT || 0, alarmT: e.alarmT || 0,
         x: e.x, y: e.y, z: e.z, yaw: e.yaw || 0,
         rigid: null,
       };
@@ -1129,7 +1004,7 @@ export class Props {
       if (!e) continue;
       e.hp = a.hp; e.dead = !!a.dead; e.exploded = !!a.exploded;
       e.cracked = !!a.cracked; e.shattered = !!a.shattered; e.on = !!a.on; e.opened = !!a.opened;
-      e.burnT = a.burnT || 0; e.alarmT = a.alarmT || 0; e.angle = a.angle || 0; e.angVel = a.angVel || 0;
+      e.burnT = a.burnT || 0; e.alarmT = a.alarmT || 0;
       e.x = a.x; e.y = a.y; e.z = a.z; e.yaw = a.yaw || 0;
       if (e.kind === 'glass') e.mesh.material = e.cracked ? this.matGlassCracked : this.matGlass;
       if (e.mesh) {
@@ -1137,10 +1012,8 @@ export class Props {
         if (!e.rigid) { e.mesh.position.set(e.x, e.y, e.z); e.mesh.rotation.set(0, e.yaw, 0); }
       }
       if (e.frame) e.frame.visible = !e.shattered;
-      if (e.kind === 'door') e.mesh.rotation.y = e.yaw + e.angle;
       if (e.colId >= 0 && (e.dead || e.shattered)) { G.physics.remove(e.colId); e.colId = -1; }
-      if (e.colId < 0 && !e.dead && !e.shattered && e.colSpec && e.kind !== 'door') e.colId = G.physics.addBox(e.colSpec);
-      if (e.kind === 'door' && e.colId < 0 && Math.abs(e.angle) <= 0.6 && e.colSpec) e.colId = G.physics.addBox(e.colSpec);
+      if (e.colId < 0 && !e.dead && !e.shattered && e.colSpec) e.colId = G.physics.addBox(e.colSpec);
       if (e.kind === 'light') {
         if (e.handle) e.handle.on = e.on && !e.dead;
         if (e.mat) e.mat.emissive.setHex(e.on && !e.dead ? (e.mat.emissive.getHex() || 0xffcc88) : 0x000000);

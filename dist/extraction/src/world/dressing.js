@@ -474,7 +474,7 @@ function buildPoliceTape (G, group, state) {
 }
 
 function buildNewspapers (G, group, state, rng) {
-    const mat = new THREE.MeshBasicMaterial({ color: 0xd8d4c8, side: THREE.DoubleSide });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x7d7565, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
     for (let i = 0; i < 8; i++) {
         const geo = new THREE.PlaneGeometry(0.3, 0.4, 1, 1);
         const mesh = new THREE.Mesh(geo, mat);
@@ -853,6 +853,7 @@ function updateDressing (G, state, dt, time) {
         pa.needsUpdate = true;
     }
     /* tumbling newspapers */
+    const camP = G.camera ? G.camera.position : null;
     for (let i = 0; i < state.papers.length; i++) {
         const p = state.papers[i];
         const t = time * p.speed + p.phase;
@@ -860,6 +861,18 @@ function updateDressing (G, state, dt, time) {
         p.mesh.position.z = p.base.z + Math.cos(t * 0.5) * 2.0 - (time * p.speed * 0.5 % 20);
         p.mesh.position.y = p.base.y + Math.abs(Math.sin(t * 1.3)) * 1.2;
         p.mesh.rotation.set(t * 1.7, t * 1.1, t * 0.9);
+        /* Same near-fade rule as the blown paper in weather.js: full size only
+           beyond 9 m, gone at 4 m, so a sheet never fills the lens. */
+        let k = 1;
+        if (camP) {
+            const dx = p.mesh.position.x - camP.x;
+            const dy = p.mesh.position.y - camP.y;
+            const dz = p.mesh.position.z - camP.z;
+            const near = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            k = Math.max(0, Math.min(1, (near - 4) / 5));
+        }
+        p.mesh.scale.setScalar(k);
+        p.mesh.visible = k > 0;
     }
 }
 

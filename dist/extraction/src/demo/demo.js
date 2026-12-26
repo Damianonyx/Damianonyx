@@ -861,7 +861,7 @@ export class Demo {
     if (!b || typeof b.start !== 'function') return;
     b.start();
     b.maxHp = 1800;
-    b.hp = 1250;
+    b.hp = 700;
     b.phase = 1;
     b.state = 'intro';
     b.stateT = 4.25; // landing (intro t=5.55) lands at segment t=1.30 => 33.8 s
@@ -1217,7 +1217,9 @@ export class Demo {
       this._cue('lightning1', t > 0.35, () => this._lightning('thunder1'));
       this._cue('lightning2', t > 3.0, () => this._lightning('thunder2'));
       this._cue('lightning3', t > 6.6, () => this._lightning('thunder1'));
-      this._cue('heli', t > 9.0, () => this._activateHeli());
+      // The helicopter only comes in once the boss is down (or at 11 s at the
+      // latest, so the extraction beat is never lost if the fight runs long).
+      this._cue('heli', (t > 9.0 && G.boss && (G.boss.hp <= 0 || G.boss.state === 'death')) || t > 11.0, () => this._activateHeli());
       if (this._cueFlags.heli && G.heli) G.heli.yaw = Math.sin(t * 0.7) * 0.55;
       const b = G.boss, p = G.player;
       if (b && b.active && p) {
@@ -1225,6 +1227,10 @@ export class Demo {
         if (t > 7.0 && b.hp > 0) this.bot.setWeapon(dist < 8 ? 'shotgun' : 'rifle');
         if (b.state === 'death' && !this._bossDeathAnnounced) {
           this._bossDeathAnnounced = true;
+          // Short, gentle slow motion on the kill so the collapse reads,
+          // then back to full speed for the end card.
+          G.timeScale = 0.45;
+          G._slowT = 0.9;
           if (G.hud) G.hud.banner('THE HARBINGER FALLS', '', 2.5);
         }
       }

@@ -141,6 +141,8 @@ export class Hud {
     this._flash = 0;
     this._stage = null;
     this._offs = [];
+    /* Boss-bar fade: 1 while the boss lives, 0 once it is dead. */
+    this._bossA = 1;
 
     /* objective fade tracking */
     this._objText = null;
@@ -248,6 +250,14 @@ export class Hud {
     if (this._banner) { this._banner.t += dt; if (this._banner.t >= this._banner.dur) this._banner = null; }
     if (this._sub) { this._sub.t += dt; if (this._sub.t >= this._sub.dur) this._sub = null; }
     if (this._flash > 0) this._flash = Math.max(0, this._flash - dt * 2.5);
+
+    /* Boss bar: hold at full alpha while the boss lives, then fade out over
+       0.6 s once it is dead (hp <= 0 or state 'death') so the empty bar does
+       not sit on screen for the rest of the shot. */
+    const b = G.boss;
+    const bDead = !!b && (b.hp <= 0 || b.state === 'death');
+    if (bDead) this._bossA = Math.max(0, this._bossA - dt / 0.6);
+    else this._bossA = 1;
 
     /* objective change -> restart fade timer */
     const m = G.mission, obj = m && m.objective;
@@ -816,31 +826,33 @@ export class Hud {
   _drawBoss(ctx) {
     const G = this.G, b = G.boss;
     if (!b || !b.active) return;
+    const ba = this._bossA;
+    if (ba === undefined || ba <= 0.002) return;
     const s = this.s, w = this.w, h = this.h;
     const bw = Math.min(420 * s, w * 0.6), bh = 3 * s;
     const x = w / 2 - bw / 2, y = h - h * 0.04 - 10 * s;
 
     /* name in letterspaced capitals */
-    this._text(ctx, 'THE HARBINGER', w / 2, y - 10 * s, { size: 12 * s, weight: 600, color: BONE, align: 'center', track: 4 * s, alpha: 0.9 });
+    this._text(ctx, 'THE HARBINGER', w / 2, y - 10 * s, { size: 12 * s, weight: 600, color: BONE, align: 'center', track: 4 * s, alpha: 0.9 * ba });
 
     /* thin red bar */
     const frac = clamp((b.hp != null ? b.hp : 1) / (b.maxHp || 1), 0, 1);
-    this._rect(ctx, x, y, bw, bh, 'rgba(232,228,220,0.12)', 1);
-    this._rect(ctx, x, y, bw * frac, bh, RED, 0.9);
+    this._rect(ctx, x, y, bw, bh, 'rgba(232,228,220,0.12)', ba);
+    this._rect(ctx, x, y, bw * frac, bh, RED, 0.9 * ba);
 
     /* two phase ticks */
     for (let i = 1; i <= 2; i++) {
       const nx = x + bw * i / 3;
-      this._line(ctx, nx, y - 2 * s, nx, y + bh + 2 * s, 'rgba(8,10,13,0.9)', 1.5 * s, 1);
+      this._line(ctx, nx, y - 2 * s, nx, y + bh + 2 * s, 'rgba(8,10,13,0.9)', 1.5 * s, ba);
     }
 
     /* phase pips */
     const phase = b.phase || 1;
     for (let i = 0; i < 3; i++) {
       const px = w / 2 + (i - 1) * 18 * s;
-      this._rect(ctx, px - 4 * s, y + bh + 6 * s, 8 * s, 2 * s, i < phase ? AMBER : 'rgba(232,228,220,0.15)', 1);
+      this._rect(ctx, px - 4 * s, y + bh + 6 * s, 8 * s, 2 * s, i < phase ? AMBER : 'rgba(232,228,220,0.15)', ba);
     }
-    this._text(ctx, 'PHASE ' + phase, w / 2, y + bh + 18 * s, { size: 9 * s, weight: 600, color: AMBER, align: 'center', track: 1.6 * s, alpha: 0.75 });
+    this._text(ctx, 'PHASE ' + phase, w / 2, y + bh + 18 * s, { size: 9 * s, weight: 600, color: AMBER, align: 'center', track: 1.6 * s, alpha: 0.75 * ba });
   }
 
   /* ---------------- carry ---------------- */
