@@ -472,13 +472,15 @@ export function build() {
     muscle(body, sh, ft, 0.105, [0.30, 0.058, 0.052], 'shin' + side);
     body.add(ellipsoid(0.12, 0.10, 0.10).at(sh[0], sh[1], sh[2] + 0.025), { mat: 16, color: BONE_DARK, rough: 0.34, k: 0.014, bone: 'shin' + side });
     const trouserBias = (x, y, z) => 0.006 * noise3(x * 20, y * 20, z * 20) - Math.max(0, 0.72 - y) * 0.035;
+    // NO bone: the trousers are part of the body field and auto-weight across
+    // the knee (thigh -> shin) instead of freezing to one bone.
     body.wrap(cone(th, sh, 0.178, 0.138), {
       of: upper, bias: trouserBias, thick: 0.009, off: 0.004, k: 0.008,
-      mat: 21, color: TROUSER, rough: 0.80, bone: 'thigh' + side,
+      mat: 21, color: TROUSER, rough: 0.80,
     });
     body.wrap(cone(sh, vlerp(sh, ft, 0.58), 0.135, 0.105), {
       of: lower, bias: trouserBias, thick: 0.008, off: 0.004, k: 0.008,
-      mat: 21, color: TROUSER, rough: 0.82, bone: 'shin' + side,
+      mat: 21, color: TROUSER, rough: 0.82,
     });
     // soot-stained reflective ankle band (torn)
     body.add(torus(0.112, 0.008).at(sgn * 0.225, 0.43, 0.0), { mat: 11, color: REFLECT, rough: 0.34, metal: 0.30, k: 0.004, bone: 'shin' + side });

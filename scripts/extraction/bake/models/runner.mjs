@@ -175,6 +175,10 @@ export function build(SculptClass = Sculpt, opts = {}) {
     body.add(sphere(r).at(0, y, z), { k: 0.006, mat: 0, color: C(0.42, 0.36, 0.31), rough: 0.6, bone: 'spine' });
     body.add(sphere(r * 0.55).at(0, y + 0.012 * S, z - 0.008 * S), { k: 0.004, mat: 16, color: C(0.66, 0.60, 0.47), rough: 0.45, bone: 'spine' });
   }
+  // Hide the body under the coverall: jacket sleeves to the elbow (forearms
+  // bare), full trousers.  The masks union.
+  H.coverBody(body, { skel, kind: 'jacket', sleeves: 0.5, build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, sex: 'm' });
+  H.coverBody(body, { skel, kind: 'trousers', legs: 1.0, build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, sex: 'm' });
   body.paint(H.paintSkin({ skel, zombie: 0, sex: 'm', skin: skinCol }));
   body.paint(infectedPaint(skel));
   body.paint(bloodPaint(0.95));
@@ -240,42 +244,43 @@ export function build(SculptClass = Sculpt, opts = {}) {
   handR.paint(grimePaint(0.7));
 
   /* ---------------- rust-red coverall / overalls ---------------- */
-  const suit = sc.part('coverall', { res: 0.0055, tris: 13000, bone: 'spine', weightSoft: 0.03 });
+  const suit = sc.part('coverall', { res: 0.0055, tris: 13000, weightSoft: 0.030 });
+  suit.clothKind = 'garment';
   const rust = C(0.52, 0.22, 0.12), rustDark = C(0.42, 0.17, 0.09), rustEdge = C(0.58, 0.27, 0.15);
-  // torso + short (rolled) sleeves to the elbow
+  // torso + short (rolled) sleeves to the elbow. NO bone: automatic weights.
   H.clothLayer(suit, {
     skel, kind: 'jacket', build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, color: rust, mat: 5, rough: 0.88,
-    thickness: 0.008, looseness: 0.010, sleeves: 0.5, seed: 5, bone: 'spine',
+    thickness: 0.008, looseness: 0.010, sleeves: 0.5, seed: 5,
   });
-  // full trousers (the coverall legs)
+  // full trousers (the coverall legs). NO bone: automatic weights.
   H.clothLayer(suit, {
     skel, kind: 'trousers', build: { muscle: 0.55, fat: 0.05, gaunt: 0.90 }, color: rust, mat: 5, rough: 0.88,
-    thickness: 0.006, looseness: 0.008, legs: 1.0, seed: 6, bone: 'hips',
+    thickness: 0.006, looseness: 0.008, legs: 1.0, seed: 6,
   });
-  // front zip (closed) + pull
+  // front zip (closed) + pull (rigid to the chest)
   suit.add(box(0.006 * S, 0.16 * S, 0.006 * S, 0.002).at(0, Ch[1] - 0.02 * S, Ch[2] + 0.140 * S),
     { k: 0.003, mat: 11, color: C(0.35, 0.35, 0.38), rough: 0.4, metal: 0.8, bone: 'chest' });
   suit.add(box(0.012 * S, 0.016 * S, 0.008 * S, 0.003).at(0, Ch[1] + 0.10 * S, Ch[2] + 0.144 * S),
     { k: 0.002, mat: 11, color: C(0.30, 0.30, 0.33), rough: 0.4, metal: 0.8, bone: 'chest' });
-  // collar
+  // collar (rigid to the neck)
   suit.add(strap([[-0.06 * S, Nk[1] - 0.01 * S, -0.02 * S], [0, Nk[1] - 0.005 * S, -0.05 * S],
     [0.06 * S, Nk[1] - 0.01 * S, -0.02 * S]], 0.018 * S, 0.007 * S, [0, 0, -1]),
     { k: 0.005, mat: 5, color: rustEdge, rough: 0.88, bone: 'neck' });
-  // belt + buckle
+  // belt + buckle (rigid to the hips)
   suit.add(torus(0.150 * S, 0.014 * S).stretch(1.08, 1, 0.82).at(0, Hp[1] + 0.04 * S, 0),
     { k: 0.006, mat: 8, color: C(0.12, 0.10, 0.08), rough: 0.6, bone: 'hips' });
   suit.add(box(0.035 * S, 0.028 * S, 0.012 * S, 0.004).at(0, Hp[1] + 0.04 * S, 0.140 * S),
     { k: 0.004, mat: 11, color: C(0.35, 0.33, 0.30), rough: 0.35, metal: 0.9, bone: 'hips' });
-  // chest pocket + bib seam
+  // chest pocket + bib seam (rigid to the chest)
   suit.add(box(0.070 * S, 0.060 * S, 0.010 * S, 0.004).at(0, Ch[1] + 0.02 * S, Ch[2] + 0.138 * S),
     { k: 0.005, mat: 5, color: rustDark, rough: 0.88, bone: 'chest' });
-  // rolled sleeve cuffs at the elbow (thick short tubes, not thin rings)
+  // rolled sleeve cuffs at the elbow (thick short tubes, not thin rings; follow the forearm)
   for (const side of ['L', 'R']) {
     const ua = skel['upperArm' + side].pos, fa = skel['forearm' + side].pos;
     const dir = vnorm(vsub(fa, ua));
     const c = vlerp(ua, fa, 0.92);
     suit.add(tube([vlerp(ua, fa, 0.80), vlerp(ua, fa, 1.02)], [0.064 * S, 0.062 * S], 0.006),
-      { k: 0.005, mat: 5, color: rustEdge, rough: 0.88, bone: 'forearm' + side });
+      { k: 0.005, mat: 5, color: rustEdge, rough: 0.88 });
   }
   // torn chest patches revealing skin
   const patch = (c, r, seed) => {

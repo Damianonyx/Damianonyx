@@ -21,6 +21,41 @@ const BUMP_STRENGTH = [
   0.00, 0.80,
 ];
 
+// Normalise a caller-supplied tint into a [r, g, b] array.
+// Accepts null, a hex number (0x8a7a66), a THREE.Color, [r, g, b] or {r, g, b}.
+// Hex numbers are converted with new THREE.Color(hex) (linear). The result is
+// normalised so the largest channel is 1 and then mixed 45 % with white: the
+// baked models already carry their own colours, so the tint may only shift the
+// hue, never darken. Anything non-finite falls back to [1, 1, 1].
+function toTint(t) {
+  let r = 1, g = 1, b = 1;
+  if (t !== null && t !== undefined) {
+    if (typeof t === 'number') {
+      if (Number.isFinite(t)) {
+        const c = new THREE.Color(t);
+        r = c.r; g = c.g; b = c.b;
+      }
+    } else if (typeof t === 'object') {
+      if (t.isColor) {
+        r = t.r; g = t.g; b = t.b;
+      } else if (Array.isArray(t) || t instanceof Float32Array) {
+        r = t[0]; g = t[1]; b = t[2];
+      } else {
+        r = t.r; g = t.g; b = t.b;
+      }
+    }
+  }
+  if (!Number.isFinite(r)) r = 1;
+  if (!Number.isFinite(g)) g = 1;
+  if (!Number.isFinite(b)) b = 1;
+  const mx = Math.max(r, g, b);
+  if (mx > 1e-6) { r /= mx; g /= mx; b /= mx; }
+  r = r + (1 - r) * 0.45;
+  g = g + (1 - g) * 0.45;
+  b = b + (1 - b) * 0.45;
+  return [r, g, b];
+}
+
 function normDetailSize(d) {
   const arr = new Float32Array(32);
   if (typeof d === 'number') { for (let i = 0; i < 32; i++) arr[i] = d; return arr; }
@@ -130,18 +165,46 @@ if (wxMat == 0) {
 `;
 
 export class SurfaceMaterials {
-  constructor(gfx, detailArray, DETAIL_SIZE) {
+  constructor(gfx, detailArray, DETAIL_SIZE, detailCount, detailRes) {
     this.gfx = gfx;
     this.S = getSharedUniforms(gfx);
+    /* detailArray may be a bare texture or the { texture, sizes, count }
+       bundle bakeDetail() returns. */
+    if (detailArray && !detailArray.isTexture && detailArray.texture) {
+      const bundle = detailArray;
+      if (DETAIL_SIZE === undefined || DETAIL_SIZE === null) DETAIL_SIZE = bundle.sizes || bundle.size;
+      if (detailCount === undefined) detailCount = bundle.count || bundle.layers;
+      detailArray = bundle.texture || bundle.albedo || null;
+    }
     this.detailArray = detailArray || null;
     this.detailSize = normDetailSize(DETAIL_SIZE);
+    /* number of character-material layers in the array (22 for bakeDetail) */
+    const n = (typeof detailCount === 'number' && detailCount > 0)
+      ? Math.min(32, Math.floor(detailCount))
+      : (this.detailSize.length || 22);
+    this.detailCount = n;
+    /* pixel resolution of the baked array: uDetailRes, used for the LOD and
+       the sub-pixel bump fade. */
+    this.detailRes = (typeof detailRes === 'number' && detailRes > 0) ? detailRes : 512;
     this._cache = new Map();
     this._all = [];
+    this._count = 0;
     this._bump = new Float32Array(32);
     for (let i = 0; i < 32; i++) this._bump[i] = BUMP_STRENGTH[i] !== undefined ? BUMP_STRENGTH[i] : 0.5;
   }
 
   _track(m) { this._all.push(m); return m; }
+
+  // Shared sky colour (linear) used for the character rim term. Resolved
+  // lazily so we work with whatever the scene/environment exposes.
+  _skyColor() {
+    const g = this.gfx;
+    if (!g) return null;
+    if (g.skyColor && g.skyColor.isColor) return g.skyColor;
+    const scene = g.scene || g.world || null;
+    if (scene && scene.background && scene.background.isColor) return scene.background;
+    return null;
+  }
 
   // ------------------------------------------------------- base ---------
   _makeBase(opts) {
@@ -151,12 +214,14 @@ export class SurfaceMaterials {
       vertexColors: true, side: THREE.FrontSide, envMapIntensity: 1.0,
     });
     mat.name = 'sx-base';
+    const isCharacter = !!opts.character;
+    if (isCharacter) mat.name = 'sx-character';
 
     const uniforms = {
       uDetail: { value: this.detailArray },
       uDetailSize: { value: this.detailSize },
-      uDetailRes: { value: 512.0 },
-      uDetailCount: { value: 32 },
+      uDetailRes: { value: this.detailRes },
+      uDetailCount: { value: this.detailCount },
       uBumpStrength: { value: this._bump },
       uBump: { value: 1.0 },
       uTime: S.uTime,
@@ -173,8 +238,16 @@ export class SurfaceMaterials {
       uWoundN: { value: 0 },
       uBloodSeed: { value: 0 },
       uCamo: { value: opts.camo === 'urban' ? 2 : (opts.camo === 'multicam' ? 1 : 0) },
+      uRimSky: { value: new THREE.Color(0.30, 0.36, 0.46) },
     };
-    if (opts.tint) uniforms.uTint.value.set(opts.tint[0], opts.tint[1], opts.tint[2]);
+    if (isCharacter) {
+      const sky = this._skyColor();
+      if (sky) uniforms.uRimSky.value.copy(sky);
+    }
+    if (opts.tint) {
+      const t = toTint(opts.tint);
+      uniforms.uTint.value.set(t[0], t[1], t[2]);
+    }
     mat.uniforms = uniforms;
 
     mat.onBeforeCompile = (shader) => {
@@ -257,6 +330,7 @@ export class SurfaceMaterials {
           uniform float uBloodSeed;
           uniform vec3 uSunView;
           uniform float uCamo;
+          uniform vec3 uRimSky;
           varying vec3 vBind;
           varying vec3 vBindN;
           varying vec4 vColS;
@@ -302,6 +376,10 @@ export class SurfaceMaterials {
 
           vec3 wxDetailAlb = wxD.rgb;
           float wxHeight = wxD.a;
+          /* Distance fade: as the detail footprint approaches a texel the
+             albedo relaxes towards its mean (0.5) exactly like the bump, so
+             far characters do not shimmer with skin pores / brick speckle. */
+          vec3 wxDetailAlbF = mix(vec3(0.5), wxDetailAlb, wxBumpFade);
 
           // dissolve (corpse cleanup)
           if (uDissolve > 0.0) {
@@ -309,11 +387,15 @@ export class SurfaceMaterials {
             if (wxDn < uDissolve) discard;
           }
 
-          vec3 wxAlb = wxToLinear(vColS.rgb) * (0.5 + wxDetailAlb);
+          /* 45 % influence: the baked vertex colours carry the look, the
+             detail array only adds grain — never a brick pattern. */
+          vec3 wxAlb = wxToLinear(vColS.rgb) * mix(vec3(1.0), 0.5 + wxDetailAlbF, 0.45);
           float wxRough = vSurfS.y;
           float wxMetal = vSurfS.z;
           float wxEmis = vSurfS.w;
-          float wxAO = vSurfS.x;
+          // soften the baked AO so shade never goes fully black (also repairs
+          // models baked with the old, harsher AO curve)
+          float wxAO = mix(0.35, 1.0, vSurfS.x);
 
           ${SURF_MAT_GLSL}
 
@@ -436,27 +518,49 @@ export class SurfaceMaterials {
           float wxIMul = interiorMul(vWPosS);
           reflectedLight.indirectDiffuse *= wxIMul;
           reflectedLight.indirectSpecular *= wxIMul;
+          #if defined(SURF_CHARACTER)
+            // readable silhouette in the shade: a faint sky-coloured rim,
+            // scaled by the same interior factor as the rest of the ambient
+            vec3 wxVd = normalize(vViewPosition);
+            float wxFres = 1.0 - clamp(dot(normal, wxVd), 0.0, 1.0);
+            reflectedLight.indirectDiffuse += diffuseColor.rgb * uRimSky * (0.25 * wxFres * wxFres) * wxIMul;
+          #endif
         `);
     };
-    mat.customProgramCacheKey = () => 'sx-base-v2';
+    mat.customProgramCacheKey = () => 'sx-base-v3_' + (isCharacter ? 'c' : 'n');
+    if (isCharacter) {
+      // one program per character instance: only per-character uniforms differ
+      mat.onBeforeCompile = ((prev) => (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#define STANDARD',
+          '#define STANDARD\n#define SURF_CHARACTER'
+        );
+        prev(shader);
+      })(mat.onBeforeCompile);
+    }
     return this._track(mat);
   }
 
   // ------------------------------------------------------- public -------
   get({ skinned = false, camo = null, tint = null } = {}) {
-    const key = `${skinned ? 's' : 'n'}_${camo || 'none'}_${tint ? tint.join(',') : 'none'}`;
+    const t = toTint(tint);
+    const key = `${skinned ? 's' : 'n'}_${camo || 'none'}_${t.join(',')}`;
     let m = this._cache.get(key);
     if (!m) {
-      m = this._makeBase({ skinned, camo, tint });
+      m = this._makeBase({ skinned, camo, tint: t });
       this._cache.set(key, m);
     }
     return m;
   }
 
   character({ skinned = true, tint = null, bloodSeed = 0 } = {}) {
-    const m = this._makeBase({ skinned, camo: null, tint: null });
-    m.name = 'sx-character';
-    if (tint) m.uniforms.uTint.value.set(tint[0], tint[1], tint[2]);
+    // every character gets its own material instance (per-character uniforms),
+    // but they all share one compiled program via the SURF_CHARACTER define
+    const m = this._makeBase({ skinned, camo: null, tint: null, character: true });
+    this._count++;
+    m.name = 'sx-character-' + this._count;
+    const t = toTint(tint);
+    m.uniforms.uTint.value.set(t[0], t[1], t[2]);
     m.uniforms.uBloodSeed.value = bloodSeed;
     return m;
   }

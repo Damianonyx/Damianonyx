@@ -12,7 +12,7 @@ import { pickQuality, loadStoredQuality, saveStoredQuality } from './core/qualit
 import { Gfx } from './gfx/pipeline.js';
 import { WorldMaterials } from './gfx/materials.js';
 import { SurfaceMaterials } from './gfx/surface.js';
-import { bakeTextures, bakeDetail, bakeSigns, LAYER } from './gfx/textures.js';
+import { bakeTextures, bakeDetail, bakeSigns, LAYER, DETAIL_SIZE } from './gfx/textures.js';
 import { PhysWorld } from './physics/world.js';
 import { NavGrid } from './nav/grid.js';
 import { GeoBatch } from './world/geo.js';
@@ -341,13 +341,21 @@ async function boot() {
   const det = await bakeDetail(renderer, detSize);
   const signs = await bakeSigns(renderer);
   const tb = texBundle(tex);
-  const db = texBundle(det);
   const albedo = tb.albedo;
-  const detail = tb.detail || db.albedo || db.detail || det;
-  const sizes = tb.sizes || db.sizes || null;
-  const count = tb.count || db.count || 0;
-  G.gfx.world = new WorldMaterials(G.gfx, { albedo: albedo, detail: detail, sizes: sizes, count: count }, signs);
-  G.gfx.surface = new SurfaceMaterials(G.gfx, detail, sizes || detSize);
+  /* Two different arrays: the WORLD layers (asphalt, brick, tile, ...) belong
+     to WorldMaterials; the CHARACTER layers (0 SKIN, 1 ROT, 2 FLESH, 3 RIPSTOP
+     ... 21 CLOTH) come from bakeDetail() and belong to SurfaceMaterials.  They
+     are never interchangeable. */
+  const worldDetail = tb.detail || tex;
+  const worldSizes = tb.sizes || null;
+  const worldCount = tb.count || 0;
+  /* bakeDetail() returns the bare RGBA8 array texture; its per-layer tile
+     sizes and layer count are the DETAIL_SIZE table exported by textures.js. */
+  const charDetail = det;
+  const charSizes = DETAIL_SIZE;
+  const charCount = DETAIL_SIZE.length;
+  G.gfx.world = new WorldMaterials(G.gfx, { albedo: albedo, detail: worldDetail, sizes: worldSizes, count: worldCount }, signs);
+  G.gfx.surface = new SurfaceMaterials(G.gfx, charDetail, charSizes, charCount, detSize);
   G.gfx.signs = signs;
   G.gfx.materials = G.gfx.world;
   G.gfx.worldMaterials = G.gfx.world;

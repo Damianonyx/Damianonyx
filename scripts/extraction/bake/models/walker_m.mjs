@@ -152,10 +152,12 @@ function raggedCut(part, y, amp, freq, seed) {
 }
 
 // Thick hanging cloth flap (>= 2 cells). Attached at p.
+// bone === null -> inherit the garment's automatic weights (no rigid bone).
 function flap(part, p, w, len, thick, col, mat, bone, rz) {
+  const opt = { k: 0.004, mat, color: col, rough: 0.9 };
+  if (bone) opt.bone = bone;
   part.add(box(w / 2, len / 2, thick / 2, 0.003).rot(0, 0, rz || 0)
-    .at(p[0], p[1] - len * 0.45, p[2]),
-    { k: 0.004, mat, color: col, rough: 0.9, bone });
+    .at(p[0], p[1] - len * 0.45, p[2]), opt);
 }
 
 /* ============================== skeleton ============================== */
@@ -214,6 +216,12 @@ export function build(SculptClass = Sculpt, opts = {}) {
     const r = 0.0065 * S;
     body.add(tube(pts, [r, r * 1.05, r * 0.95, r * 0.7], 0.004), { k: 0.004, mat: 16, color: C(0.72, 0.66, 0.52), rough: 0.45, bone: 'chest' });
   }
+  // Hide the body under the clothes: shrink the skin 22 mm wherever a
+  // garment covers it (shirt, jacket, trousers).  The masks union, so the
+  // overlapping shirt/jacket never double-shrinks.
+  H.coverBody(body, { skel, kind: 'shirt', sleeves: 0.45, build: BUILD, sex: 'm' });
+  H.coverBody(body, { skel, kind: 'jacket', sleeves: 1.0, build: BUILD, sex: 'm' });
+  H.coverBody(body, { skel, kind: 'trousers', legs: 1.0, build: BUILD, sex: 'm' });
   body.paint(H.paintSkin({ skel, zombie: 0, sex: 'm', skin: SKIN }));
   body.paint(infectedPaint(skel));
   body.paint(bloodPaint(0.9));
@@ -251,10 +259,11 @@ export function build(SculptClass = Sculpt, opts = {}) {
   handR.paint(grimePaint(0.7));
 
   /* ---------------- grey T-shirt (under jacket) ---------------- */
-  const shirt = sc.part('shirt', { res: 0.005, tris: 6000, bone: 'spine', weightSoft: 0.03 });
+  const shirt = sc.part('shirt', { res: 0.005, tris: 6000, weightSoft: 0.030 });
+  shirt.clothKind = 'garment';
   H.clothLayer(shirt, {
     skel, kind: 'shirt', build: BUILD, color: C(0.42, 0.42, 0.40), mat: 21, rough: 0.9,
-    thickness: 0.006, looseness: 0.008, sleeves: 0.45, seed: 71, bone: 'spine',
+    thickness: 0.006, looseness: 0.008, sleeves: 0.45, seed: 71,
   });
   shirt.paint(H.paintCloth({ sun: 0.5 }));
   shirt.paint(bloodPaint(0.55));
@@ -262,11 +271,12 @@ export function build(SculptClass = Sculpt, opts = {}) {
   shirt.displace(H.folds(H.standardFolds(skel, 'all')), 0.012);
 
   /* ---------------- open dark-green work jacket ---------------- */
-  const jacket = sc.part('jacket', { res: 0.005, tris: 12000, bone: 'spine', weightSoft: 0.03 });
+  const jacket = sc.part('jacket', { res: 0.005, tris: 12000, weightSoft: 0.030 });
+  jacket.clothKind = 'garment';
   const jCol = C(0.20, 0.26, 0.16), jEdge = C(0.27, 0.33, 0.21);
   H.clothLayer(jacket, {
     skel, kind: 'jacket', build: BUILD, color: jCol, mat: 5, rough: 0.85,
-    thickness: 0.008, looseness: 0.012, sleeves: 1.0, seed: 72, bone: 'spine',
+    thickness: 0.008, looseness: 0.012, sleeves: 1.0, seed: 72,
   });
   // open front: narrow V with folded lapels, not a rectangle cut out of the chest
   const openY0 = Hp[1] - 0.06 * S, openY1 = Nk[1] - 0.06 * S;
@@ -280,27 +290,27 @@ export function build(SculptClass = Sculpt, opts = {}) {
   jacket.add(strap([[-0.07 * S, Nk[1] - 0.01 * S, -0.02 * S], [0, Nk[1] - 0.005 * S, -0.06 * S],
     [0.07 * S, Nk[1] - 0.01 * S, -0.02 * S]], 0.020 * S, 0.007 * S, [0, 0, -1]),
     { k: 0.005, mat: 5, color: jEdge, rough: 0.85, bone: 'neck' });
-  // chest pockets with flaps
+  // chest pockets with flaps (rigid to the chest)
   for (const sgn of [1, -1]) {
     jacket.add(box(0.040 * S, 0.050 * S, 0.010 * S, 0.004).at(sgn * 0.10 * S, Ch[1] - 0.02 * S, 0.140 * S),
       { k: 0.005, mat: 5, color: jCol, rough: 0.85, bone: 'chest' });
     jacket.add(box(0.042 * S, 0.014 * S, 0.012 * S, 0.003).at(sgn * 0.10 * S, Ch[1] + 0.008 * S, 0.142 * S),
       { k: 0.004, mat: 5, color: jEdge, rough: 0.85, bone: 'chest' });
   }
-  // ragged hem + thick hanging flaps
+  // ragged hem + thick hanging flaps (inherit the garment's automatic weights)
   raggedCut(jacket, Hp[1] - 0.09 * S, 0.014, 30, 5);
-  flap(jacket, [0.10 * S, Hp[1] - 0.09 * S, 0.15 * S], 0.05 * S, 0.07 * S, 0.014, jCol, 5, 'hips', 0.2);
-  flap(jacket, [-0.06 * S, Hp[1] - 0.09 * S, 0.15 * S], 0.045 * S, 0.06 * S, 0.014, jCol, 5, 'hips', -0.25);
-  flap(jacket, [0.02 * S, Hp[1] - 0.09 * S, -0.15 * S], 0.05 * S, 0.08 * S, 0.014, jCol, 5, 'hips', 0.1);
-  // ragged sleeve ends + cuffs (thick, not thin rings)
+  flap(jacket, [0.10 * S, Hp[1] - 0.09 * S, 0.15 * S], 0.05 * S, 0.07 * S, 0.014, jCol, 5, null, 0.2);
+  flap(jacket, [-0.06 * S, Hp[1] - 0.09 * S, 0.15 * S], 0.045 * S, 0.06 * S, 0.014, jCol, 5, null, -0.25);
+  flap(jacket, [0.02 * S, Hp[1] - 0.09 * S, -0.15 * S], 0.05 * S, 0.08 * S, 0.014, jCol, 5, null, 0.1);
+  // ragged sleeve ends + cuffs (thick, not thin rings; follow the forearm)
   for (const side of ['L', 'R']) {
     const fa = skel['forearm' + side].pos, ha = skel['hand' + side].pos;
     const dir = vnorm(vsub(ha, fa));
     const end = vlerp(fa, ha, 0.96);
     jacket.add(tube([vlerp(fa, ha, 0.86), end], [0.052 * S, 0.050 * S], 0.006),
-      { k: 0.005, mat: 5, color: jEdge, rough: 0.85, bone: 'forearm' + side });
+      { k: 0.005, mat: 5, color: jEdge, rough: 0.85 });
     raggedCut(jacket, end[1] - 0.02 * S, 0.010, 40, side === 'L' ? 9 : 13);
-    flap(jacket, [end[0] + 0.03 * S, end[1] - 0.01 * S, end[2] + 0.02 * S], 0.03 * S, 0.05 * S, 0.013, jCol, 5, 'forearm' + side, 0.3);
+    flap(jacket, [end[0] + 0.03 * S, end[1] - 0.01 * S, end[2] + 0.02 * S], 0.03 * S, 0.05 * S, 0.013, jCol, 5, null, 0.3);
   }
   jacket.paint(H.paintCloth({ sun: 0.5 }));
   jacket.paint(bloodPaint(0.8));
@@ -308,15 +318,16 @@ export function build(SculptClass = Sculpt, opts = {}) {
   jacket.displace(H.folds(H.standardFolds(skel, 'all')), 0.014);
 
   /* ---------------- brown trousers ---------------- */
-  const trousers = sc.part('trousers', { res: 0.005, tris: 8000, bone: 'hips', weightSoft: 0.03 });
+  const trousers = sc.part('trousers', { res: 0.005, tris: 8000, weightSoft: 0.030 });
+  trousers.clothKind = 'trousers';
   H.clothLayer(trousers, {
     skel, kind: 'trousers', build: BUILD, color: C(0.32, 0.24, 0.16), mat: 6, rough: 0.9,
-    thickness: 0.006, looseness: 0.008, legs: 1.0, seed: 73, bone: 'hips',
+    thickness: 0.006, looseness: 0.008, legs: 1.0, seed: 73,
   });
   // torn right knee: skin shows through
   const kneeC = [shR[0], shR[1], 0.060 * S];
   trousers.sub(ripShape(kneeC, [0.050 * S, 0.060 * S, 0.070 * S], 31, { stretch: 1.4 }), { k: 0.006 });
-  // belt + buckle
+  // belt + buckle (rigid to the hips)
   trousers.add(torus(0.155 * S, 0.014 * S).stretch(1.10, 1, 0.80).at(0, Hp[1] + 0.02 * S, 0),
     { k: 0.006, mat: 8, color: C(0.12, 0.10, 0.09), rough: 0.6, bone: 'hips' });
   trousers.add(box(0.035 * S, 0.028 * S, 0.012 * S, 0.004).at(0, Hp[1] + 0.02 * S, 0.125 * S),

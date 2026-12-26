@@ -327,24 +327,103 @@ export function buildCity (G, group) {
   }
 
   /* ====================================================================== */
-  /* 5. SKYLINE                                                            */
+  /* 5. SKYLINE — tiered towers with window grids, setbacks, roof plant     */
   /* ====================================================================== */
   function buildSkyline () {
     for (const t of LEVEL.skyline) {
-      const hx = t.w * 0.5, hz = t.d * 0.5;
-      batch.box(L.concrete_panel, t.x, t.h * 0.5, t.z, hx, t.h * 0.5, hz, { bevel: 0.4, color: [0.42, 0.44, 0.48], grime: 0.35 });
-      const bands = Math.min(9, Math.floor(t.h / 3.6));
-      for (let i = 0; i < bands; i++) {
-        const y = 2.0 + i * 3.6;
-        if (y > t.h - 1) break;
-        const lit = hash2i(i * 7 + (t.x | 0), (t.z | 0)) > 0.86;
-        const c = lit ? [0.55, 0.5, 0.38] : [0.20, 0.22, 0.26];
-        batch.box(L.concrete_panel, t.x, y, t.z + hz + 0.02, hx * 0.86, 0.55, 0.02, { color: c, grime: 0.2 });
-        batch.box(L.concrete_panel, t.x, y, t.z - hz - 0.02, hx * 0.86, 0.55, 0.02, { color: c, grime: 0.2 });
-        batch.box(L.concrete_panel, t.x + hx + 0.02, y, t.z, 0.02, 0.55, hz * 0.86, { color: c, grime: 0.2 });
-        batch.box(L.concrete_panel, t.x - hx - 0.02, y, t.z, 0.02, 0.55, hz * 0.86, { color: c, grime: 0.2 });
+      const seed = hash2i(t.x | 0, t.z | 0);
+      const tint = [0.24 + seed * 0.22, 0.25 + seed * 0.20, 0.28 + seed * 0.18];
+      const tiers = seed > 0.72 ? 3 : seed > 0.38 ? 2 : 1;
+      /* split the height into tiers */
+      const hs = [];
+      let rem = t.h;
+      for (let i = 0; i < tiers; i++) {
+        if (i === tiers - 1) { hs.push(Math.max(2, rem)); break; }
+        const f = 0.42 + hash2i(i * 13 + (t.x | 0), (t.z | 0)) * 0.26;
+        const th = t.h * f;
+        hs.push(th); rem -= th;
       }
-      if (t.broken) batch.box(L.rubble, t.x, t.h + 0.6, t.z, hx * 0.7, 0.6, hz * 0.7, { yaw: 0.3, bevel: 0.3, color: [0.4, 0.38, 0.36], grime: 0.5 });
+      let y = 0, w = t.w, d = t.d;
+      for (let i = 0; i < tiers; i++) {
+        const th = hs[i];
+        batch.box(L.concrete_panel, t.x, y + th * 0.5, t.z, w * 0.5, th * 0.5, d * 0.5,
+          { bevel: 0.35, color: tint, grime: 0.35 });
+        addTowerWindows(t.x, t.z, w, d, y, th, seed * 97 + i);
+        if (i < tiers - 1) {
+          batch.box(L.concrete, t.x, y + th + 0.18, t.z, w * 0.5 + 0.3, 0.18, d * 0.5 + 0.3,
+            { bevel: 0.06, color: [0.38, 0.38, 0.40], grime: 0.4 });
+        }
+        y += th; w *= 0.70; d *= 0.70;
+      }
+      /* roof plant */
+      const rw = Math.max(1.2, t.w * 0.22), rd = Math.max(1.2, t.d * 0.22);
+      batch.box(L.metal_paint, t.x + t.w * 0.14, y + 0.7, t.z - t.d * 0.12, rw * 0.5, 0.7, rd * 0.5,
+        { bevel: 0.06, color: [0.44, 0.44, 0.46], grime: 0.4 });
+      batch.box(L.metal_paint, t.x - t.w * 0.18, y + 0.45, t.z + t.d * 0.16, rw * 0.35, 0.45, rd * 0.35,
+        { bevel: 0.05, color: [0.36, 0.37, 0.38], grime: 0.45 });
+      batch.cyl(L.steel, [t.x - t.w * 0.22, y, t.z + t.d * 0.22], [t.x - t.w * 0.22, y + 3.6, t.z + t.d * 0.22],
+        0.06, 0.035, 5, { caps: false, color: [0.40, 0.40, 0.42] });
+      for (let k = 0; k < 3; k++) {
+        const yy = y + 1.4 + k * 0.8;
+        batch.cyl(L.steel, [t.x - t.w * 0.22 - 0.5, yy, t.z + t.d * 0.22], [t.x - t.w * 0.22 + 0.5, yy, t.z + t.d * 0.22],
+          0.02, 0.02, 4, { caps: false, color: [0.40, 0.40, 0.42] });
+      }
+      if (t.broken) {
+        batch.box(L.rubble, t.x, y + 0.55, t.z, t.w * 0.34, 0.55, t.d * 0.34,
+          { yaw: 0.3, bevel: 0.3, color: [0.40, 0.38, 0.36], grime: 0.5 });
+        for (let k = 0; k < 6; k++) {
+          const a = hash2i(k * 7 + (t.x | 0), (t.z | 0)) * TAU;
+          const rx = t.x + Math.cos(a) * t.w * 0.22, rz = t.z + Math.sin(a) * t.d * 0.22;
+          batch.cyl(L.metal_paint, [rx, y, rz], [rx + 0.3, y + 0.7 + hash2i(k, 3) * 1.3, rz + 0.2],
+            0.02, 0.02, 4, { caps: false, color: [0.45, 0.30, 0.20] });
+        }
+      }
+    }
+  }
+
+  /* window grid on the four faces of a skyline tier (batch.window quads) */
+  function addTowerWindows (cx, cz, w, d, y0, h, seed) {
+    const rows = clamp(Math.floor(h / 3.4), 3, 10);
+    const rh = h / rows;
+    const faces = [
+      { n: [0, 0, 1], len: w, ax: 0, fixed: cz + d * 0.5 + 0.04 },
+      { n: [0, 0, -1], len: w, ax: 0, fixed: cz - d * 0.5 - 0.04 },
+      { n: [1, 0, 0], len: d, ax: 1, fixed: cx + w * 0.5 + 0.04 },
+      { n: [-1, 0, 0], len: d, ax: 1, fixed: cx - w * 0.5 - 0.04 }
+    ];
+    for (let fi = 0; fi < 4; fi++) {
+      const f = faces[fi];
+      const cols = clamp(Math.floor(f.len / 2.8), 2, 8);
+      const cw = f.len / cols;
+      for (let r = 0; r < rows; r++) {
+        const wy = y0 + r * rh + rh * 0.5;
+        for (let c = 0; c < cols; c++) {
+          const s = hash2i(r * 31 + c * 7 + (seed | 0), (cx * 3 + cz) | 0);
+          if (s < 0.16) continue;
+          const u = -f.len * 0.5 + (c + 0.5) * cw;
+          const ww = cw * 0.62, wh = rh * 0.55;
+          let a, b, cc, dd;
+          if (f.ax === 0) {
+            const x = cx + u;
+            a = [x - ww * 0.5, wy - wh * 0.5, f.fixed];
+            b = [x + ww * 0.5, wy - wh * 0.5, f.fixed];
+            cc = [x + ww * 0.5, wy + wh * 0.5, f.fixed];
+            dd = [x - ww * 0.5, wy + wh * 0.5, f.fixed];
+          } else {
+            const z = cz + u;
+            a = [f.fixed, wy - wh * 0.5, z - ww * 0.5];
+            b = [f.fixed, wy - wh * 0.5, z + ww * 0.5];
+            cc = [f.fixed, wy + wh * 0.5, z + ww * 0.5];
+            dd = [f.fixed, wy + wh * 0.5, z - ww * 0.5];
+          }
+          /* winding must face outward: batch.window derives the normal from it */
+          const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+          const e2 = [cc[0] - a[0], cc[1] - a[1], cc[2] - a[2]];
+          const gn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+          if (gn[0] * f.n[0] + gn[1] * f.n[1] + gn[2] * f.n[2] < 0) { const tmp = b; b = dd; dd = tmp; }
+          batch.window('office', a, b, cc, dd, s);
+        }
+      }
     }
   }
 

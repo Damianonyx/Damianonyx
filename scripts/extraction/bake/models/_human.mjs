@@ -11,10 +11,16 @@
 //  * eyes are 12 mm balls set 4 mm deeper under thin almond lids;
 //  * hair is a real volume of 60-120 tapered clumps with a hairline edge;
 //  * hands have a continuous wrist bridge (60 mm) into the palm.
+//
+// Garment skinning: every garment that crosses a joint (jacket, shirt,
+// sweater, cardigan, coveralls, trousers, skirt, dress, base layer, cuffs,
+// hems, ragged ends) is added with NO rigid bone, so the mesher auto-weights
+// it (rigidBone = -1) and the cloth follows upperArm/forearm and
+// thigh/shin.  Belts, chest pockets, collars, badges and gear stay rigid.
 import {
   TAU, clamp, lerp, smin, smax,
   sphere, ellipsoid, capsule, cone, box, cyl, torus, tube, strap, poly,
-  fn, noise3, fbm3, ridge3, cell3,
+  fn, halfspace, noise3, fbm3, ridge3, cell3,
 } from '../sdf.mjs';
 import { HUMANOID, scaleSkeleton } from '../skeleton.mjs';
 
@@ -365,13 +371,20 @@ export function buildBody(part, o) {
 
 // ---------------------------------------------------------------------------
 // 2. GARMENTS
+//
+// garmentCore() builds the anatomical under-volume of a garment. It carries NO
+// bone: the caller (clothLayer) adds it with automatic weights so the cloth
+// follows the limbs. Belts / collars / chest pockets / badges are added by the
+// caller with an explicit rigid bone and are not part of this core.
 export function garmentCore(skel, opts) {
   opts = opts || {};
   skel = skelMapOf(skel);
   const kind = opts.kind || 'shirt';
   const s = skelScale(skel);
   const ease = (opts.ease === undefined ? 0.006 : opts.ease) + (opts.looseness === undefined ? 0 : opts.looseness * 0.25);
-  const pad = (ease + 0.012) * s;
+  // opts.pad overrides the ease so a caller can base the garment on the
+  // anatomy volumes with a tiny clearance (coverBody shrinks the skin).
+  const pad = (opts.pad === undefined ? (ease + 0.012) : opts.pad) * s;
   const sleeves = opts.sleeves === undefined ? 1 : opts.sleeves;
   const legs = opts.legs === undefined ? 1 : opts.legs;
   const items = anatomyShapes(skel, { build: opts.build, sex: opts.sex });
@@ -380,7 +393,7 @@ export function garmentCore(skel, opts) {
     const it = items[i];
     let keep = false;
     if (kind === 'trousers') keep = it.zone === 'pelvis' || (legs > 0 && it.zone.startsWith('leg'));
-    else if (kind === 'skirt') keep = it.zone === 'pelvis' || it.zone === 'torso';
+    else if (kind === 'skirt') keep = it.zone === 'pelvis';
     else keep = it.zone === 'torso' || it.zone === 'pelvis' || (sleeves > 0 && it.zone.startsWith('arm'));
     if (!keep) continue;
     // Sleeves need real cloth volume: a jacket carries ~25 % more than the
@@ -397,6 +410,110 @@ export function garmentCore(skel, opts) {
   return unionShape(shapes, 0.035 * s);
 }
 
+// ---------------------------------------------------------------------------
+// 7. COVER BODY
+// Shrinks the skin surface inward by 22 mm wherever a garment covers it, so
+// the body can never poke through the cloth.  The 30 mm transition sits under
+// the garment edge.  Multiple garments union their masks, so calling this
+// once per garment never double-shrinks the skin.
+export function coverBody(part, o) {
+  o = o || {};
+  const skel = skelMapOf(o.skel);
+  const kind = o.kind || 'jacket';
+  const sleeves = o.sleeves === undefined ? 1 : o.sleeves;
+  const legs = o.legs === undefined ? 1 : o.legs;
+  const s = skelScale(skel);
+  const Hp = bp(skel, 'hips'), Nk = bp(skel, 'neck');
+  const neckY = Nk[1] - 0.05 * s;
+  const hemY = o.hemY === undefined
+    ? (kind === 'jacket' ? Hp[1] - 0.09 * s : kind === 'shirt' ? Hp[1] - 0.025 * s : Hp[1] - 0.02 * s)
+    : o.hemY;
+  const ease = 0.022 * s;
+  const items = anatomyShapes(skel, { build: o.build, sex: o.sex });
+  const torsoShapes = [], armShapes = { L: [], R: [] }, legShapes = { L: [], R: [] };
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], z = it.zone;
+    if (kind === 'trousers' || kind === 'skirt') {
+      if (z === 'pelvis') torsoShapes.push(it.shape.round(ease));
+      else if (z.startsWith('leg')) legShapes[z.endsWith('L') ? 'L' : 'R'].push(it.shape.round(ease));
+    } else {
+      if (z === 'torso' || z === 'pelvis') torsoShapes.push(it.shape.round(ease));
+      else if (z.startsWith('arm')) armShapes[z.endsWith('L') ? 'L' : 'R'].push(it.shape.round(ease));
+    }
+  }
+  let torso = unionShape(torsoShapes, 0.02 * s);
+  if (kind === 'jacket' || kind === 'shirt') {
+    const cutTop = halfspace(0, 1, 0, neckY);
+    const cutBot = halfspace(0, -1, 0, -hemY);
+    const t0 = torso;
+    torso = fn(function (x, y, z) {
+      return smax(smax(t0.dist(x, y, z), cutTop.dist(x, y, z), 0.01), cutBot.dist(x, y, z), 0.01);
+    }, t0.c, t0.R);
+  } else if (kind === 'skirt') {
+    const cutBot = halfspace(0, -1, 0, -hemY);
+    const t0 = torso;
+    torso = fn(function (x, y, z) {
+      return smax(t0.dist(x, y, z), cutBot.dist(x, y, z), 0.01);
+    }, t0.c, t0.R);
+  }
+  const regions = [torso];
+  for (const side of ['L', 'R']) {
+    const list = armShapes[side];
+    if (!list.length) continue;
+    let reg = unionShape(list, 0.02 * s);
+    if (sleeves > 0) {
+      const ua = bp(skel, 'upperArm' + side), fa = bp(skel, 'forearm' + side), ha = bp(skel, 'hand' + side);
+      let end, dir;
+      if (sleeves <= 0.5) { end = vlerp(ua, fa, sleeves * 2); dir = vnorm(vsub(fa, ua)); }
+      else { end = vlerp(fa, ha, (sleeves - 0.5) * 2); dir = vnorm(vsub(ha, fa)); }
+      const cut = halfspace(dir[0], dir[1], dir[2], vdot(end, dir));
+      const r0 = reg;
+      reg = fn(function (x, y, z) {
+        return smax(r0.dist(x, y, z), cut.dist(x, y, z), 0.01);
+      }, r0.c, r0.R);
+    }
+    regions.push(reg);
+  }
+  for (const side of ['L', 'R']) {
+    const list = legShapes[side];
+    if (!list.length) continue;
+    let reg = unionShape(list, 0.02 * s);
+    if (kind === 'skirt') {
+      const cutBot = halfspace(0, -1, 0, -hemY);
+      const r0 = reg;
+      reg = fn(function (x, y, z) {
+        return smax(r0.dist(x, y, z), cutBot.dist(x, y, z), 0.01);
+      }, r0.c, r0.R);
+    } else if (legs > 0) {
+      const sh = bp(skel, 'shin' + side), ft = bp(skel, 'foot' + side);
+      const end = vlerp(sh, ft, legs);
+      const dir = vnorm(vsub(ft, sh));
+      const cut = halfspace(dir[0], dir[1], dir[2], vdot(end, dir));
+      const r0 = reg;
+      reg = fn(function (x, y, z) {
+        return smax(r0.dist(x, y, z), cut.dist(x, y, z), 0.01);
+      }, r0.c, r0.R);
+    }
+    regions.push(reg);
+  }
+  const region = unionShape(regions, 0.02 * s);
+  if (!part._coverRegions) {
+    part._coverRegions = [];
+    const shrink = 0.022 * s, edge = 0.015 * s;
+    part.displace(function (x, y, z) {
+      const regs = part._coverRegions;
+      let m = 0;
+      for (let i = 0; i < regs.length; i++) {
+        const d = regs[i].dist(x, y, z);
+        const mm = 1 - sstep(-edge, edge, d);
+        if (mm > m) m = mm;
+      }
+      return shrink * m;
+    }, shrink);
+  }
+  part._coverRegions.push(region);
+}
+
 function cutBeyond(part, end, dir, radius, s) {
   const f = frameZ(dir);
   const centre = vadd(end, vscale(dir, 0.125 * s));
@@ -408,6 +525,12 @@ function coneY(x, y0, z, y1, r0, r1, squash) {
   return (squash === 1 ? sh : sh.stretch(1, 1, squash)).at(x, y0, z);
 }
 
+// clothLayer: the shared garment builder.
+//
+// The garment body is added with NO bone (automatic weights) so it crosses
+// joints correctly. Only genuinely rigid trim — collar, belt, chest pockets,
+// badges — is added by the caller with an explicit bone. Folds, seams and
+// hems are part of the garment field and therefore inherit its weights.
 export function clothLayer(part, o) {
   const skel = skelMapOf(o.skel);
   const s = skelScale(skel);
@@ -415,7 +538,6 @@ export function clothLayer(part, o) {
   const mat = o.mat === undefined ? 21 : o.mat;
   const col = o.color || [0.3, 0.3, 0.32];
   const rough = o.rough === undefined ? 0.85 : o.rough;
-  const bone = o.bone || (kind === 'trousers' ? 'hips' : 'spine');
   const seed = o.seed === undefined ? 1 : o.seed;
   const rng = rngFrom(seed);
   const sleeves = o.sleeves === undefined ? 1 : o.sleeves;
@@ -483,8 +605,14 @@ export function clothLayer(part, o) {
     addShape(cone([0, yTop, Hp[2]], [0, yBot, Hp[2]], 0.17 * s, 0.26 * s).stretch(1, 1, 0.85));
   }
 
+  // Base the garment on the anatomy volumes (deltoid, trapezius, glutes) so
+  // there is always >= 8 mm clearance over the shrunken body.  A tiny ease
+  // keeps the authored silhouette; coverBody() shrinks the skin underneath.
+  const cover = garmentCore(skel, { kind, build: o.build, sex: o.sex, ease: 0.0, looseness: 0.0, sleeves, legs, pad: 0.001 });
+  if (cover) shapes.push(cover);
   const garment = unionShape(shapes, 0.018 * s);
-  part.add(garment, { k: 0.008 * s, mat, color: col, rough, bone });
+  // NO bone: automatic weights so the garment follows the limbs.
+  part.add(garment, { k: 0.008 * s, mat, color: col, rough });
 
   const edgeR = (o.edge === undefined ? 0.005 : o.edge) * s;
   const edgeCol = [col[0] * 0.92, col[1] * 0.92, col[2] * 0.92];
@@ -497,7 +625,7 @@ export function clothLayer(part, o) {
 
     part.sub(box(0.60 * s, 0.25 * s, 0.60 * s).at(0, hemY - 0.25 * s, 0), { k: 0.003 * s });
     part.add(ringOnAxis([0, hemY, Hp[2]], [0, 1, 0], hemHalf, edgeR, s, 0.10, depthF),
-      { k: 0.003 * s, mat, color: edgeCol, rough, bone });
+      { k: 0.003 * s, mat, color: edgeCol, rough, bone: 'hips' });
     if (o.openFront) {
       // Narrow V opening with folded lapels, not a rectangle cut out of the chest.
       const vTop = Nk[1] - 0.06 * s, vBot = Hp[1] + 0.10 * s;
@@ -518,7 +646,7 @@ export function clothLayer(part, o) {
     const yBot = (o.hemY === undefined ? (bp(skel, 'shinL')[1] - 0.04 * s) : o.hemY);
     part.sub(box(0.60 * s, 0.25 * s, 0.60 * s).at(0, yBot - 0.25 * s, 0), { k: 0.003 * s });
     part.add(ringOnAxis([0, yBot, Hp[2]], [0, 1, 0], 0.26 * s, edgeR, s, 0.10, 0.85),
-      { k: 0.003 * s, mat, color: edgeCol, rough, bone });
+      { k: 0.003 * s, mat, color: edgeCol, rough, bone: 'hips' });
     if (o.torn > 0) {
       for (let i = 0; i < 6; i++) {
         const a = rng() * TAU;
@@ -1573,13 +1701,17 @@ export function buildBoot(part, side, o) {
   const baseY = f.ankle[1] - 0.010 * s;
   const topY = baseY + height;
   if (height > 0.10 * s) {
-    // Solid elliptical shaft: 105x85 at ankle -> 125x112 at top. A thick-walled
-    // opening is cut from the top; this is not a zero-thickness shell.
-    const shaft = ellipticCone(0.0525 * s, 0.0425 * s, 0.0625 * s, 0.0560 * s, height);
+    // Solid elliptical shaft: 105x85 at ankle -> 125x112 at top (or the
+    // caller's shaftR). A thick-walled opening is cut from the top; this is
+    // not a zero-thickness shell.  A wider shaft lets trousers tuck in.
+    const shaftTopX = (o.shaftR ? o.shaftR[0] : 0.0625) * s;
+    const shaftTopZ = (o.shaftR ? o.shaftR[1] : 0.0560) * s;
+    const shaft = ellipticCone(0.0525 * s, 0.0425 * s, shaftTopX, shaftTopZ, height);
     A(footShape(shaft, f, 0, 0, baseY), { bone: 'shin' + side, k: 0.010 });
-    const inner = ellipticCone(0.043 * s, 0.034 * s, 0.052 * s, 0.046 * s, height * 0.80);
+    const inner = ellipticCone(0.043 * s, 0.034 * s,
+      Math.max(0.043 * s, shaftTopX - 0.010 * s), Math.max(0.034 * s, shaftTopZ - 0.010 * s), height * 0.80);
     part.sub(footShape(inner, f, 0, 0, baseY + height * 0.20), { k: 0.003 * s });
-    A(ringOnAxis([f.ankle[0], topY, f.ankle[2]], [0, 1, 0], 0.058 * s, 0.005 * s, s, 0.04, 0.90), { k: 0.004, bone: 'shin' + side });
+    A(ringOnAxis([f.ankle[0], topY, f.ankle[2]], [0, 1, 0], Math.max(shaftTopX, shaftTopZ) * 0.92, 0.005 * s, s, 0.04, 0.90), { k: 0.004, bone: 'shin' + side });
   } else {
     A(ringOnAxis([f.ankle[0], f.ankle[1] + 0.035 * s, f.ankle[2]], [0, 1, 0], 0.045 * s, 0.005 * s, s, 0.04), { k: 0.004, bone: 'shin' + side });
   }

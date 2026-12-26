@@ -2,12 +2,12 @@
 // jeans, small backpack on the back with straps, ponytail of clumps, bandaged
 // forearm with blood. Healthy but dirty. Colours LINEAR in the paint hook.
 import {
-  clamp, lerp, ellipsoid, capsule, cone, box, torus, tube, strap, fn, noise3, fbm3,
+  clamp, lerp, ellipsoid, capsule, cone, box, cyl, torus, tube, strap, fn, noise3, fbm3,
 } from '../sdf.mjs';
 import { Sculpt } from '../sculpt.mjs';
 import { HUMANOID, scaleSkeleton } from '../skeleton.mjs';
 import {
-  buildBody, buildHead, buildHand, buildBoot, clothLayer,
+  buildBody, buildHead, buildHand, buildBoot, clothLayer, coverBody,
   standardFolds, folds, paintSkin, paintCloth, paintDirt, paintBlood,
 } from './_human.mjs';
 
@@ -84,6 +84,9 @@ function civF(sculpt, opts) {
   /* ---------------- body ---------------- */
   const body = sculpt.part('body', { res: 0.006, tris: 8000, bone: 'spine', weightSoft: 0.03 });
   buildBody(body, { skel, build: BUILD, seed, color: skin, mat: 0, rough: 0.55 });
+  // Hide the body under the clothes: rain jacket, jeans.
+  coverBody(body, { skel, kind: 'jacket', sleeves: 1.0, build: BUILD, sex: 'f' });
+  coverBody(body, { skel, kind: 'trousers', legs: 1.0, build: BUILD, sex: 'f' });
   body.paint(paintSkin({ skel, zombie: 0, sex: 'f', skin, wounds: [] }));
   body.paint(grimePaint(0.5));
 
@@ -109,19 +112,21 @@ function civF(sculpt, opts) {
   handR.paint(paintSkin({ skel, zombie: 0, sex: 'f', skin }));
 
   /* ---------------- shirt (under jacket) ---------------- */
-  const shirt = sculpt.part('shirt', { res: 0.005, tris: 5000, bone: 'spine', weightSoft: 0.03 });
+  const shirt = sculpt.part('shirt', { res: 0.005, tris: 5000, weightSoft: 0.030 });
+  shirt.clothKind = 'garment';
   clothLayer(shirt, {
     skel, kind: 'shirt', build: BUILD, color: shirtCol, mat: 7, rough: 0.9,
-    thickness: 0.004, looseness: 0.006, sleeves: 0.0, seed: seed + 5, bone: 'spine',
+    thickness: 0.004, looseness: 0.006, sleeves: 0.0, seed: seed + 5,
   });
   shirt.paint(paintCloth({ sun: 0.8 }));
   shirt.paint(grimePaint(0.4));
 
   /* ---------------- bright-yellow CLOSED rain jacket ---------------- */
-  const jacket = sculpt.part('jacket', { res: 0.005, tris: 12000, bone: 'spine', weightSoft: 0.03 });
+  const jacket = sculpt.part('jacket', { res: 0.005, tris: 12000, weightSoft: 0.030 });
+  jacket.clothKind = 'garment';
   clothLayer(jacket, {
     skel, kind: 'jacket', build: BUILD, color: jacketCol, mat: 3, rough: 0.7,
-    thickness: 0.008, looseness: 0.014, sleeves: 1.0, seed: seed + 6, bone: 'spine',
+    thickness: 0.008, looseness: 0.014, sleeves: 1.0, seed: seed + 6,
   });
   const Hp = bp(skel, 'hips'), Nk = bp(skel, 'neck'), Ch = bp(skel, 'chest');
   // closed front zip + pull
@@ -129,8 +134,8 @@ function civF(sculpt, opts) {
     { k: 0.003, mat: 11, color: C(0.35, 0.35, 0.38), rough: 0.4, metal: 0.8, bone: 'chest' });
   jacket.add(box(0.012 * s, 0.016 * s, 0.008 * s, 0.003).at(0, Ch[1] + 0.10 * s, Ch[2] + 0.134 * s),
     { k: 0.002, mat: 11, color: C(0.30, 0.30, 0.33), rough: 0.4, metal: 0.8, bone: 'chest' });
-  // collar + hood down
-  jacket.add(torus(0.078 * s, 0.014 * s).at(0, Nk[1] - 0.02 * s, -0.01 * s),
+  // collar + hood down: a real standing collar, not a floating ring
+  jacket.add(cyl(0.030 * s, 0.085 * s, 0.006 * s).at(0, Nk[1] + 0.005 * s, -0.01 * s).shell(0.012 * s),
     { k: 0.008, mat: 3, color: jacketEdge, rough: 0.7, bone: 'neck' });
   jacket.add(ellipsoid(0.09 * s, 0.05 * s, 0.07 * s).at(0, Nk[1] - 0.02 * s, -0.06 * s),
     { k: 0.012, mat: 3, color: jacketCol, rough: 0.7, bone: 'neck' });
@@ -170,10 +175,11 @@ function civF(sculpt, opts) {
   pack.paint(grimePaint(0.6));
 
   /* ---------------- jeans ---------------- */
-  const jeans = sculpt.part('jeans', { res: 0.005, tris: 8000, bone: 'hips', weightSoft: 0.03 });
+  const jeans = sculpt.part('jeans', { res: 0.005, tris: 8000, weightSoft: 0.030 });
+  jeans.clothKind = 'trousers';
   clothLayer(jeans, {
     skel, kind: 'trousers', build: BUILD, color: jeansCol, mat: 6, rough: 0.85,
-    thickness: 0.006, looseness: 0.010, legs: 1.0, seed: seed + 7, bone: 'hips',
+    thickness: 0.006, looseness: 0.010, legs: 1.0, seed: seed + 7,
   });
   jeans.paint(paintCloth({ sun: 0.8 }));
   jeans.paint(grimePaint(0.8));

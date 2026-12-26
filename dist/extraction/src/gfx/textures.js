@@ -166,6 +166,7 @@ float smin(float a, float b, float k){
     float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
     return mix(b, a, h) - k * h * (1.0 - h);
 }
+vec3 s2l(vec3 c){ return pow(max(c, vec3(0.0)), vec3(2.2)); }
 vec3 srgb(vec3 c){ return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
 `;
 
@@ -175,142 +176,159 @@ vec3 srgb(vec3 c){ return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
 const WORLD_GLSL = /* glsl */`
 
 /* ---------------------------------------------------------- dirt helpers -- */
-/* Domain-warped fbm thresholded with a wide smoothstep: soft-edged stains
-   with irregular fractal borders.  Every mask is periodic in uv.           */
+/* Broad stains are deliberately low contrast.  The fine octave breaks up
+   the border without turning the mask into a two-tone camouflage pattern.  */
 float dirtMask(vec2 uv, float cells, int oct, float thr, float soft){
     vec2 per = vec2(cells);
-    vec2 q = pwarp(uv * per, per, 0.60, 2);
-    float n = pfbm(q, per, oct);
-    return smoothstep(thr - soft, thr + soft, n);
+    vec2 q = pwarp(uv * per, per, 0.38, 3);
+    float n = pfbm(q, per, max(oct, 3));
+    float fine = fbm2(uv, max(cells * 9.0, 32.0), 2);
+    n += (fine - 0.5) * 0.12;
+    float width = max(0.35, soft * 2.0);
+    return smoothstep(thr - width * 0.5, thr + width * 0.5, n);
 }
 
-/* same idea, but the threshold edge is broken up by fine noise: ragged
-   paint flakes, chipped plaster, missing asphalt chunks                     */
+/* Ragged masks still have a wide, soft body.  Two independent fine scales
+   make the edge irregular while keeping the transition continuous.         */
 float raggedMask(vec2 uv, float cells, int oct, float thr, float soft,
                  float fineCells, float fineAmt){
     vec2 per = vec2(cells);
-    vec2 q = pwarp(uv * per, per, 0.70, 2);
-    float n = pfbm(q, per, oct);
+    vec2 q = pwarp(uv * per, per, 0.45, 3);
+    float n = pfbm(q, per, max(oct, 3));
     n += (fbm2(uv, fineCells, 2) - 0.5) * fineAmt;
-    return smoothstep(thr - soft, thr + soft, n);
+    n += (fbm2(uv + vec2(0.17, 0.43), max(fineCells * 2.0, 64.0), 2) - 0.5) * fineAmt * 0.35;
+    float width = max(0.35, soft * 2.0);
+    return smoothstep(thr - width * 0.5, thr + width * 0.5, n);
 }
 
-/* vertical water / soot runs: stretched cells warped sideways, periodic     */
+/* Vertical runs use stretched periodic cells, with a fine cross-run breakup. */
 float runMask(vec2 uv, float cells, int oct, float thr, float soft){
     vec2 per = vec2(cells, max(1.0, floor(cells * 0.22)));
-    vec2 q = pwarp(uv * per, per, 0.50, 2);
-    float n = pfbm(q, per, oct);
-    return smoothstep(thr - soft, thr + soft, n);
+    vec2 q = pwarp(uv * per, per, 0.32, 3);
+    float n = pfbm(q, per, max(oct, 3));
+    float fine = fbm2v(uv, vec2(cells * 2.0, max(2.0, floor(cells * 0.5))), 2);
+    n += (fine - 0.5) * 0.10;
+    float width = max(0.35, soft * 2.0);
+    return smoothstep(thr - width * 0.5, thr + width * 0.5, n);
 }
 
-/* two-scale grime multiplier: 1.0 clean .. (1 - amt) heavy                  */
+/* Grime is a multiplier, never a pair of flat colour islands.  Cap its
+   contribution so even the darkest broad stain stays below 12 percent.     */
 float grime(vec2 uv, float amt){
-    float a = dirtMask(uv, 3.0, 2, 0.40, 0.26);
-    float b = dirtMask(uv + vec2(0.37, 0.61), 11.0, 2, 0.47, 0.20);
-    return 1.0 - amt * clamp(a * 0.85 + b * 0.55, 0.0, 1.0);
+    float a = dirtMask(uv, 3.0, 3, 0.44, 0.35);
+    float b = dirtMask(uv + vec2(0.37, 0.61), 11.0, 3, 0.50, 0.35);
+    float k = min(amt, 0.12);
+    return 1.0 - k * clamp(a * 0.55 + b * 0.35, 0.0, 1.0);
 }
 
-/* small paint chips with a rust halo; cells sets the chip size              */
+/* Sparse, noise-shaped paint damage.  Unlike a Worley cell pattern these
+   chips do not repeat as a regular leopard print.                          */
 float paintChips(vec2 uv, float cells, out float halo){
-    vec3 wc = worleyW(uv, cells, 1.0, 0.50, 2);
-    float d = wc.x + (fbm2(uv, cells * 3.0, 2) - 0.5) * 0.07;
-    float chip = (1.0 - smoothstep(0.0, 0.20, d)) * step(0.80, wc.z);
-    halo = (1.0 - smoothstep(0.20, 0.60, d)) * step(0.68, wc.z) * (1.0 - chip);
+    vec2 per = vec2(cells);
+    vec2 q = pwarp(uv * per, per, 0.55, 3);
+    float n = pfbm(q, per, 4);
+    float fine = fbm2(uv, max(cells * 4.0, 64.0), 2);
+    float scratch = fbm2v(uv, vec2(max(2.0, floor(cells * 0.12)), max(8.0, floor(cells * 1.5))), 3);
+    float field = n + (fine - 0.5) * 0.16;
+    float chip = smoothstep(0.70, 0.79, field);
+    chip *= smoothstep(0.56, 0.76, scratch);
+    halo = smoothstep(0.60, 0.72, field) * (1.0 - chip) * 0.55;
     return chip;
 }
 float paintChipField(vec2 uv, out float halo){
     float h1, h2;
     float c1 = paintChips(uv, 90.0, h1);
-    float c2 = paintChips(uv, 26.0, h2);
-    halo = max(h1, h2 * 0.8);
-    return max(c1, c2);
+    float c2 = paintChips(uv + vec2(0.13, 0.47), 26.0, h2);
+    halo = max(h1, h2 * 0.70);
+    return max(c1, c2 * 0.80);
 }
 
 /* 0 asphalt — 4 m -------------------------------------------------------- */
 void mat_0(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
-    /* fine aggregate: pale stones in a dark bitumen matrix */
+    /* 1–3 cm aggregate: a fine speckle in bitumen, not a gravel patch. */
     vec3 w = worleyW(uv, 210.0, 1.0, 0.25, 2);
     float edge = w.y - w.x;
-    float stone = smoothstep(0.015, 0.16, edge);
+    float stone = smoothstep(0.010, 0.22, edge);
     float sid = w.z;
     float grit = fbm2(uv, 340, 2);
 
-    /* a few long branching cracks, not an all-over net */
+    /* Hairline branching cracks, with tar left in the recess. */
     vec2 pc = vec2(3.0);
-    float cr = pridge(pwarp(uv * pc, pc, 0.55, 2), pc, 3);
-    float crack = smoothstep(0.80, 0.90, cr) * smoothstep(0.38, 0.66, fbm2(uv, 2, 2));
+    float cr = pridge(pwarp(uv * pc, pc, 0.55, 3), pc, 3);
+    float crack = smoothstep(0.84, 0.94, cr) * smoothstep(0.38, 0.73, fbm2(uv, 2, 3));
     vec2 pb = vec2(9.0);
-    float br = pridge(pwarp(uv * pb, pb, 0.50, 2), pb, 2);
-    float branch = smoothstep(0.86, 0.94, br) * smoothstep(0.30, 0.62, fbm2(uv, 4, 2));
-    crack = clamp(crack + branch * 0.55, 0.0, 1.0);
+    float br = pridge(pwarp(uv * pb, pb, 0.50, 3), pb, 3);
+    float branch = smoothstep(0.88, 0.96, br) * smoothstep(0.34, 0.70, fbm2(uv, 4, 3));
+    crack = clamp(crack + branch * 0.45, 0.0, 1.0);
 
-    /* tar patches with a thin sealed edge, and oil stains */
-    float tarPatch = raggedMask(uv, 4.0, 2, 0.56, 0.07, 70.0, 0.30);
-    float pedge = 1.0 - smoothstep(0.02, 0.14, abs(tarPatch - 0.5));
-    float oil = dirtMask(uv + vec2(0.21, 0.53), 5.0, 2, 0.56, 0.10);
-
+    /* Old sealed repairs and small oil spots stay close to the base value. */
+    float tarPatch = dirtMask(uv, 4.0, 3, 0.60, 0.35);
+    float oil = dirtMask(uv + vec2(0.21, 0.53), 5.0, 3, 0.58, 0.35);
     float stain = fbm2(uv, 3, 4);
     float stain2 = fbm2(uv + vec2(0.31, 0.77), 9, 3);
 
-    h = stone * (0.7 + 0.9 * sid) + grit * 0.30 - crack * 2.6 + (stain - 0.5) * 0.5 + tarPatch * 0.6;
-    vec3 base = vec3(0.052, 0.053, 0.056);
-    vec3 stoneCol = mix(vec3(0.075, 0.075, 0.078), vec3(0.185, 0.178, 0.165), smoothstep(0.35, 0.95, sid));
-    col = mix(base, stoneCol, stone);
-    col *= 0.80 + 0.40 * stain;
-    col = mix(col, vec3(0.026, 0.026, 0.030), crack * 0.9);
-    col = mix(col, col * 0.55, tarPatch * 0.8);
-    col = mix(col, col * 0.45, pedge * 0.6);
-    col = mix(col, vec3(0.020, 0.020, 0.024), oil * 0.85);
-    col *= grime(uv, 0.35);
-    col *= 0.90 + 0.20 * stain2;
-    rough = mix(0.92, 0.72, stone);
-    rough = mix(rough, 0.45, crack);
-    rough = mix(rough, 0.50, tarPatch);
-    rough = mix(rough, 0.16, oil);
-    rough = clamp(rough + (grit - 0.5) * 0.12, 0.05, 1.0);
-    ao = clamp(1.0 - crack * 0.6 - (1.0 - stone) * 0.22 - oil * 0.2, 0.0, 1.0);
+    /* Two faint tyre-polished lines, broken up so they are not decals. */
+    float tyreA = 1.0 - smoothstep(0.025, 0.075, abs(uv.x - 0.22));
+    float tyreB = 1.0 - smoothstep(0.025, 0.075, abs(uv.x - 0.78));
+    float tyre = clamp(tyreA + tyreB, 0.0, 1.0) * (0.55 + 0.45 * fbm2(uv, 12, 2));
+
+    h = stone * (0.35 + 0.45 * sid) + grit * 0.18 - crack * 1.4 + (stain - 0.5) * 0.18 + tarPatch * 0.15;
+    vec3 base = s2l(vec3(0.306, 0.306, 0.310));       /* sRGB 78 */
+    vec3 stoneCol = base * mix(0.74, 1.26, sid);
+    col = mix(base, stoneCol, stone * 0.80);
+    col *= 0.96 + 0.08 * stain;
+    col = mix(col, col * 0.58, crack * 0.72);
+    col = mix(col, col * 0.94, tarPatch * 0.35);
+    col = mix(col, col * 0.72, oil * 0.32);
+    col *= 1.0 - tyre * 0.055;
+    col *= grime(uv, 0.28);
+    col *= 0.97 + 0.06 * stain2;
+    rough = mix(0.90, 0.78, stone);
+    rough = mix(rough, 0.62, crack * 0.60);
+    rough = mix(rough, 0.72, tarPatch * 0.30);
+    rough = mix(rough, 0.28, oil * 0.55);
+    rough = mix(rough, rough * 0.82, tyre * 0.40);
+    rough = clamp(rough + (grit - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - crack * 0.35 - (1.0 - stone) * 0.08 - oil * 0.08, 0.0, 1.0);
 }
 
 /* 1 asphalt_broken — alligator cracking, potholes ------------------------ */
 void mat_1(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 4, 4);
     vec3 w1 = worleyW(uv, 9.0, 1.0, 0.50, 3);
-    float net1 = 1.0 - smoothstep(0.0, 0.075, w1.y - w1.x);
+    float net1 = 1.0 - smoothstep(0.0, 0.090, w1.y - w1.x);
     vec3 w2 = worleyW(uv, 22.0, 1.0, 0.40, 2);
-    float net2 = 1.0 - smoothstep(0.0, 0.050, w2.y - w2.x);
-    float crack = clamp(net1 * 0.9 + net2 * 0.5, 0.0, 1.0);
-    crack *= smoothstep(0.20, 0.60, fbm2(uv, 3, 3));
+    float net2 = 1.0 - smoothstep(0.0, 0.060, w2.y - w2.x);
+    float crack = clamp(net1 * 0.85 + net2 * 0.45, 0.0, 1.0);
+    crack *= smoothstep(0.25, 0.65, fbm2(uv, 3, 3));
 
-    /* missing chunks of surface: ragged holes, gravel exposed inside */
-    float chunk = raggedMask(uv, 6.0, 2, 0.60, 0.05, 90.0, 0.40);
-    float cedge = 1.0 - smoothstep(0.02, 0.16, abs(chunk - 0.5));
+    /* Shallow losses have soft, dust-filled rims rather than black holes. */
+    float chunk = raggedMask(uv, 6.0, 3, 0.66, 0.35, 90.0, 0.22);
     vec3 wg = worley2(uv, 170.0, 1.0);
-    float grav = smoothstep(0.02, 0.20, wg.y - wg.x);
+    float grav = smoothstep(0.02, 0.24, wg.y - wg.x);
     float gid = wg.z;
     float grit = fbm2(uv, 300, 2);
 
-    /* shallow potholes */
     vec3 wp = worleyW(uv, 5.0, 1.0, 0.60, 3);
-    float pot = 1.0 - smoothstep(0.0, 0.42, wp.x);
-    pot *= smoothstep(0.45, 0.75, fbm2(uv + vec2(0.2, 0.6), 4, 3));
-    float oil = dirtMask(uv + vec2(0.6, 0.1), 4.0, 2, 0.58, 0.10);
+    float pot = 1.0 - smoothstep(0.0, 0.48, wp.x);
+    pot *= smoothstep(0.40, 0.75, fbm2(uv + vec2(0.2, 0.6), 4, 3));
+    float oil = dirtMask(uv + vec2(0.6, 0.1), 4.0, 3, 0.60, 0.35);
 
-    h = -pot * 6.0 - chunk * 4.0 + grav * (pot + chunk) * 2.5 + grit * 0.4 - crack * 1.8 + (stain - 0.5) * 0.6;
-    vec3 base = vec3(0.048, 0.049, 0.052);
-    col = base * (0.78 + 0.44 * stain);
-    col = mix(col, vec3(0.024, 0.024, 0.028), crack * 0.9);
-    col = mix(col, vec3(0.030, 0.029, 0.028), chunk * 0.7);
-    col = mix(col, mix(vec3(0.070, 0.068, 0.062), vec3(0.160, 0.152, 0.140), gid), chunk * grav * 0.85);
-    col = mix(col, col * 0.6, cedge * 0.5);
-    col = mix(col, vec3(0.018, 0.018, 0.022), oil * 0.8);
-    col *= grime(uv, 0.35);
-    rough = mix(0.92, 0.55, crack);
-    rough = mix(rough, 0.85, pot);
-    rough = mix(rough, 0.90, chunk * (1.0 - grav));
-    rough = mix(rough, 0.70, chunk * grav);
-    rough = mix(rough, 0.18, oil);
-    rough = clamp(rough + (grit - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - crack * 0.5 - pot * 0.55 - chunk * 0.45, 0.0, 1.0);
+    h = -pot * 3.5 - chunk * 1.8 + grav * (pot + chunk) * 1.8 + grit * 0.25 - crack * 1.2 + (stain - 0.5) * 0.25;
+    vec3 base = s2l(vec3(0.300, 0.300, 0.310));
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, col * 0.62, crack * 0.65);
+    col = mix(col, col * 0.90, chunk * 0.35);
+    col = mix(col, mix(s2l(vec3(0.28, 0.27, 0.25)), s2l(vec3(0.48, 0.45, 0.40)), gid), chunk * grav * 0.35);
+    col = mix(col, col * 0.72, oil * 0.35);
+    col *= grime(uv, 0.28);
+    rough = mix(0.90, 0.66, crack * 0.65);
+    rough = mix(rough, 0.82, pot * 0.65);
+    rough = mix(rough, 0.88, chunk * (1.0 - grav) * 0.55);
+    rough = mix(rough, 0.76, chunk * grav * 0.55);
+    rough = mix(rough, 0.28, oil * 0.50);
+    rough = clamp(rough + (grit - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - crack * 0.35 - pot * 0.35 - chunk * 0.25, 0.0, 1.0);
 }
 
 /* 2 sidewalk — 2x2 slabs, joints, gum, chipped corners -------------------- */
@@ -328,33 +346,31 @@ void mat_2(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 5, 4);
     float stain2 = fbm2(uv + vec2(0.4, 0.1), 13, 3);
 
-    /* random dark blobs (gum, oil, dirt) at jittered cell centres, not corners */
-    vec3 wb = worley2(uv, 5.0, 1.0);
-    float blob = (1.0 - smoothstep(0.0, 0.34, wb.x)) * step(0.55, wb.z);
-    vec3 wg = worley2(uv, 26.0, 1.0);
-    float gum = (1.0 - smoothstep(0.0, 0.10, wg.x)) * step(0.86, wg.z);
+    /* Broad dirt is only a value variation.  Gum is a few 3 cm stains. */
+    float blob = dirtMask(uv + vec2(0.21, 0.53), 5.0, 3, 0.50, 0.35);
+    vec3 wg = worley2(uv, 70.0, 1.0);
+    float gum = (1.0 - smoothstep(0.0, 0.42, wg.x)) * step(0.965, wg.z);
+    gum *= 0.65 + 0.35 * fbm2(uv, 36, 2);
 
-    /* a crack wandering across some slabs */
     vec2 pc = vec2(6.0);
-    float cr = pridge(pwarp(uv * pc, pc, 0.55, 2), pc, 2);
-    float slabCrack = smoothstep(0.84, 0.93, cr) * step(0.68, hash12(cell + 3.0));
+    float cr = pridge(pwarp(uv * pc, pc, 0.55, 3), pc, 3);
+    float slabCrack = smoothstep(0.86, 0.95, cr) * step(0.68, hash12(cell + 3.0));
 
-    h = -joint * 3.0 - chip * 2.0 - slabCrack * 1.6 - blob * 0.4 - gum * 0.6
-        + (pores - 0.5) * 0.5 + (stain - 0.5) * 0.8;
-    vec3 base = mix(vec3(0.170, 0.166, 0.158), vec3(0.225, 0.220, 0.208), cid);
-    col = base * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.085, 0.083, 0.080), joint * 0.85);
-    col = mix(col, vec3(0.110, 0.107, 0.102), chip * 0.6);
-    col = mix(col, vec3(0.030, 0.030, 0.033), blob * 0.75);
-    col = mix(col, vec3(0.020, 0.020, 0.024), gum * 0.85);
-    col = mix(col, col * 0.45, slabCrack * 0.8);
-    col *= grime(uv, 0.40);
-    col *= 0.92 + 0.16 * stain2;
-    rough = mix(0.86, 0.62, joint);
-    rough = mix(rough, 0.35, gum);
-    rough = mix(rough, 0.25, blob * 0.6);
-    rough = clamp(rough + (stain2 - 0.5) * 0.15, 0.05, 1.0);
-    ao = clamp(1.0 - joint * 0.6 - chip * 0.3 - gum * 0.4 - slabCrack * 0.5, 0.0, 1.0);
+    h = -joint * 3.0 - chip * 2.0 - slabCrack * 1.6 - blob * 0.10 - gum * 0.35
+        + (pores - 0.5) * 0.35 + (stain - 0.5) * 0.35;
+    vec3 base = mix(s2l(vec3(0.46, 0.45, 0.42)), s2l(vec3(0.55, 0.53, 0.49)), cid);
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.36, 0.35, 0.33)), joint * 0.65);
+    col = mix(col, s2l(vec3(0.43, 0.42, 0.39)), chip * 0.35);
+    col *= 1.0 - blob * 0.08;
+    col = mix(col, s2l(vec3(0.12, 0.12, 0.13)), gum * 0.70);
+    col = mix(col, col * 0.65, slabCrack * 0.50);
+    col *= grime(uv, 0.32);
+    col *= 0.96 + 0.08 * stain2;
+    rough = mix(0.86, 0.68, joint);
+    rough = mix(rough, 0.45, gum);
+    rough = clamp(rough + (stain2 - 0.5) * 0.10, 0.05, 1.0);
+    ao = clamp(1.0 - joint * 0.5 - chip * 0.20 - gum * 0.25 - slabCrack * 0.35, 0.0, 1.0);
 }
 
 /* 3 pavers — 0.4 m granite, sandy joints, moss --------------------------- */
@@ -412,27 +428,27 @@ void mat_4(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 4, 4);
     float stain2 = fbm2(uv + vec2(0.2, 0.5), 11, 3);
     float grain = fbm2(uv, 90, 3);
-    /* neighbouring bricks stay similar: narrow tone spread, few outliers */
     float tone = 0.5 + (hash12(cell + 17.0) - 0.5) * 0.55;
     float outlier = step(0.94, hash12(cell + 91.0));
     float hgt  = hash12(cell + 31.0);
     float spall = smoothstep(0.90, 0.97, hash12(cell + 71.0));
     vec2 eb = min(f, 1.0 - f);
     float bevel = smoothstep(0.0, 0.06, eb.x) * smoothstep(0.0, 0.06, eb.y);
-    float runs = runMask(uv, 10.0, 2, 0.50, 0.16);
+    float runs = runMask(uv, 10.0, 3, 0.52, 0.35);
 
     h = -mort * 6.0 + bevel * 1.2 + (hgt - 0.5) * 1.5 + (grain - 0.5) * 0.5 - spall * 1.5;
-    vec3 red = mix(vec3(0.085, 0.048, 0.040), vec3(0.130, 0.072, 0.058), tone);
-    red = mix(red, vec3(0.070, 0.062, 0.055), outlier * 0.8);
-    col = red * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.105, 0.100, 0.092), mort * 0.9);
-    col = mix(col, vec3(0.075, 0.070, 0.064), spall * 0.6);
-    col *= 0.90 + 0.20 * stain2;
-    col *= 1.0 - runs * 0.35;
-    col *= grime(uv, 0.35);
+    vec3 redA = s2l(vec3(0.502, 0.275, 0.220));  /* 128, 70, 56 */
+    vec3 red = redA * mix(0.84, 1.16, tone);
+    red = mix(red, s2l(vec3(0.32, 0.30, 0.27)), outlier * 0.65);
+    col = red * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.50, 0.48, 0.44)), mort * 0.78);
+    col = mix(col, s2l(vec3(0.40, 0.37, 0.33)), spall * 0.35);
+    col *= 0.97 + 0.06 * stain2;
+    col *= 1.0 - runs * 0.12;
+    col *= grime(uv, 0.28);
     rough = mix(0.85, 0.95, mort);
     rough = clamp(rough + (grain - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - mort * 0.55 - (1.0 - bevel) * 0.20 - spall * 0.30, 0.0, 1.0);
+    ao = clamp(1.0 - mort * 0.45 - (1.0 - bevel) * 0.15 - spall * 0.20, 0.0, 1.0);
 }
 
 /* 5 brick_brown ---------------------------------------------------------- */
@@ -448,20 +464,21 @@ void mat_5(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float spall = smoothstep(0.90, 0.97, hash12(cell + 71.0));
     vec2 eb = min(f, 1.0 - f);
     float bevel = smoothstep(0.0, 0.06, eb.x) * smoothstep(0.0, 0.06, eb.y);
-    float runs = runMask(uv, 10.0, 2, 0.50, 0.16);
+    float runs = runMask(uv, 10.0, 3, 0.52, 0.35);
 
     h = -mort * 6.0 + bevel * 1.2 + (hgt - 0.5) * 1.5 + (grain - 0.5) * 0.5 - spall * 1.5;
-    vec3 br = mix(vec3(0.078, 0.068, 0.058), vec3(0.120, 0.105, 0.088), tone);
-    br = mix(br, vec3(0.062, 0.058, 0.052), outlier * 0.8);
-    col = br * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.100, 0.096, 0.088), mort * 0.9);
-    col = mix(col, vec3(0.070, 0.066, 0.060), spall * 0.6);
-    col *= 0.90 + 0.20 * stain2;
-    col *= 1.0 - runs * 0.35;
-    col *= grime(uv, 0.35);
+    vec3 brownA = s2l(vec3(0.439, 0.361, 0.290)); /* 112, 92, 74 */
+    vec3 br = brownA * mix(0.84, 1.16, tone);
+    br = mix(br, s2l(vec3(0.30, 0.28, 0.25)), outlier * 0.65);
+    col = br * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.48, 0.46, 0.42)), mort * 0.78);
+    col = mix(col, s2l(vec3(0.38, 0.35, 0.31)), spall * 0.35);
+    col *= 0.97 + 0.06 * stain2;
+    col *= 1.0 - runs * 0.12;
+    col *= grime(uv, 0.28);
     rough = mix(0.85, 0.95, mort);
     rough = clamp(rough + (grain - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - mort * 0.55 - (1.0 - bevel) * 0.20 - spall * 0.30, 0.0, 1.0);
+    ao = clamp(1.0 - mort * 0.45 - (1.0 - bevel) * 0.15 - spall * 0.20, 0.0, 1.0);
 }
 
 /* 6 concrete — formwork seams, tie holes, pores, water stains ------------ */
@@ -479,25 +496,24 @@ void mat_6(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 3, 4);
     float streak = fbm2v(uv, vec2(6.0, 2.0), 4);
     float stain2 = fbm2(uv + vec2(0.3, 0.7), 9, 3);
-    /* spalling patches where the cement paste has gone */
-    float spall = raggedMask(uv, 7.0, 2, 0.66, 0.05, 110.0, 0.35);
-    float runs = runMask(uv, 9.0, 2, 0.50, 0.16);
+    float spall = raggedMask(uv, 7.0, 3, 0.70, 0.35, 110.0, 0.22);
+    float runs = runMask(uv, 9.0, 3, 0.52, 0.35);
 
-    h = -seam * 2.0 - tie * 1.5 - pore * 0.8 - spall * 1.2 + (pores - 0.5) * 0.4 + (stain - 0.5) * 0.6;
-    vec3 base = vec3(0.185, 0.180, 0.172);
-    col = base * (0.82 + 0.36 * stain);
-    col = mix(col, vec3(0.110, 0.107, 0.102), seam * 0.65);
-    col = mix(col, vec3(0.085, 0.083, 0.080), tie * 0.75);
-    col = mix(col, vec3(0.120, 0.115, 0.108), spall * 0.7);
-    col = mix(col, col * 0.70, smoothstep(0.5, 0.8, streak) * 0.50);
-    col *= 0.92 + 0.16 * stain2;
-    col *= 1.0 - runs * 0.30;
-    col *= grime(uv, 0.35);
-    rough = 0.88 + (pores - 0.5) * 0.10;
-    rough = mix(rough, 0.70, tie);
-    rough = mix(rough, 0.95, spall);
+    h = -seam * 2.0 - tie * 1.5 - pore * 0.8 - spall * 0.65 + (pores - 0.5) * 0.30 + (stain - 0.5) * 0.25;
+    vec3 base = s2l(vec3(0.50, 0.48, 0.44));
+    col = base * (0.92 + 0.16 * stain);
+    col = mix(col, s2l(vec3(0.40, 0.39, 0.36)), seam * 0.50);
+    col = mix(col, s2l(vec3(0.34, 0.33, 0.31)), tie * 0.60);
+    col = mix(col, s2l(vec3(0.46, 0.44, 0.40)), spall * 0.35);
+    col *= 1.0 - smoothstep(0.50, 0.85, streak) * 0.10;
+    col *= 0.97 + 0.06 * stain2;
+    col *= 1.0 - runs * 0.12;
+    col *= grime(uv, 0.28);
+    rough = 0.88 + (pores - 0.5) * 0.08;
+    rough = mix(rough, 0.74, tie);
+    rough = mix(rough, 0.94, spall * 0.65);
     rough = clamp(rough, 0.05, 1.0);
-    ao = clamp(1.0 - seam * 0.5 - tie * 0.5 - pore * 0.4 - spall * 0.3, 0.0, 1.0);
+    ao = clamp(1.0 - seam * 0.40 - tie * 0.40 - pore * 0.25 - spall * 0.18, 0.0, 1.0);
 }
 
 /* 7 concrete_panel — precast panels, 15 mm joints, streaks --------------- */
@@ -512,18 +528,18 @@ void mat_7(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float streak = fbm2v(uv, vec2(10.0, 2.0), 4);
     float pores = fbm2(uv, 220, 2);
     float chip = smoothstep(0.90, 1.00, fbm2(uv, 40, 3));
-    float rust = runMask(uv, 12.0, 2, 0.52, 0.16) * smoothstep(0.45, 0.75, fbm2(uv, 6, 3));
+    float rust = runMask(uv, 12.0, 3, 0.54, 0.35) * smoothstep(0.40, 0.75, fbm2(uv, 6, 3));
 
-    h = -joint * 5.0 + (pores - 0.5) * 0.4 + (cid - 0.5) * 0.8 - chip * 1.0;
-    vec3 base = mix(vec3(0.160, 0.156, 0.150), vec3(0.225, 0.220, 0.210), cid);
-    col = base * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.085, 0.083, 0.080), joint * 0.85);
-    col = mix(col, vec3(0.105, 0.062, 0.035), rust * 0.5);
-    col = mix(col, col * 0.65, smoothstep(0.55, 0.85, streak) * 0.60);
-    col *= grime(uv, 0.35);
+    h = -joint * 5.0 + (pores - 0.5) * 0.30 + (cid - 0.5) * 0.55 - chip * 0.65;
+    vec3 base = mix(s2l(vec3(0.52, 0.50, 0.46)), s2l(vec3(0.62, 0.60, 0.55)), cid);
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.38, 0.37, 0.35)), joint * 0.65);
+    col = mix(col, s2l(vec3(0.43, 0.25, 0.14)), rust * 0.25);
+    col *= 1.0 - smoothstep(0.50, 0.85, streak) * 0.10;
+    col *= grime(uv, 0.28);
     rough = 0.90 + (pores - 0.5) * 0.08;
     rough = clamp(rough, 0.05, 1.0);
-    ao = clamp(1.0 - joint * 0.6 - chip * 0.3, 0.0, 1.0);
+    ao = clamp(1.0 - joint * 0.45 - chip * 0.18, 0.0, 1.0);
 }
 
 /* 8 plaster — painted, hairline cracks, flaked to brick/grey ------------- */
@@ -532,34 +548,42 @@ void mat_8(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain2 = fbm2(uv + vec2(0.5, 0.2), 8, 3);
     float fine = fbm2(uv, 150, 2);
     float cr = ridge2(uv, 7, 4);
-    float crack = smoothstep(0.72, 0.88, cr) * smoothstep(0.30, 0.60, fbm2(uv, 5, 3));
+    float crack = smoothstep(0.82, 0.94, cr) * smoothstep(0.35, 0.70, fbm2(uv, 5, 3));
 
-    /* paint flaking: clustered, ragged-edged, ~8% of the area */
-    float flake = raggedMask(uv, 5.0, 3, 0.655, 0.030, 130.0, 0.38);
-    float pEdge = 1.0 - smoothstep(0.0, 0.20, abs(flake - 0.30));
-    float sLip  = 1.0 - smoothstep(0.0, 0.26, abs(flake - 0.74));
+    /* Only about 8 percent flakes.  The body is quiet; the thin lifted
+       edge carries the 10 mm lip and the grey/brick undercoat is below.   */
+    vec2 fp = vec2(5.0);
+    float flakeN = pfbm(pwarp(uv * fp, fp, 0.45, 3), fp, 4);
+    float flakeFine = fbm2(uv, 130, 2);
+    float flakeField = flakeN + (flakeFine - 0.5) * 0.055;
+    float flake = smoothstep(0.665, 0.705, flakeField);
+    float lipBand = 1.0 - smoothstep(0.0, 0.035, abs(flakeField - 0.685));
+    float pEdge = lipBand * (1.0 - flake);
+    float sLip = (1.0 - smoothstep(0.0, 0.060, abs(flakeField - 0.720))) * flake;
     float subGrain = fbm2(uv, 220, 2);
     vec3 wp = worley2(uv, 90.0, 1.0);
     float subPit = (1.0 - smoothstep(0.0, 0.22, wp.x)) * step(0.6, wp.z);
-    float runs = runMask(uv, 9.0, 2, 0.50, 0.16);
+    float runs = runMask(uv, 9.0, 3, 0.52, 0.35);
 
-    h = -crack * 0.8 - flake * 1.6 - sLip * 0.7 + pEdge * 0.35 - subPit * 0.4
-        + (fine - 0.5) * 0.3 + (stain - 0.5) * 0.4;
-    vec3 paint = vec3(0.265, 0.258, 0.243);
-    col = paint * (0.85 + 0.30 * stain);
-    vec3 sub = vec3(0.118, 0.108, 0.094) * (0.80 + 0.40 * subGrain);
-    sub = mix(sub, vec3(0.085, 0.078, 0.068), subPit * 0.6);
-    col = mix(col, sub, flake);
-    col = mix(col, paint * 1.30, pEdge * (1.0 - flake) * 0.8);
-    col = mix(col, sub * 0.55, sLip * flake * 0.8);
-    col = mix(col, vec3(0.090, 0.085, 0.078), crack * 0.7);
-    col *= 0.90 + 0.20 * stain2;
-    col *= 1.0 - runs * 0.30;
-    col *= grime(uv, 0.30);
-    rough = mix(0.82, 0.96, flake);
-    rough = mix(rough, 0.95, crack);
-    rough = clamp(rough + (fine - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - crack * 0.5 - flake * 0.25 - sLip * 0.35 - subPit * 0.3, 0.0, 1.0);
+    h = -crack * 0.55 - flake * 1.20 - sLip * 0.80 + pEdge * 10.0 - subPit * 0.25
+        + (fine - 0.5) * 0.20 + (stain - 0.5) * 0.20;
+    vec3 paint = s2l(vec3(0.659, 0.620, 0.549)); /* warm 168, 158, 140 */
+    col = paint * (0.94 + 0.12 * stain);
+    float underBrick = smoothstep(0.35, 0.70, fbm2(uv + vec2(0.2, 0.7), 3, 3));
+    vec3 sub = mix(s2l(vec3(0.40, 0.38, 0.35)), s2l(vec3(0.43, 0.25, 0.20)), underBrick * 0.55);
+    sub *= 0.85 + 0.30 * subGrain;
+    sub = mix(sub, s2l(vec3(0.30, 0.28, 0.25)), subPit * 0.45);
+    col = mix(col, sub, flake * 0.88);
+    col = mix(col, paint * 1.10, pEdge * (1.0 - flake) * 0.75);
+    col = mix(col, sub * 0.72, sLip * flake * 0.55);
+    col = mix(col, col * 0.82, crack * 0.45);
+    col *= 0.97 + 0.06 * stain2;
+    col *= 1.0 - runs * 0.12;
+    col *= grime(uv, 0.25);
+    rough = mix(0.84, 0.94, flake);
+    rough = mix(rough, 0.96, crack);
+    rough = clamp(rough + (fine - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - crack * 0.30 - flake * 0.12 - sLip * 0.25 - subPit * 0.20, 0.0, 1.0);
 }
 
 /* 9 stone — limestone ashlar 0.6 x 0.3, tooled edges --------------------- */
@@ -573,20 +597,20 @@ void mat_9(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float hgt  = hash12(cell + 7.0);
     vec2 eb = min(f, 1.0 - f);
     float bevel = smoothstep(0.0, 0.08, eb.x) * smoothstep(0.0, 0.08, eb.y);
-    float runs = runMask(uv, 8.0, 2, 0.50, 0.18);
-    float moss = mort * smoothstep(0.55, 0.80, fbm2(uv, 14, 3));
+    float runs = runMask(uv, 8.0, 3, 0.52, 0.35);
+    float moss = mort * smoothstep(0.55, 0.85, fbm2(uv, 14, 3));
 
     h = -mort * 5.0 + bevel * 1.5 + (hgt - 0.5) * 1.2 + (grain - 0.5) * 0.4;
-    vec3 base = mix(vec3(0.205, 0.200, 0.185), vec3(0.285, 0.275, 0.255), tone);
-    col = base * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.105, 0.102, 0.095), mort * 0.85);
-    col = mix(col, vec3(0.055, 0.070, 0.035), moss * 0.7);
-    col = mix(col, col * 0.80, smoothstep(0.6, 0.9, veins) * 0.40);
-    col *= 1.0 - runs * 0.30;
-    col *= grime(uv, 0.30);
+    vec3 base = mix(s2l(vec3(0.588, 0.565, 0.518)), s2l(vec3(0.64, 0.61, 0.56)), tone);
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.48, 0.46, 0.42)), mort * 0.70);
+    col = mix(col, s2l(vec3(0.25, 0.32, 0.16)), moss * 0.45);
+    col = mix(col, col * 0.88, smoothstep(0.60, 0.95, veins) * 0.20);
+    col *= 1.0 - runs * 0.12;
+    col *= grime(uv, 0.25);
     rough = mix(0.75, 0.90, mort);
     rough = clamp(rough + (grain - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - mort * 0.5 - (1.0 - bevel) * 0.20, 0.0, 1.0);
+    ao = clamp(1.0 - mort * 0.40 - (1.0 - bevel) * 0.15, 0.0, 1.0);
 }
 
 /* 10 corrugated — 0.1 m period, rust at bottom and bolts ----------------- */
@@ -595,58 +619,68 @@ void mat_10(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float ph = fract(uv.x * period);
     float prof = sin(ph * 6.28318530718);
     float ridge = prof * 0.5 + 0.5;
-    /* small bolts */
     vec2 bp = uv * vec2(4.0, 6.0);
     vec2 bf = fract(bp) - 0.5;
     float bd = length(bf * vec2(0.5, 0.333));
     float bolt = 1.0 - smoothstep(0.012, 0.030, bd);
-    /* rust: irregular over the whole height, wraps at the tile seam */
+
+    /* Rust is carried by long vertical runs, with a soft 35 percent cover. */
     float rustN = fbm2v(uv, vec2(7.0, 3.0), 4);
-    float rustRun = runMask(uv, 12.0, 2, 0.46, 0.18);
-    float rust = smoothstep(0.46, 0.68, rustN * 0.75 + rustRun * 0.45);
-    rust = clamp(rust + bolt * 0.55 * smoothstep(0.30, 0.60, rustRun), 0.0, 1.0);
+    float rustRun = runMask(uv, 12.0, 3, 0.48, 0.35);
+    float rustFine = fbm2(uv, 90, 2);
+    float rustField = rustN * 0.35 + rustRun * 0.65 + (rustFine - 0.5) * 0.08;
+    float rust = smoothstep(0.50, 0.85, rustField);
+    rust = clamp(rust * 0.85 + bolt * 0.25 * smoothstep(0.35, 0.70, rustRun), 0.0, 1.0);
     float streak = fbm2v(uv, vec2(14.0, 2.0), 4);
     float stain = fbm2(uv, 3, 4);
-    h = prof * 1.5 - bolt * 1.0 - rust * 0.8 + (rustN - 0.5) * 0.3;
-    vec3 paint = vec3(0.115, 0.130, 0.118);
-    col = paint * (0.80 + 0.40 * stain);
-    col = mix(col, vec3(0.085, 0.048, 0.028), rust * 0.85);
-    col = mix(col, vec3(0.070, 0.070, 0.075), bolt * 0.60);
-    col = mix(col, col * 0.70, smoothstep(0.5, 0.85, streak) * 0.50);
-    col *= grime(uv, 0.35);
+    h = prof * 1.5 - bolt * 1.0 - rust * 0.40 + (rustN - 0.5) * 0.20;
+    vec3 paint = s2l(vec3(0.43, 0.47, 0.42));
+    col = paint * (0.92 + 0.16 * stain);
+    col = mix(col, s2l(vec3(0.43, 0.25, 0.14)), rust * 0.80);
+    col = mix(col, s2l(vec3(0.40, 0.40, 0.42)), bolt * 0.50);
+    col *= 1.0 - smoothstep(0.50, 0.85, streak) * 0.10;
+    col *= grime(uv, 0.28);
     rough = mix(0.55, 0.90, rust);
     rough = mix(rough, 0.40, bolt);
-    rough = clamp(rough + (stain - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - rust * 0.4 - bolt * 0.3 - (1.0 - ridge) * 0.15, 0.0, 1.0);
+    rough = clamp(rough + (stain - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - rust * 0.25 - bolt * 0.25 - (1.0 - ridge) * 0.10, 0.0, 1.0);
 }
 
 /* 11 metal_paint — painted steel, scratches, chips with rust halo -------- */
 void mat_11(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 4, 4);
     float fine = fbm2(uv, 120, 2);
-    float scr = 1.0 - smoothstep(0.0, 0.015, abs(fbm2v(uv, vec2(5.0, 50.0), 3) - 0.5));
+    float scr = smoothstep(0.68, 0.82, fbm2v(uv, vec2(5.0, 50.0), 3));
+    scr *= smoothstep(0.40, 0.75, fbm2(uv, 18, 3));
 
-    /* small chips 5-40 mm, rust halo, and rust bleeding downwards */
-    float halo, haloA;
+    /* Damage is sparse and local to panel edges, scratches and chip rims. */
+    float halo;
     float chip = paintChipField(uv, halo);
-    float chipA = paintChipField(uv + vec2(0.0, 0.035), haloA);
-    float bleed = chipA * (1.0 - chip) * smoothstep(0.20, 0.60, runMask(uv, 18.0, 2, 0.40, 0.30));
-    float runs = runMask(uv, 8.0, 2, 0.50, 0.18);
+    float haloBelow;
+    float chipBelow = paintChipField(uv + vec2(0.0, 0.035), haloBelow);
+    float bleed = chipBelow * (1.0 - chip) * smoothstep(0.35, 0.70, runMask(uv, 18.0, 3, 0.42, 0.35));
+    float runs = runMask(uv, 8.0, 3, 0.52, 0.35);
+    vec2 ed = min(uv, 1.0 - uv);
+    float edge = 1.0 - smoothstep(0.0, 0.055, min(ed.x, ed.y));
+    float edgeNoise = fbm2(uv, 24, 3);
+    float edgeRust = edge * smoothstep(0.35, 0.70, edgeNoise) * 0.22;
+    float rust = clamp(halo * 0.75 + chip * 0.55 + bleed * 0.30 + edgeRust + scr * 0.10, 0.0, 1.0);
 
-    h = -chip * 0.8 - halo * 0.3 - bleed * 0.2 + (fine - 0.5) * 0.2 - scr * 0.2;
-    vec3 paint = vec3(0.120, 0.135, 0.122);
-    col = paint * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.300, 0.305, 0.300), scr * 0.5);
-    col = mix(col, vec3(0.105, 0.055, 0.028), halo * 0.8);
-    col = mix(col, vec3(0.070, 0.040, 0.022), chip * 0.9);
-    col = mix(col, vec3(0.085, 0.048, 0.026), bleed * 0.7);
-    col *= 1.0 - runs * 0.25;
-    col *= grime(uv, 0.30);
-    rough = mix(0.48, 0.88, halo);
+    h = -chip * 0.55 - halo * 0.18 - bleed * 0.12 + (fine - 0.5) * 0.12 - scr * 0.12;
+    vec3 paint = s2l(vec3(0.43, 0.48, 0.44));
+    col = paint * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.65, 0.66, 0.64)), scr * 0.25);
+    col = mix(col, s2l(vec3(0.43, 0.25, 0.14)), halo * 0.65);
+    col = mix(col, s2l(vec3(0.30, 0.17, 0.10)), chip * 0.55);
+    col = mix(col, s2l(vec3(0.38, 0.22, 0.12)), bleed * 0.35);
+    col = mix(col, s2l(vec3(0.40, 0.23, 0.13)), edgeRust * 0.55);
+    col *= 1.0 - runs * 0.10;
+    col *= grime(uv, 0.25);
+    rough = mix(0.50, 0.86, halo);
     rough = mix(rough, 0.80, chip);
-    rough = mix(rough, 0.30, scr);
-    rough = clamp(rough + (fine - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - chip * 0.5 - halo * 0.2 - bleed * 0.2, 0.0, 1.0);
+    rough = mix(rough, 0.34, scr);
+    rough = clamp(rough + (fine - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - chip * 0.30 - halo * 0.10 - bleed * 0.10, 0.0, 1.0);
 }
 
 /* 12 steel — brushed bare steel, smudges --------------------------------- */
@@ -671,7 +705,6 @@ void mat_12(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
 
 /* 13 roof_tar — tar and gravel ------------------------------------------- */
 void mat_13(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
-    /* overlapping bitumen sheets: 3 courses, staggered vertical joints */
     vec2 sp = uv * vec2(2.0, 3.0);
     float row = floor(sp.y);
     vec2 fp = vec2(sp.x + mod(row, 2.0) * 0.5, sp.y);
@@ -683,32 +716,30 @@ void mat_13(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float vseam = 1.0 - smoothstep(0.004, 0.012, d.x);
     float seam = max(hseam, vseam * 0.7);
     float lip = smoothstep(0.0, 0.05, f.y) * (1.0 - smoothstep(0.05, 0.16, f.y));
-    /* gravel grain */
     vec3 w = worleyW(uv, 170.0, 1.0, 0.30, 2);
-    float gravel = smoothstep(0.02, 0.20, w.y - w.x);
+    float gravel = smoothstep(0.02, 0.24, w.y - w.x);
     float gid = w.z;
     float grit = fbm2(uv, 300, 2);
-    /* puddles / wet patches */
-    float puddle = dirtMask(uv, 4.0, 2, 0.56, 0.10);
+    float puddle = dirtMask(uv, 4.0, 3, 0.58, 0.35);
     float stain = fbm2(uv, 3, 4);
     vec3 wc = worley2(uv, 7.0, 1.0);
-    float crack = 1.0 - smoothstep(0.0, 0.05, wc.y - wc.x);
-    crack *= smoothstep(0.4, 0.7, fbm2(uv, 3, 2));
+    float crack = 1.0 - smoothstep(0.0, 0.060, wc.y - wc.x);
+    crack *= smoothstep(0.40, 0.75, fbm2(uv, 3, 3));
 
-    h = gravel * 1.2 + lip * 1.0 - seam * 2.5 - crack * 1.5 + (stain - 0.5) * 0.5;
-    vec3 base = vec3(0.038, 0.038, 0.040);
-    col = mix(base, vec3(0.085, 0.083, 0.080), gravel);
-    col = mix(col, vec3(0.110, 0.105, 0.098), gid * 0.35 * gravel);
-    col *= 0.80 + 0.40 * stain;
-    col = mix(col, vec3(0.020, 0.020, 0.022), seam * 0.8);
-    col = mix(col, vec3(0.016, 0.016, 0.018), crack * 0.7);
-    col = mix(col, vec3(0.014, 0.015, 0.017), puddle * 0.85);
-    col *= grime(uv, 0.40);
-    rough = mix(0.60, 0.85, gravel);
-    rough = mix(rough, 0.30, crack);
-    rough = mix(rough, 0.06, puddle);
+    h = gravel * 0.85 + lip * 0.70 - seam * 2.0 - crack * 1.0 + (stain - 0.5) * 0.25;
+    vec3 base = s2l(vec3(0.235, 0.235, 0.245));
+    col = mix(base, s2l(vec3(0.36, 0.35, 0.34)), gravel * 0.70);
+    col = mix(col, s2l(vec3(0.43, 0.41, 0.38)), gid * 0.20 * gravel);
+    col *= 0.92 + 0.16 * stain;
+    col = mix(col, col * 0.62, seam * 0.60);
+    col = mix(col, col * 0.70, crack * 0.45);
+    col = mix(col, col * 0.72, puddle * 0.35);
+    col *= grime(uv, 0.28);
+    rough = mix(0.66, 0.84, gravel);
+    rough = mix(rough, 0.42, crack * 0.60);
+    rough = mix(rough, 0.12, puddle * 0.70);
     rough = clamp(rough, 0.05, 1.0);
-    ao = clamp(1.0 - seam * 0.5 - crack * 0.5 - (1.0 - gravel) * 0.2, 0.0, 1.0);
+    ao = clamp(1.0 - seam * 0.35 - crack * 0.30 - (1.0 - gravel) * 0.10, 0.0, 1.0);
 }
 
 /* 14 floor_vinyl — 0.3 m commercial tiles, two creams -------------------- */
@@ -725,26 +756,25 @@ void mat_14(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float dirt = fbm2(uv, 3, 4);
     float cd = length(abs(f - 0.5) * 2.0);
     float miss = smoothstep(1.15, 1.35, cd + (fbm2(uv, 40, 2) - 0.5) * 0.4) * step(0.85, hash12(cell + 5.0));
-    /* traffic wear and spilled grime, warped so the edges are not straight */
-    float wear = dirtMask(uv, 6.0, 2, 0.48, 0.22);
-    float spill = raggedMask(uv, 9.0, 2, 0.62, 0.06, 80.0, 0.30);
+    float wear = dirtMask(uv, 6.0, 3, 0.50, 0.35);
+    float spill = raggedMask(uv, 9.0, 3, 0.66, 0.35, 80.0, 0.22);
 
-    h = -joint * 1.0 - miss * 1.5 + (scuff - 0.5) * 0.2;
+    h = -joint * 1.0 - miss * 1.5 + (scuff - 0.5) * 0.12;
     vec3 cream1 = vec3(0.340, 0.328, 0.292);
     vec3 cream2 = vec3(0.285, 0.272, 0.245);
     col = mix(cream1, cream2, tone);
-    col *= 0.85 + 0.30 * stain;
-    col = mix(col, vec3(0.180, 0.175, 0.160), joint * 0.65);
-    col = mix(col, vec3(0.110, 0.105, 0.098), miss * 0.75);
-    col = mix(col, col * 0.70, smoothstep(0.55, 0.85, scuff) * 0.50);
-    col = mix(col, col * 0.55, wear * 0.6);
-    col = mix(col, vec3(0.075, 0.070, 0.062), spill * 0.6);
-    col *= 0.85 + 0.30 * dirt;
+    col *= 0.94 + 0.12 * stain;
+    col = mix(col, s2l(vec3(0.48, 0.46, 0.42)), joint * 0.50);
+    col = mix(col, s2l(vec3(0.34, 0.32, 0.29)), miss * 0.55);
+    col = mix(col, col * 0.86, smoothstep(0.50, 0.85, scuff) * 0.12);
+    col = mix(col, col * 0.88, wear * 0.18);
+    col = mix(col, s2l(vec3(0.30, 0.28, 0.25)), spill * 0.22);
+    col *= 0.94 + 0.12 * dirt;
     rough = mix(0.45, 0.70, joint);
     rough = mix(rough, 0.80, miss);
-    rough = mix(rough, 0.30, spill);
-    rough = clamp(rough + (scuff - 0.5) * 0.15, 0.05, 1.0);
-    ao = clamp(1.0 - joint * 0.4 - miss * 0.5, 0.0, 1.0);
+    rough = mix(rough, 0.38, spill * 0.60);
+    rough = clamp(rough + (scuff - 0.5) * 0.10, 0.05, 1.0);
+    ao = clamp(1.0 - joint * 0.30 - miss * 0.35, 0.0, 1.0);
 }
 
 /* 15 floor_lino — speckled hospital linoleum ----------------------------- */
@@ -754,21 +784,21 @@ void mat_15(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float stain = fbm2(uv, 4, 4);
     float scuff = fbm2v(uv, vec2(3.0, 20.0), 3);
     float fine = fbm2(uv, 150, 2);
-    float wear = dirtMask(uv + vec2(0.4, 0.2), 3.0, 2, 0.46, 0.24);
-    float stain2 = raggedMask(uv, 7.0, 2, 0.60, 0.08, 60.0, 0.30);
+    float wear = dirtMask(uv + vec2(0.4, 0.2), 3.0, 3, 0.50, 0.35);
+    float stain2 = raggedMask(uv, 7.0, 3, 0.64, 0.35, 60.0, 0.22);
 
-    h = (fine - 0.5) * 0.15 - speck * 0.10;
-    vec3 base = vec3(0.300, 0.310, 0.295);
-    col = base * (0.88 + 0.24 * stain);
-    col = mix(col, vec3(0.140, 0.155, 0.140), speck * 0.60);
-    col = mix(col, col * 0.75, smoothstep(0.5, 0.85, scuff) * 0.60);
-    col = mix(col, col * 0.60, wear * 0.5);
-    col = mix(col, vec3(0.085, 0.080, 0.072), stain2 * 0.5);
-    col *= grime(uv, 0.35);
-    rough = mix(0.40, 0.60, stain);
-    rough = mix(rough, 0.25, stain2);
-    rough = clamp(rough + (scuff - 0.5) * 0.20, 0.05, 1.0);
-    ao = 1.0 - speck * 0.20;
+    h = (fine - 0.5) * 0.10 - speck * 0.06;
+    vec3 base = s2l(vec3(0.66, 0.68, 0.64));
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.40, 0.44, 0.39)), speck * 0.40);
+    col = mix(col, col * 0.88, smoothstep(0.50, 0.85, scuff) * 0.15);
+    col = mix(col, col * 0.90, wear * 0.15);
+    col = mix(col, s2l(vec3(0.38, 0.36, 0.32)), stain2 * 0.20);
+    col *= grime(uv, 0.25);
+    rough = mix(0.42, 0.58, stain);
+    rough = mix(rough, 0.34, stain2 * 0.50);
+    rough = clamp(rough + (scuff - 0.5) * 0.12, 0.05, 1.0);
+    ao = 1.0 - speck * 0.12;
 }
 
 /* 16 wall_tile — glazed ceramic 0.15 m, dirty grout ---------------------- */
@@ -778,30 +808,30 @@ void mat_16(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     vec2 f = fract(p);
     float cid = hash12(cell);
     vec2 d = min(f, 1.0 - f) * 0.15;
-    float grout = 1.0 - smoothstep(0.003, 0.008, min(d.x, d.y));
+    float grout = 1.0 - smoothstep(0.002, 0.006, min(d.x, d.y));
     float stain = fbm2(uv, 5, 4);
     float grimeN = fbm2(uv, 12, 3);
     float cr = ridge2(uv, 16, 3);
-    float crack = smoothstep(0.80, 0.92, cr) * step(0.80, hash12(cell + 9.0));
+    float crack = smoothstep(0.84, 0.95, cr) * step(0.80, hash12(cell + 9.0));
     vec2 eb = min(f, 1.0 - f);
     float bevel = smoothstep(0.0, 0.10, eb.x) * smoothstep(0.0, 0.10, eb.y);
-    float miss = step(0.94, hash12(cell + 21.0)) * smoothstep(0.3, 0.7, fbm2(uv, 30, 2));
-    float runs = runMask(uv, 10.0, 2, 0.50, 0.16);
+    float miss = step(0.94, hash12(cell + 21.0)) * smoothstep(0.35, 0.70, fbm2(uv, 30, 2));
+    float runs = runMask(uv, 10.0, 3, 0.52, 0.35);
 
-    h = -grout * 2.0 + bevel * 0.8 - crack * 0.5 - miss * 2.0 + (cid - 0.5) * 0.2;
-    vec3 base = mix(vec3(0.330, 0.340, 0.325), vec3(0.280, 0.295, 0.280), cid);
-    col = base * (0.90 + 0.20 * stain);
-    col = mix(col, vec3(0.130, 0.125, 0.115), grout * 0.85);
-    col = mix(col, vec3(0.090, 0.085, 0.078), miss * 0.8);
-    col = mix(col, col * 0.60, crack * 0.70);
-    col = mix(col, col * 0.80, smoothstep(0.5, 0.8, grimeN) * 0.50);
-    col *= 1.0 - runs * 0.30;
-    col *= grime(uv, 0.30);
-    rough = mix(0.15, 0.85, grout);
-    rough = mix(rough, 0.50, crack);
-    rough = mix(rough, 0.90, miss);
-    rough = clamp(rough + (grimeN - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - grout * 0.6 - crack * 0.3 - miss * 0.5, 0.0, 1.0);
+    h = -grout * 1.5 + bevel * 0.65 - crack * 0.35 - miss * 1.5 + (cid - 0.5) * 0.12;
+    vec3 base = mix(s2l(vec3(0.78, 0.80, 0.78)), s2l(vec3(0.88, 0.89, 0.86)), cid);
+    col = base * (0.96 + 0.08 * stain);
+    col = mix(col, s2l(vec3(0.55, 0.54, 0.50)), grout * 0.55);
+    col = mix(col, s2l(vec3(0.34, 0.32, 0.29)), miss * 0.50);
+    col = mix(col, col * 0.78, crack * 0.40);
+    col *= 1.0 - smoothstep(0.45, 0.80, grimeN) * 0.08;
+    col *= 1.0 - runs * 0.10;
+    col *= grime(uv, 0.22);
+    rough = mix(0.12, 0.78, grout);
+    rough = mix(rough, 0.48, crack);
+    rough = mix(rough, 0.88, miss);
+    rough = clamp(rough + (grimeN - 0.5) * 0.06, 0.05, 1.0);
+    ao = clamp(1.0 - grout * 0.40 - crack * 0.20 - miss * 0.35, 0.0, 1.0);
 }
 
 /* 17 ceiling_tile — 0.6 m mineral fibre in a metal grid ------------------ */
@@ -811,26 +841,33 @@ void mat_17(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     vec2 f = fract(p);
     float cid = hash12(cell);
     vec2 d = min(f, 1.0 - f) * 0.6;
-    float grid = 1.0 - smoothstep(0.008, 0.018, min(d.x, d.y));
+    float grid = 1.0 - smoothstep(0.006, 0.014, min(d.x, d.y));
     vec3 w = worley2(uv, 160.0, 1.0);
     float pin = (1.0 - smoothstep(0.0, 0.12, w.x)) * step(0.6, w.z);
     float stain = fbm2(uv, 3, 4);
-    float water = smoothstep(0.55, 0.80, fbm2(uv + vec2(0.3, 0.1), 6, 4));
+    float water = dirtMask(uv + vec2(0.3, 0.1), 6.0, 3, 0.58, 0.35);
     float fibre = fbm2(uv, 90, 2);
-    float sag = raggedMask(uv, 5.0, 2, 0.62, 0.06, 50.0, 0.30);
+    float sag = raggedMask(uv, 5.0, 3, 0.66, 0.35, 50.0, 0.22);
 
-    h = -grid * 3.0 - pin * 0.5 - sag * 1.5 + (fibre - 0.5) * 0.3 + (cid - 0.5) * 0.3;
-    vec3 base = vec3(0.330, 0.322, 0.300);
-    col = base * (0.85 + 0.30 * stain);
-    col = mix(col, vec3(0.160, 0.160, 0.165), grid * 0.80);
-    col = mix(col, vec3(0.180, 0.125, 0.065), water * 0.75);
-    col = mix(col, vec3(0.150, 0.145, 0.135), pin * 0.50);
-    col = mix(col, col * 0.70, sag * 0.5);
-    col *= grime(uv, 0.30);
-    rough = mix(0.85, 0.40, grid);
-    rough = mix(rough, 0.60, water);
-    rough = clamp(rough + (fibre - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - grid * 0.5 - pin * 0.4 - water * 0.2 - sag * 0.3, 0.0, 1.0);
+    /* A few jittered rings, not a full-sheet brown noise stain. */
+    vec3 ww = worley2(uv, 5.0, 1.0);
+    float ring = 1.0 - smoothstep(0.0, 0.045, abs(ww.x - 0.34));
+    ring *= step(0.86, ww.z);
+    ring *= smoothstep(0.25, 0.65, fbm2(uv, 9, 3));
+
+    h = -grid * 2.5 - pin * 0.35 - sag * 0.80 - ring * 0.10 + (fibre - 0.5) * 0.20 + (cid - 0.5) * 0.18;
+    vec3 base = s2l(vec3(0.86, 0.85, 0.80));
+    col = base * (0.96 + 0.08 * stain);
+    col = mix(col, s2l(vec3(0.48, 0.49, 0.50)), grid * 0.55);
+    col = mix(col, s2l(vec3(0.48, 0.32, 0.18)), water * 0.10);
+    col = mix(col, s2l(vec3(0.48, 0.32, 0.18)), ring * 0.28);
+    col = mix(col, s2l(vec3(0.46, 0.44, 0.40)), pin * 0.30);
+    col = mix(col, col * 0.88, sag * 0.15);
+    col *= grime(uv, 0.22);
+    rough = mix(0.84, 0.46, grid);
+    rough = mix(rough, 0.62, water * 0.50);
+    rough = clamp(rough + (fibre - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - grid * 0.35 - pin * 0.25 - water * 0.08 - ring * 0.10 - sag * 0.15, 0.0, 1.0);
 }
 
 /* 18 wood_planks — 0.2 m boards along V, grain, nails, gaps -------------- */
@@ -843,27 +880,27 @@ void mat_18(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float grain = fbm2v(uv, vec2(60.0, 3.0), 4);
     float rings = sin((uv.y * 40.0 + fbm2v(uv, vec2(8.0, 2.0), 3) * 6.0) * 6.28318530718) * 0.5 + 0.5;
     float knots = worley2v(uv, vec2(12.0, 36.0), 1.0).x;
-    float knot = 1.0 - smoothstep(0.0, 0.15, knots);
+    float knot = 1.0 - smoothstep(0.0, 0.18, knots);
     float stain = fbm2(uv, 4, 4);
     float weather = fbm2(uv, 8, 3);
     vec2 np = uv * vec2(10.0, 6.0);
     vec2 nf = fract(np) - 0.5;
     float nail = 1.0 - smoothstep(0.02, 0.05, length(nf));
-    float rot = raggedMask(uv, 8.0, 2, 0.62, 0.06, 70.0, 0.30);
+    float rot = raggedMask(uv, 8.0, 3, 0.66, 0.35, 70.0, 0.22);
 
-    h = -gap * 2.0 + (grain - 0.5) * 0.6 + rings * 0.3 - knot * 0.8 - nail * 0.5 - rot * 1.0;
-    vec3 base = mix(vec3(0.075, 0.058, 0.042), vec3(0.135, 0.105, 0.075), cid);
-    col = base * (0.80 + 0.40 * stain);
-    col = mix(col, col * 0.60, smoothstep(0.4, 0.8, grain) * 0.50);
-    col = mix(col, vec3(0.045, 0.042, 0.038), gap * 0.70);
-    col = mix(col, vec3(0.050, 0.050, 0.055), nail * 0.80);
-    col = mix(col, vec3(0.180, 0.175, 0.165), smoothstep(0.6, 0.9, weather) * 0.45);
-    col = mix(col, vec3(0.040, 0.035, 0.030), rot * 0.7);
-    col *= grime(uv, 0.35);
+    h = -gap * 2.0 + (grain - 0.5) * 0.45 + rings * 0.22 - knot * 0.55 - nail * 0.40 - rot * 0.50;
+    vec3 base = mix(s2l(vec3(0.34, 0.25, 0.17)), s2l(vec3(0.48, 0.36, 0.24)), cid);
+    col = base * (0.92 + 0.16 * stain);
+    col = mix(col, col * 0.72, smoothstep(0.40, 0.80, grain) * 0.25);
+    col = mix(col, s2l(vec3(0.20, 0.19, 0.17)), gap * 0.50);
+    col = mix(col, s2l(vec3(0.28, 0.28, 0.30)), nail * 0.60);
+    col = mix(col, s2l(vec3(0.62, 0.59, 0.53)), smoothstep(0.55, 0.90, weather) * 0.15);
+    col = mix(col, col * 0.78, rot * 0.25);
+    col *= grime(uv, 0.25);
     rough = mix(0.75, 0.90, gap);
-    rough = mix(rough, 0.95, rot);
-    rough = clamp(rough + (grain - 0.5) * 0.15, 0.05, 1.0);
-    ao = clamp(1.0 - gap * 0.6 - knot * 0.3 - nail * 0.4 - rot * 0.3, 0.0, 1.0);
+    rough = mix(rough, 0.94, rot * 0.65);
+    rough = clamp(rough + (grain - 0.5) * 0.10, 0.05, 1.0);
+    ao = clamp(1.0 - gap * 0.45 - knot * 0.20 - nail * 0.30 - rot * 0.15, 0.0, 1.0);
 }
 
 /* 19 plywood ------------------------------------------------------------- */
@@ -874,78 +911,79 @@ void mat_19(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float plyPatch = fbm2(uv, 6, 3);
     float seam = 1.0 - smoothstep(0.0, 0.004, abs(uv.x - 0.5));
     float stain2 = fbm2(uv + vec2(0.4, 0.2), 10, 3);
-    float water = raggedMask(uv, 6.0, 2, 0.60, 0.08, 60.0, 0.30);
+    float water = raggedMask(uv, 6.0, 3, 0.64, 0.35, 60.0, 0.22);
 
-    h = (grain - 0.5) * 0.5 + rings * 0.2 - seam * 1.0 + (stain - 0.5) * 0.3 - water * 0.6;
-    vec3 base = vec3(0.160, 0.125, 0.085);
-    col = base * (0.80 + 0.40 * stain);
-    col = mix(col, col * 0.60, smoothstep(0.4, 0.8, grain) * 0.50);
-    col = mix(col, vec3(0.075, 0.060, 0.042), seam * 0.60);
-    col = mix(col, vec3(0.210, 0.190, 0.160), smoothstep(0.6, 0.9, plyPatch) * 0.40);
-    col = mix(col, vec3(0.070, 0.058, 0.045), water * 0.6);
-    col *= 0.90 + 0.20 * stain2;
-    col *= grime(uv, 0.35);
-    rough = 0.70 + (grain - 0.5) * 0.20;
-    rough = mix(rough, 0.85, water);
+    h = (grain - 0.5) * 0.40 + rings * 0.18 - seam * 0.80 + (stain - 0.5) * 0.18 - water * 0.30;
+    vec3 base = s2l(vec3(0.50, 0.39, 0.27));
+    col = base * (0.92 + 0.16 * stain);
+    col = mix(col, col * 0.76, smoothstep(0.40, 0.80, grain) * 0.20);
+    col = mix(col, s2l(vec3(0.30, 0.24, 0.17)), seam * 0.40);
+    col = mix(col, s2l(vec3(0.62, 0.55, 0.43)), smoothstep(0.55, 0.90, plyPatch) * 0.12);
+    col = mix(col, col * 0.82, water * 0.18);
+    col *= 0.94 + 0.12 * stain2;
+    col *= grime(uv, 0.25);
+    rough = 0.70 + (grain - 0.5) * 0.14;
+    rough = mix(rough, 0.84, water * 0.65);
     rough = clamp(rough, 0.05, 1.0);
-    ao = 1.0 - seam * 0.5;
+    ao = 1.0 - seam * 0.35;
 }
 
 /* 20 rubble — broken concrete, dust, brick bits -------------------------- */
 void mat_20(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
-    /* big broken chunks among small rubble */
     vec3 wb = worleyW(uv, 7.0, 1.0, 0.65, 3);
     float bigD = wb.x + (fbm2(uv, 40.0, 3) - 0.5) * 0.25;
-    float big = smoothstep(0.0, 0.30, bigD);
+    float big = smoothstep(0.0, 0.35, bigD);
     float bigId = wb.z;
     vec3 ws = worleyW(uv, 26.0, 1.0, 0.60, 2);
     float smallD = ws.x + (fbm2(uv, 120.0, 2) - 0.5) * 0.20;
-    float small = smoothstep(0.0, 0.26, smallD);
+    float small = smoothstep(0.0, 0.30, smallD);
     float smallId = ws.z;
     float dust = fbm2(uv, 8, 4);
     float fine = fbm2(uv, 120, 2);
     vec3 wbr = worley2(uv, 40.0, 1.0);
-    float brick = smoothstep(0.0, 0.20, wbr.y - wbr.x) * step(0.80, wbr.z);
+    float brick = smoothstep(0.0, 0.24, wbr.y - wbr.x) * step(0.80, wbr.z);
 
     float chunk = max(big, small * 0.85);
-    h = big * 5.0 + small * 2.5 + (fine - 0.5) * 0.8 - (1.0 - chunk) * 1.5;
-    vec3 conc = mix(vec3(0.150, 0.146, 0.138), vec3(0.230, 0.222, 0.208), bigId);
-    conc = mix(conc, vec3(0.120, 0.116, 0.110), smallId * 0.5);
-    col = conc * (0.80 + 0.40 * dust);
-    col = mix(col, vec3(0.085, 0.082, 0.078), (1.0 - chunk) * 0.5);
-    col = mix(col, vec3(0.130, 0.060, 0.040), brick * 0.8);
-    col = mix(col, vec3(0.200, 0.190, 0.175), smoothstep(0.55, 0.9, dust) * 0.45);
-    col *= grime(uv, 0.35);
-    rough = mix(0.92, 0.82, chunk);
-    rough = clamp(rough + (fine - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - (1.0 - chunk) * 0.45 - brick * 0.2, 0.0, 1.0);
+    h = big * 5.0 + small * 2.5 + (fine - 0.5) * 0.60 - (1.0 - chunk) * 1.0;
+    vec3 conc = mix(s2l(vec3(0.48, 0.46, 0.42)), s2l(vec3(0.62, 0.59, 0.54)), bigId);
+    conc = mix(conc, s2l(vec3(0.42, 0.40, 0.37)), smallId * 0.35);
+    col = conc * (0.92 + 0.16 * dust);
+    col = mix(col, s2l(vec3(0.34, 0.33, 0.31)), (1.0 - chunk) * 0.20);
+    col = mix(col, s2l(vec3(0.45, 0.25, 0.20)), brick * 0.55);
+    col = mix(col, s2l(vec3(0.60, 0.57, 0.51)), smoothstep(0.55, 0.90, dust) * 0.15);
+    col *= grime(uv, 0.25);
+    rough = mix(0.92, 0.84, chunk);
+    rough = clamp(rough + (fine - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - (1.0 - chunk) * 0.30 - brick * 0.15, 0.0, 1.0);
 }
 
 /* 21 soil — wet mud, leaves, grass --------------------------------------- */
 void mat_21(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float mud = fbm2(uv, 6, 4);
     float clod = worleyW(uv, 30.0, 1.0, 0.50, 3).x;
-    float clodM = 1.0 - smoothstep(0.0, 0.30, clod);
+    float clodM = 1.0 - smoothstep(0.0, 0.35, clod);
     vec3 wl = worley2(uv, 50.0, 1.0);
-    float leaf = smoothstep(0.0, 0.20, wl.y - wl.x) * step(0.75, wl.z);
+    float leaf = smoothstep(0.0, 0.24, wl.y - wl.x) * step(0.75, wl.z);
     vec3 wg = worley2(uv, 90.0, 1.0);
-    float grass = (1.0 - smoothstep(0.0, 0.15, wg.x)) * step(0.85, wg.z);
+    float grass = (1.0 - smoothstep(0.0, 0.18, wg.x)) * step(0.85, wg.z);
     float wet = fbm2(uv, 3, 3);
-    float puddle = dirtMask(uv, 4.0, 2, 0.56, 0.10);
-    float dirt = dirtMask(uv + vec2(0.3, 0.7), 6.0, 2, 0.46, 0.24);
+    float puddle = dirtMask(uv, 4.0, 3, 0.58, 0.35);
+    float dirt = dirtMask(uv + vec2(0.3, 0.7), 6.0, 3, 0.50, 0.35);
 
-    h = clodM * 2.0 + (mud - 0.5) * 1.0 - leaf * 0.5 - grass * 0.3 - puddle * 1.5;
-    vec3 base = mix(vec3(0.050, 0.040, 0.030), vec3(0.085, 0.068, 0.050), mud);
-    col = base * (0.80 + 0.40 * wet);
-    col = mix(col, vec3(0.095, 0.072, 0.030), leaf * 0.70);
-    col = mix(col, vec3(0.045, 0.070, 0.025), grass * 0.70);
-    col = mix(col, col * 0.60, smoothstep(0.5, 0.8, wet) * 0.50);
-    col = mix(col, vec3(0.018, 0.019, 0.020), puddle * 0.85);
-    col *= 1.0 - dirt * 0.30;
-    rough = mix(0.85, 0.35, smoothstep(0.5, 0.8, wet));
-    rough = mix(rough, 0.08, puddle);
+    h = clodM * 1.6 + (mud - 0.5) * 0.60 - leaf * 0.35 - grass * 0.20 - puddle * 0.80;
+    vec3 base = s2l(vec3(0.329, 0.275, 0.204)); /* 84, 70, 52 */
+    base *= mix(0.88, 1.12, mud);
+    col = base * (0.94 + 0.12 * wet);
+    col = mix(col, s2l(vec3(0.38, 0.28, 0.12)), leaf * 0.45);
+    col = mix(col, s2l(vec3(0.20, 0.30, 0.12)), grass * 0.45);
+    col = mix(col, col * 0.82, smoothstep(0.45, 0.80, wet) * 0.12);
+    col = mix(col, s2l(vec3(0.12, 0.13, 0.14)), puddle * 0.30);
+    col *= 1.0 - dirt * 0.10;
+    col *= grime(uv, 0.20);
+    rough = mix(0.85, 0.48, smoothstep(0.45, 0.80, wet));
+    rough = mix(rough, 0.12, puddle * 0.70);
     rough = clamp(rough, 0.05, 1.0);
-    ao = clamp(1.0 - (1.0 - clodM) * 0.3 - leaf * 0.20 - puddle * 0.3, 0.0, 1.0);
+    ao = clamp(1.0 - (1.0 - clodM) * 0.20 - leaf * 0.12 - puddle * 0.18, 0.0, 1.0);
 }
 
 /* 22 drywall — painted interior, scuffs, holes --------------------------- */
@@ -954,24 +992,24 @@ void mat_22(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float fine = fbm2(uv, 100, 2);
     float scuff = fbm2v(uv, vec2(4.0, 12.0), 3);
     vec3 w = worley2(uv, 10.0, 1.0);
-    float hole = (1.0 - smoothstep(0.0, 0.12, w.x)) * step(0.88, w.z);
-    float crack = smoothstep(0.80, 0.92, ridge2(uv, 8, 3));
-    float runs = runMask(uv, 9.0, 2, 0.50, 0.16);
-    float damp = raggedMask(uv, 5.0, 2, 0.60, 0.08, 50.0, 0.30);
+    float hole = (1.0 - smoothstep(0.0, 0.14, w.x)) * step(0.88, w.z);
+    float crack = smoothstep(0.84, 0.95, ridge2(uv, 8, 3));
+    float runs = runMask(uv, 9.0, 3, 0.52, 0.35);
+    float damp = raggedMask(uv, 5.0, 3, 0.64, 0.35, 50.0, 0.22);
 
-    h = -hole * 2.0 - crack * 0.4 + (fine - 0.5) * 0.2 + (stain - 0.5) * 0.3 - damp * 0.5;
-    vec3 base = vec3(0.300, 0.294, 0.278);
-    col = base * (0.88 + 0.24 * stain);
-    col = mix(col, vec3(0.150, 0.145, 0.135), hole * 0.80);
-    col = mix(col, col * 0.70, smoothstep(0.55, 0.85, scuff) * 0.50);
-    col = mix(col, col * 0.80, crack * 0.50);
-    col = mix(col, vec3(0.110, 0.100, 0.085), damp * 0.5);
-    col *= 1.0 - runs * 0.25;
-    col *= grime(uv, 0.30);
-    rough = mix(0.80, 0.90, scuff);
-    rough = mix(rough, 0.95, damp);
-    rough = clamp(rough + (fine - 0.5) * 0.10, 0.05, 1.0);
-    ao = clamp(1.0 - hole * 0.6 - crack * 0.3 - damp * 0.2, 0.0, 1.0);
+    h = -hole * 1.5 - crack * 0.25 + (fine - 0.5) * 0.14 + (stain - 0.5) * 0.16 - damp * 0.25;
+    vec3 base = s2l(vec3(0.72, 0.70, 0.64));
+    col = base * (0.94 + 0.12 * stain);
+    col = mix(col, s2l(vec3(0.32, 0.30, 0.27)), hole * 0.60);
+    col = mix(col, col * 0.86, smoothstep(0.50, 0.85, scuff) * 0.12);
+    col = mix(col, col * 0.86, crack * 0.20);
+    col = mix(col, s2l(vec3(0.40, 0.35, 0.28)), damp * 0.18);
+    col *= 1.0 - runs * 0.10;
+    col *= grime(uv, 0.22);
+    rough = mix(0.82, 0.90, scuff);
+    rough = mix(rough, 0.94, damp * 0.65);
+    rough = clamp(rough + (fine - 0.5) * 0.08, 0.05, 1.0);
+    ao = clamp(1.0 - hole * 0.40 - crack * 0.18 - damp * 0.10, 0.0, 1.0);
 }
 
 /* 23 fabric — canvas tarp weave, folds, stains --------------------------- */
@@ -981,18 +1019,18 @@ void mat_23(vec2 uv, out vec3 col, out float h, out float rough, out float ao){
     float fold2 = fbm2(uv + vec2(0.3, 0.7), 6, 3);
     float stain = fbm2(uv, 5, 4);
     float thread = fbm2(uv, 200, 2);
-    float mildew = raggedMask(uv, 6.0, 2, 0.60, 0.08, 70.0, 0.30);
+    float mildew = raggedMask(uv, 6.0, 3, 0.64, 0.35, 70.0, 0.22);
 
-    h = weave * 0.15 + (fold - 0.5) * 1.5 + (thread - 0.5) * 0.2 - mildew * 0.3;
-    vec3 base = vec3(0.075, 0.080, 0.062);
-    col = base * (0.80 + 0.40 * stain);
-    col = mix(col, col * 0.60, smoothstep(0.5, 0.8, fold2) * 0.40);
-    col = mix(col, vec3(0.040, 0.040, 0.035), smoothstep(0.6, 0.9, stain) * 0.40);
-    col = mix(col, vec3(0.055, 0.060, 0.040), mildew * 0.6);
-    col *= grime(uv, 0.35);
-    rough = 0.90 + (thread - 0.5) * 0.10;
+    h = weave * 0.12 + (fold - 0.5) * 1.0 + (thread - 0.5) * 0.14 - mildew * 0.18;
+    vec3 base = s2l(vec3(0.30, 0.32, 0.25));
+    col = base * (0.92 + 0.16 * stain);
+    col = mix(col, col * 0.82, smoothstep(0.45, 0.80, fold2) * 0.15);
+    col = mix(col, col * 0.85, smoothstep(0.45, 0.80, stain) * 0.15);
+    col = mix(col, s2l(vec3(0.28, 0.32, 0.20)), mildew * 0.25);
+    col *= grime(uv, 0.25);
+    rough = 0.90 + (thread - 0.5) * 0.08;
     rough = clamp(rough, 0.05, 1.0);
-    ao = clamp(0.90 + weave * 0.10 - smoothstep(0.5, 0.8, fold2) * 0.20 - mildew * 0.2, 0.0, 1.0);
+    ao = clamp(0.92 + weave * 0.08 - smoothstep(0.45, 0.80, fold2) * 0.10 - mildew * 0.10, 0.0, 1.0);
 }
 `;
 

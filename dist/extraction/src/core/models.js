@@ -90,7 +90,7 @@ export async function parseModel(arrayBuffer) {
     col[i * 3 + 1] = dv.getUint8(b + 13);
     col[i * 3 + 2] = dv.getUint8(b + 14);
     const packed = dv.getUint8(b + 15);
-    const rough = (packed >> 5) / 31;
+    const rough = ((packed >> 3) & 31) / 31;
     const metal = (packed & 7) / 7;
     surf[i * 4] = ao;
     surf[i * 4 + 1] = Math.round(rough * 255);

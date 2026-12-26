@@ -44,6 +44,7 @@ export function buildDressing (G, batch, group) {
     buildTrees(G, batch, group, rng);
     buildFoliage(G, group, rng);
     buildTrash(G, batch, rng);
+    buildLitter(G, batch, rng);
     registerLights(G, state);
     buildFires(G, state);
     buildCables(G, batch, group, state, rng);
@@ -64,34 +65,104 @@ export function buildDressing (G, batch, group) {
 
 /* ---------------------------------------------------------------- trees ---- */
 function buildTrees (G, batch, group, rng) {
+    /* Bare, dead street trees. This recursive builder is the replacement for
+       city.js's old trunk + closed icosahedron crown. */
     for (let i = 0; i < LEVEL.trees.length; i++) {
         const t = LEVEL.trees[i];
         const gy = groundY(G, t.x, t.z);
-        /* planter */
         batch.box('concrete', t.x, gy + 0.18, t.z, 0.7, 0.18, 0.7, { color: [0.55, 0.54, 0.52] });
         batch.box('soil', t.x, gy + 0.34, t.z, 0.6, 0.04, 0.6, { color: [0.20, 0.16, 0.12] });
-        /* recursive branches */
         branch(batch, t.x, gy + 0.34, t.z, 0, 1, 0, t.h * 0.30, 0.16, 0, rng);
+
+        /* A little leaf litter around every planter, all of it thin two-sided
+           geometry rather than opaque cards. */
+        for (let j = 0; j < 24; j++) {
+            const a = rng() * TAU;
+            const d = 0.35 + rng() * 1.65;
+            dryLeaf(batch, t.x + Math.cos(a) * d, gy + 0.016, t.z + Math.sin(a) * d,
+                0.055 + rng() * 0.075, rng() * TAU, 0, true);
+        }
+
+        if (G.physics && G.physics.addBox) {
+            G.physics.addBox({
+                x: t.x, y: gy + 0.18, z: t.z, hx: 0.7, hy: 0.18, hz: 0.7,
+                mat: 'concrete', climb: true, nav: true, tag: 'tree_planter'
+            });
+            G.physics.addBox({
+                x: t.x, y: gy + 1.25, z: t.z, hx: 0.20, hy: 1.25, hz: 0.20,
+                mat: 'wood', climb: false, nav: true, tag: 'street_tree'
+            });
+        }
     }
 }
 
+/* A dry leaf is a diamond-shaped, two-sided quad. Ground leaves lie in XZ;
+   twig leaves have a random tilt and a computed card normal. */
+function dryLeaf (batch, x, y, z, s, a, tilt, ground) {
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const ax = ca * s;
+    const ay = ground ? 0 : s * (0.55 + tilt);
+    const az = sa * s;
+    const wx = -sa * s * 0.42;
+    const wy = ground ? 0 : s * 0.10;
+    const wz = ca * s * 0.42;
+    const p0 = [x - ax - wx, y - ay - wy, z - az - wz];
+    const p1 = [x + ax - wx, y + ay - wy, z + az - wz];
+    const p2 = [x + ax + wx, y + ay + wy, z + az + wz];
+    const p3 = [x - ax + wx, y - ay + wy, z - az + wz];
+    let nx = ay * wz - az * wy;
+    let ny = az * wx - ax * wz;
+    let nz = ax * wy - ay * wx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl; ny /= nl; nz /= nl;
+    const tone = 0.78 + 0.22 * Math.sin(x * 12.3 + y * 7.1 + z * 5.7);
+    batch.quad('wood_planks', p0, p1, p2, p3, {
+        color: [0.38 * tone, 0.23 * tone, 0.085 * tone],
+        twoSided: true, n: [nx, ny, nz], grime: 0.12
+    });
+}
+
+/* Six levels of tapered, noise-bent wood. The trunk and primary limbs use six
+   sides; twigs use three. Every terminal twig carries three or four leaves. */
 function branch (batch, x, y, z, dx, dy, dz, len, r, depth, rng) {
-    if (depth > 4 || r < 0.008) return;
+    if (depth > 5 || r < 0.006) return;
     const ex = x + dx * len, ey = y + dy * len, ez = z + dz * len;
-    const seg = depth < 2 ? 6 : (depth < 4 ? 4 : 3);
-    batch.cyl('wood_planks', [x, y, z], [ex, ey, ez], r, r * 0.68, seg,
-        { color: [0.16, 0.12, 0.09], caps: depth < 2 });
-    if (depth >= 4) return;
-    const n = depth < 3 ? 3 : 2;
+    const seg = depth < 2 ? 6 : 3;
+    const col = [0.16 + depth * 0.012, 0.115 + depth * 0.008, 0.075 + depth * 0.005];
+    const bendX = (rng() - 0.5) * len * (depth < 2 ? 0.16 : 0.30);
+    const bendZ = (rng() - 0.5) * len * (depth < 2 ? 0.16 : 0.30);
+    const mx = x + dx * len * 0.5 + bendX;
+    const my = y + dy * len * 0.5 + (rng() - 0.5) * len * 0.08;
+    const mz = z + dz * len * 0.5 + bendZ;
+    batch.cyl('wood_planks', [x, y, z], [mx, my, mz], r, r * 0.82, seg,
+        { color: col, caps: depth === 0 });
+    batch.cyl('wood_planks', [mx, my, mz], [ex, ey, ez], r * 0.82, r * 0.58, seg,
+        { color: col, caps: false });
+
+    if (depth >= 5) {
+        const nLeaves = 3 + (rng() < 0.45 ? 1 : 0);
+        for (let j = 0; j < nLeaves; j++) {
+            dryLeaf(batch,
+                ex + (rng() - 0.5) * 0.16,
+                ey + (rng() - 0.5) * 0.12,
+                ez + (rng() - 0.5) * 0.16,
+                0.065 + rng() * 0.065, rng() * TAU, (rng() - 0.5) * 0.8, false);
+        }
+        return;
+    }
+
+    const n = depth === 0 ? 3 : (depth === 1 ? 3 : 2);
     for (let i = 0; i < n; i++) {
-        const a = rng() * TAU;
-        const spread = 0.45 + rng() * 0.55;
-        let ndx = dx + Math.cos(a) * spread;
-        let ndy = dy + 0.15 + rng() * 0.45;
-        let ndz = dz + Math.sin(a) * spread;
+        const a = rng() * TAU + i * TAU / n + depth * 0.61;
+        const spread = depth < 2 ? 0.72 : 0.95;
+        let ndx = dx * (depth < 2 ? 0.28 : 0.48) + Math.cos(a) * spread;
+        let ndy = dy * 0.42 + 0.20 + rng() * 0.34;
+        let ndz = dz * (depth < 2 ? 0.28 : 0.48) + Math.sin(a) * spread;
+        if (ndy < -0.06) ndy = -0.06;
         const l = Math.hypot(ndx, ndy, ndz) || 1;
         ndx /= l; ndy /= l; ndz /= l;
-        branch(batch, ex, ey, ez, ndx, ndy, ndz, len * (0.58 + rng() * 0.22), r * 0.62, depth + 1, rng);
+        branch(batch, ex, ey, ez, ndx, ndy, ndz,
+            len * (0.60 + rng() * 0.18), r * 0.60, depth + 1, rng);
     }
 }
 
@@ -366,6 +437,151 @@ function buildNewspapers (G, group, state, rng) {
     }
 }
 
+/* ------------------------------------------------------------- street litter */
+function litterTyre (batch, x, y, z, yaw, rng) {
+    const geo = new THREE.TorusGeometry(0.14, 0.045, 6, 12);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(PI / 2 + (rng() - 0.5) * 0.25, yaw, 0));
+    const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y + 0.055, z), q, new THREE.Vector3(1, 1, 1));
+    batch.geom('rubber', geo, m, { color: [0.07, 0.075, 0.08], grime: 0.55 });
+    geo.dispose();
+}
+
+/* About five hundred small, non-colliding pieces of street litter. Candidates
+   are rejected at every door opening and at the important navigation clearings. */
+function buildLitter (G, batch, rng) {
+    const doors = [];
+    for (let i = 0; i < LEVEL.walls.length; i++) {
+        const w = LEVEL.walls[i];
+        const dx = w.x1 - w.x0, dz = w.z1 - w.z0;
+        const len = Math.hypot(dx, dz) || 1;
+        const ux = dx / len, uz = dz / len;
+        const ops = w.openings || [];
+        for (let j = 0; j < ops.length; j++) {
+            const o = ops[j];
+            if (o.kind !== 'door' && o.kind !== 'double' && o.kind !== 'gap') continue;
+            const a = (o.a + o.b) * 0.5;
+            doors.push({
+                x: w.x0 + ux * a, z: w.z0 + uz * a,
+                r: Math.max(1.25, (o.b - o.a) * 0.5 + 0.55)
+            });
+        }
+    }
+    const keep = [
+        { x: 1.5, z: 76, r: 3.0 }, { x: -16, z: -40, r: 5.0 },
+        { x: 0, z: -60, r: 7.0 }, { x: 0, z: -22, r: 2.5 }
+    ];
+    const valid = function (x, z) {
+        const B = LEVEL.bounds;
+        if (x < B.x0 + 0.5 || x > B.x1 - 0.5 || z < B.z0 + 0.5 || z > B.z1 - 0.5) return false;
+        for (let i = 0; i < doors.length; i++) {
+            const d = doors[i];
+            if ((x - d.x) * (x - d.x) + (z - d.z) * (z - d.z) < d.r * d.r) return false;
+        }
+        for (let i = 0; i < keep.length; i++) {
+            const d = keep[i];
+            if ((x - d.x) * (x - d.x) + (z - d.z) * (z - d.z) < d.r * d.r) return false;
+        }
+        const zn = LEVEL.zone(x, z);
+        return zn !== 'market' && zn !== 'pharmacy' && zn !== 'hospital' && zn !== 'garage' && zn !== 'garage_roof';
+    };
+
+    const corners = [
+        [-7, 8], [7, 8], [-7, 20], [7, 20], [-10.5, 36], [10.5, 31],
+        [0, -22], [-16, -40], [0, -60], [-40, 44], [40, 22], [-43, 50]
+    ];
+    let made = 0;
+    let tries = 0;
+    while (made < 500 && tries < 7000) {
+        tries++;
+        const region = rng();
+        let x, z;
+        if (region < 0.58) {
+            z = -28 + rng() * 110;
+            const side = rng() < 0.5 ? -1 : 1;
+            x = side * (7.25 + rng() * 3.0);
+        } else if (region < 0.84) {
+            x = -60 + rng() * 120;
+            const side = rng() < 0.5 ? -1 : 1;
+            z = 14 + side * (6.1 + rng() * 2.8);
+        } else {
+            const c = corners[Math.floor(rng() * corners.length)];
+            x = c[0] + (rng() - 0.5) * 5.0;
+            z = c[1] + (rng() - 0.5) * 5.0;
+        }
+        if (!valid(x, z)) continue;
+        const gy = groundY(G, x, z);
+        const yaw = rng() * TAU;
+        const t = rng();
+        if (t < 0.24) {
+            /* paper and cardboard, sometimes a second sheet beside it */
+            batch.box('cloth', x, gy + 0.012, z, 0.09 + rng() * 0.05, 0.003, 0.12 + rng() * 0.06,
+                { yaw: yaw, color: [0.82, 0.81, 0.75], grime: 0.35 });
+            if (rng() < 0.35) {
+                batch.box('plywood', x + 0.12, gy + 0.014, z - 0.08, 0.07, 0.003, 0.10,
+                    { yaw: yaw + 0.7, color: [0.48, 0.38, 0.24], grime: 0.4 });
+            }
+        } else if (t < 0.40) {
+            /* drink cans, upright or lying on their sides */
+            const a = rng() * TAU;
+            const lying = rng() < 0.65;
+            const r = 0.032, len = 0.11;
+            let bx = x, by = gy + len, bz = z;
+            if (lying) {
+                bx = x + Math.cos(a) * len;
+                bz = z + Math.sin(a) * len;
+                by = gy + r;
+            }
+            const col = rng() < 0.5 ? [0.48, 0.50, 0.52] : [0.55, 0.20, 0.12];
+            batch.cyl('metal_paint', [x, gy + r, z], [bx, by, bz], r, r, 8, { color: col, caps: true });
+            batch.cyl('metal_paint', [bx, by, bz],
+                [bx + (lying ? Math.cos(a) : 0) * 0.006, by + (lying ? 0 : 0.006), bz + (lying ? Math.sin(a) : 0) * 0.006],
+                r * 0.82, r * 0.82, 8, { color: [0.65, 0.66, 0.67], caps: true });
+        } else if (t < 0.54) {
+            /* bottles with a label band, shoulder, neck and cap */
+            const a = rng() * TAU;
+            const lying = rng() < 0.55;
+            const ux = lying ? Math.cos(a) : 0;
+            const uy = lying ? 0 : 1;
+            const uz = lying ? Math.sin(a) : 0;
+            const sy = lying ? gy + 0.04 : gy;
+            const ex = x + ux * 0.16, ey = sy + uy * 0.16, ez = z + uz * 0.16;
+            const bottleCol = rng() < 0.5 ? [0.16, 0.30, 0.18] : [0.32, 0.20, 0.08];
+            batch.cyl('metal_paint', [x, sy, z], [ex, ey, ez], 0.035, 0.032, 8, { color: bottleCol, caps: true });
+            batch.cyl('metal_paint', [x + ux * 0.05, sy + uy * 0.05, z + uz * 0.05],
+                [x + ux * 0.11, sy + uy * 0.11, z + uz * 0.11], 0.036, 0.036, 8,
+                { color: [0.62, 0.58, 0.42], caps: false });
+            const nx = ex + ux * 0.065, ny = ey + uy * 0.065, nz = ez + uz * 0.065;
+            batch.cyl('metal_paint', [ex, ey, ez], [nx, ny, nz], 0.014, 0.013, 7, { color: bottleCol, caps: true });
+            batch.cyl('metal_paint', [nx, ny, nz], [nx + ux * 0.012, ny + uy * 0.012, nz + uz * 0.012],
+                0.017, 0.017, 7, { color: [0.35, 0.32, 0.20], caps: true });
+        } else if (t < 0.66) {
+            batch.box('brick_red', x, gy + 0.026, z, 0.11, 0.026, 0.055,
+                { yaw: yaw, color: [0.52, 0.25, 0.15], grime: 0.45, bevel: 0.008 });
+        } else if (t < 0.82) {
+            dryLeaf(batch, x, gy + 0.014, z, 0.05 + rng() * 0.07, yaw, 0, true);
+        } else if (t < 0.92) {
+            litterTyre(batch, x, gy, z, yaw, rng);
+        } else {
+            /* a short, loose cable snaking along the kerb */
+            const a = rng() * TAU;
+            const n = 3 + Math.floor(rng() * 3);
+            let px = x, pz = z, py = gy + 0.018;
+            for (let k = 0; k < n; k++) {
+                const aa = a + (rng() - 0.5) * 0.8;
+                const nx = px + Math.cos(aa) * (0.16 + rng() * 0.18);
+                const nz = pz + Math.sin(aa) * (0.16 + rng() * 0.18);
+                const ny = groundY(G, nx, nz) + 0.018;
+                batch.cyl('metal_paint', [px, py, pz], [nx, ny, nz], 0.009, 0.009, 4,
+                    { color: [0.055, 0.06, 0.065], caps: false });
+                px = nx; py = ny; pz = nz;
+            }
+        }
+        made++;
+    }
+    return made;
+}
+
 /* ---------------------------------------------------------------- update --- */
 function updateDressing (G, state, dt, time) {
     /* swinging lamps */
@@ -525,6 +741,8 @@ export function placeProps (G, group) {
 function addPropCollider (G, it, gy) {
     const f = FOOT[it.model];
     if (!f) return;
+    /* Medkits and ammo boxes are small pickups, not solid world props. */
+    if (it.model === 'p_medkit' || it.model === 'p_ammo') return;
     if (it.model.indexOf('v_') === 0) {
         /* body to belt line + cabin, climbable */
         G.physics.addBox({ x: it.x, y: gy + 0.5, z: it.z, hx: f[0], hy: 0.5, hz: f[1], yaw: it.yaw, mat: 'metal', climb: true, nav: true });

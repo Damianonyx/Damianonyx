@@ -49,7 +49,7 @@ export const TYPES = {
     id: 'walker',
     models: ['walker_m', 'walker_f'],
     tints: [0x8a8f7a, 0x7a8a8f, 0x9a8a7a, 0x6f7a6a, 0x8f8378],
-    hp: 100, speed: [0.8, 1.4], damage: 14, reach: 1.25,
+    hp: 100, speed: [0.8, 1.4], damage: 8, reach: 1.25, stop: 1.05,
     turn: 2.4, scale: 1.0, sight: 22, fov: 110 * Math.PI / 180,
     attackWind: 0.42, attackLunge: 0.22, attackRec: 0.55, attackCd: 1.15, lungeSpeed: 2.2,
     crawlSpeed: 0.55, legBreak: true, mass: 1.0,
@@ -58,7 +58,7 @@ export const TYPES = {
     id: 'runner',
     models: ['runner'],
     tints: [0x9a7a6a, 0x8a6a5a, 0x7a6a5a],
-    hp: 70, speed: [4.8, 5.6], damage: 11, reach: 1.35,
+    hp: 70, speed: [4.8, 5.6], damage: 10, reach: 1.35, stop: 1.1,
     turn: 7.0, scale: 0.95, sight: 26, fov: 130 * Math.PI / 180,
     attackWind: 0.26, attackLunge: 0.16, attackRec: 0.34, attackCd: 0.8, lungeSpeed: 4.0,
     crawlSpeed: 0.55, legBreak: true, mass: 0.8,
@@ -67,7 +67,7 @@ export const TYPES = {
     id: 'brute',
     models: ['brute'],
     tints: [0x6a5a4a, 0x5a4a3a],
-    hp: 900, speed: [1.9, 1.9], damage: 38, reach: 2.1,
+    hp: 900, speed: [1.9, 1.9], damage: 26, reach: 2.1, stop: 1.9,
     turn: 1.6, scale: 1.35, sight: 24, fov: 120 * Math.PI / 180,
     attackWind: 0.6, attackLunge: 0.25, attackRec: 0.7, attackCd: 2.2, lungeSpeed: 2.0,
     crawlSpeed: 0, legBreak: false, mass: 4.0, staggerThreshold: 250,
@@ -76,7 +76,7 @@ export const TYPES = {
     id: 'spitter',
     models: ['spitter'],
     tints: [0x7a8a5a, 0x6a7a4a],
-    hp: 140, speed: [1.1, 1.1], damage: 16, reach: 1.2,
+    hp: 140, speed: [1.1, 1.1], damage: 7, reach: 1.2, stop: 6.0,
     turn: 2.0, scale: 1.0, sight: 24, fov: 120 * Math.PI / 180,
     attackWind: 0.5, attackLunge: 0.1, attackRec: 0.4, attackCd: 3.4, lungeSpeed: 0,
     crawlSpeed: 0, legBreak: false, mass: 1.0,
@@ -85,7 +85,7 @@ export const TYPES = {
     id: 'stalker',
     models: ['stalker'],
     tints: [0x5a5a6a, 0x4a4a5a],
-    hp: 160, speed: [6.2, 6.2], damage: 22, reach: 1.6,
+    hp: 160, speed: [6.2, 6.2], damage: 14, reach: 1.6, stop: 1.3,
     turn: 5.0, scale: 0.9, sight: 30, fov: 140 * Math.PI / 180,
     attackWind: 0.3, attackLunge: 0.2, attackRec: 0.4, attackCd: 2.0, lungeSpeed: 3.0,
     crawlSpeed: 0, legBreak: false, mass: 0.9,
@@ -122,9 +122,14 @@ export class Zombie {
     this.crawl = false;
     this.legHits = 0;
     this.alert = opts.alert ? 1 : 0;
-    this.memory = 0;
+    this.memory = opts.alert ? 8 : 0;
     this.lastSeen = new THREE.Vector3(x, 0, z);
     this.target = null;
+    if (opts.alert && this.G.player) {
+      // Wave / boss spawns are already hunting: know where the player is.
+      this.target = this.G.player;
+      this.lastSeen.set(this.G.player.pos.x, 0, this.G.player.pos.z);
+    }
 
     this.desired = new THREE.Vector3();
     this.desiredSpeed = 0;
@@ -442,8 +447,9 @@ export class Zombie {
     }
 
     const reach = this.cfg.reach;
-    if (this._isAttacker && dist < reach + 0.45 && this.attackCd <= 0 &&
-        this._facingTarget(0.15) && this._losTo(tp.x, tp.z)) {
+    const stop = this.cfg.stop || 1.05;
+    if (this._isAttacker && dist < reach + 0.2 && this.attackCd <= 0 &&
+        this._facingTarget(0.3) && this._losTo(tp.x, tp.z)) {
       this._startAttack();
       return;
     }
@@ -452,7 +458,14 @@ export class Zombie {
     if (this._isAttacker) {
       const slot = this._slotPos();
       gx = slot.x; gz = slot.z;
-      if (dist < reach * 0.7) { gx = tp.x; gz = tp.z; }
+      if (dist < stop) {
+        // Hold the attack ring: step back out instead of grinding into the
+        // target (which is what put infected inside the player's capsule).
+        const ax = this.pos.x - tp.x, az = this.pos.z - tp.z;
+        const al = Math.hypot(ax, az);
+        if (al > 1e-4) { gx = tp.x + ax / al * stop; gz = tp.z + az / al * stop; }
+        else { gx = tp.x; gz = tp.z; }
+      }
     } else {
       const hoverR = 2.8 + (this.index % 3) * 0.6;
       const baseAng = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
@@ -465,7 +478,9 @@ export class Zombie {
       }
     }
     this._steerTo(gx, gz, dt);
-    this.desiredSpeed = this.crawl ? this.cfg.crawlSpeed : this.baseSpeed;
+    // Alerted infected far from the target rush so waves actually close in.
+    const rush = (this.alert > 0.5 && dist > 8) ? 2.0 : 1.0;
+    this.desiredSpeed = (this.crawl ? this.cfg.crawlSpeed : this.baseSpeed) * rush;
   }
 
   _chaseBrute(dt, dist, dx, dz) {
@@ -475,10 +490,12 @@ export class Zombie {
       this._startCharge();
       return;
     }
-    if (dist < 3.4 && this.attackCd <= 0) { this._startAttack('slam'); return; }
-    if (dist < this.cfg.reach + 0.6 && this.attackCd <= 0) { this._startAttack('swipeR'); return; }
+    if (dist < 3.4 && this.attackCd <= 0 && this._facingTarget(0.2)) { this._startAttack('slam'); return; }
+    if (dist < this.cfg.reach + 0.6 && this.attackCd <= 0 && this._facingTarget(0.2)) { this._startAttack('swipeR'); return; }
+    const stop = this.cfg.stop || 1.9;
+    if (dist < stop) { this.desired.set(0, 0, 0); this.desiredSpeed = 0; return; }
     this._steerTo(t.pos.x, t.pos.z, dt);
-    this.desiredSpeed = this.baseSpeed;
+    this.desiredSpeed = this.baseSpeed * ((this.alert > 0.5 && dist > 8) ? 1.6 : 1.0);
   }
 
   _chaseSpitter(dt, dist, dx, dz) {
@@ -488,9 +505,9 @@ export class Zombie {
     if (dist < 6) {
       this.desired.set(-dx / dist, 0, -dz / dist);
       this.desiredSpeed = this.baseSpeed;
-    } else if (dist > 14) {
+    } else if (dist > 9) {
       this._steerTo(t.pos.x, t.pos.z, dt);
-      this.desiredSpeed = this.baseSpeed;
+      this.desiredSpeed = this.baseSpeed * 1.3;
     } else {
       const ang = Math.atan2(dx, dz) + (this.index % 2 ? 1 : -1) * 1.3;
       this.desired.set(Math.sin(ang), 0, Math.cos(ang));
@@ -504,6 +521,13 @@ export class Zombie {
     if (!t) return;
     if (this.pounceCd <= 0 && dist < 9 && this._losTo(t.pos.x, t.pos.z)) {
       this._startPounce();
+      return;
+    }
+    const stop = this.cfg.stop || 1.3;
+    if (dist < stop) {
+      const il = 1 / Math.max(dist, 1e-4);
+      this.desired.set(-dx * il, 0, -dz * il);
+      this.desiredSpeed = this.baseSpeed;
       return;
     }
     const ang = Math.atan2(dx, dz) + (this.index % 2 ? 1 : -1) * 1.1;
@@ -634,7 +658,10 @@ export class Zombie {
         const d = Math.hypot(t.pos.x - this.pos.x, t.pos.z - this.pos.z);
         if (d < 2.4) {
           this._damageTarget(t, this.cfg.damage, 'pounce');
-          if (this.type === 'runner' && t === this.G.player) t.grabbedBy = this;
+          // The stalker's pounce is the only non-walker grab.
+          if (this.type === 'stalker' && t === this.G.player && this.zombies.tryGrab(this)) {
+            t.grabbedBy = this;
+          }
         }
       }
       if (this.G.fx) this.G.fx.dust(this.pos.x, this.pos.y, this.pos.z, 1.2);
@@ -663,6 +690,7 @@ export class Zombie {
   // attacks
   // -------------------------------------------------------------------------
   _startAttack(kind) {
+    if (this.zombies && typeof this.zombies._takeAttackToken === 'function' && !this.zombies._takeAttackToken()) return;
     this.state = 'attack';
     this.attackT = 0;
     this.attackHit = false;
@@ -686,12 +714,14 @@ export class Zombie {
       const tp = t.pos;
       const dx = tp.x - this.pos.x, dz = tp.z - this.pos.z;
       const dist = Math.hypot(dx, dz);
-      const reach = this.cfg.reach + 0.4;
+      const reach = this.cfg.reach + 0.15;
       const facing = (dx * fx + dz * fz) / Math.max(dist, 1e-4);
-      if (dist <= reach && facing > 0.05 &&
+      if (dist <= reach && facing > 0.2 &&
           (!phys || phys.clear(ox, oy, oz, tp.x, tp.y + 1.0, tp.z))) {
         this._damageTarget(t, this.cfg.damage, this.attackKind);
-        if (this.type === 'walker' && t === G.player && this.rng.chance(0.10)) {
+        // Only walkers grab, only one grab per 9 s, never while another
+        // infected is attacking.
+        if (this.type === 'walker' && t === G.player && this.zombies.tryGrab(this)) {
           t.grabbedBy = this;
         }
         return;
@@ -722,6 +752,26 @@ export class Zombie {
       G.events.emit('civPain', {});
       if (t.hp <= 0) { t.hp = 0; t.state = 'dead'; }
     }
+  }
+
+  // Every grab ends with the attacker shoved back 1.6 m and stunned 1.2 s.
+  releaseGrab() {
+    this.grabbing = null;
+    const p = this.G.player;
+    if (p) {
+      let dx = this.pos.x - p.pos.x, dz = this.pos.z - p.pos.z;
+      let d = Math.hypot(dx, dz);
+      if (d < 1e-4) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); d = 1; }
+      this.pos.x = p.pos.x + dx / d * 1.6;
+      this.pos.z = p.pos.z + dz / d * 1.6;
+      this.vel.set(dx / d * 2.5, 0, dz / d * 2.5);
+    }
+    this.state = 'stagger';
+    this.staggerT = 1.2;
+    this.attackT = -1;
+    this.desiredSpeed = 0;
+    this.desired.set(0, 0, 0);
+    this._wantMove = false;
   }
 
   _bruteSlam() {
@@ -874,6 +924,11 @@ export class Zombie {
       pos.x = clamp(pos.x, B.x0 + 0.5, B.x1 - 0.5);
       pos.z = clamp(pos.z, B.z0 + 0.5, B.z1 - 0.5);
     }
+    // Hard separation: never stand inside the player, a civilian or another
+    // infected -- including while lunging.
+    this._separateFromPlayer();
+    this._separateFromCivilians();
+    this._hardSeparate();
     this.speedMag = Math.hypot(vel.x, vel.z);
 
     // stuck detection
@@ -1075,6 +1130,71 @@ export class Zombie {
     this.anim.update(dt, st);
   }
 
+  _separateFromPlayer() {
+    const G = this.G, p = G.player;
+    if (!p || p.mode === 'dead' || p.mode === 'climb') return;
+    if (p.grabbedBy === this) return;               // do not push the grabber away
+    const dy = this.pos.y - p.pos.y;
+    if (dy > 2.4 || dy < -2.4) return;
+    const dx = this.pos.x - p.pos.x, dz = this.pos.z - p.pos.z;
+    const min = this.radius + (p.radius || 0.32) + 0.25;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min) return;
+    let d = Math.sqrt(d2), nx, nz;
+    if (d < 1e-5) { nx = Math.sin(this.yaw); nz = Math.cos(this.yaw); d = 0; }
+    else { nx = dx / d; nz = dz / d; }
+    const push = min - d;
+    this.pos.x += nx * push;
+    this.pos.z += nz * push;
+    const vn = this.vel.x * nx + this.vel.z * nz;
+    if (vn < 0) { this.vel.x -= vn * nx; this.vel.z -= vn * nz; }
+  }
+
+  _separateFromCivilians() {
+    const G = this.G, C = G.civilians;
+    if (!C || !C.list) return;
+    for (let i = 0; i < C.list.length; i++) {
+      const c = C.list[i];
+      if (!c || c.state === 'saved' || c.state === 'dead' || c.state === 'carried') continue;
+      const dx = this.pos.x - c.pos.x, dz = this.pos.z - c.pos.z;
+      const min = this.radius + 0.3 + 0.2;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= min * min) continue;
+      let d = Math.sqrt(d2), nx, nz;
+      if (d < 1e-5) { nx = Math.sin(this.yaw); nz = Math.cos(this.yaw); d = 0; }
+      else { nx = dx / d; nz = dz / d; }
+      const push = min - d;
+      this.pos.x += nx * push;
+      this.pos.z += nz * push;
+    }
+  }
+
+  _hardSeparate() {
+    const zm = this.zombies;
+    if (!zm || !zm._hash || typeof zm._hash.get !== 'function') return;
+    const cx = Math.floor(this.pos.x * (1 / 1.5)) + 256;
+    const cz = Math.floor(this.pos.z * (1 / 1.5)) + 256;
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        const arr = zm._hash.get((cx + di) * 1024 + (cz + dj));
+        if (!arr) continue;
+        for (let k = 0; k < arr.length; k++) {
+          const o = arr[k];
+          if (o === this || o.dead) continue;
+          const dx = this.pos.x - o.pos.x, dz = this.pos.z - o.pos.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= 0.5625) continue;   // 0.75^2
+          let d = Math.sqrt(d2), nx, nz;
+          if (d < 1e-5) { nx = 1; nz = 0; d = 0; }
+          else { nx = dx / d; nz = dz / d; }
+          const push = (0.75 - d) * 0.5;
+          this.pos.x += nx * push;
+          this.pos.z += nz * push;
+        }
+      }
+    }
+  }
+
   _syncRoot() {
     this.rig.root.position.copy(this.pos);
     this.rig.root.rotation.y = this.yaw;
@@ -1121,6 +1241,11 @@ export class Zombies {
     this.acidPools = [];
     this.maxAlive = G.quality === 'low' ? 18 : G.quality === 'high' ? 28 : 24;
     this._maxAttackers = 3;
+    this._attackTokenMax = 2;
+    this._attackTokens = 2;
+    this._attackTokenT = 0;
+    this._grabCd = 0;
+    this._grabber = null;
     this._slotCursor = 0;
     this._index = 0;
     this._hash = new Map();
@@ -1144,6 +1269,8 @@ export class Zombies {
     if (!(dt > 0)) dt = 1 / 60;
     if (dt > 1 / 30) dt = 1 / 30;
 
+    this._updateAttackTokens(dt);
+    this._updateGrabRules(dt);
     this._updateFlow(dt);
     this._buildHash();
     this._assignAttackers();
@@ -1268,11 +1395,12 @@ export class Zombies {
     let worst = -1, worstD = -1;
     for (let i = 0; i < this.list.length; i++) {
       const z = this.list[i];
+      if (z.placed) continue;                       // mission population is permanent
       if (z.state !== 'dormant' && z.state !== 'idle') continue;
       const d = z.pos.distanceToSquared(p.pos);
       if (d > worstD) { worstD = d; worst = i; }
     }
-    if (worst >= 0 && worstD > 40 * 40) {
+    if (worst >= 0 && worstD > 75 * 75) {
       const z = this.list[worst];
       this.list.splice(worst, 1);
       if (z.rig) this._releaseRig(z.rig);
@@ -1424,7 +1552,7 @@ export class Zombies {
           p.dpsT += dt;
           if (p.dpsT > 0.25) {
             p.dpsT = 0;
-            pl.damage(1.5, p.x, p.z, 'acid');
+            pl.damage(2, p.x, p.z, 'acid');
           }
         }
       }
@@ -1433,7 +1561,7 @@ export class Zombies {
 
   _acidHit(a, player) {
     const G = this.G;
-    player.damage(16, a.pos.x, a.pos.z, 'acid');
+    player.damage(7, a.pos.x, a.pos.z, 'acid');
     this._acidPool(a.pos.x, a.pos.z);
     if (G.fx) G.fx.acid(a.pos.x, a.pos.y, a.pos.z, 1.6, 3.0);
     if (G.audio) G.audio.play('acid_hit', { x: a.pos.x, y: a.pos.y, z: a.pos.z, vol: 0.8, rate: 1 });
@@ -1489,7 +1617,7 @@ export class Zombies {
           if (o === z) continue;
           const dx = z.pos.x - o.pos.x, dz = z.pos.z - o.pos.z;
           const d2 = dx * dx + dz * dz;
-          const r = z.radius + o.radius;
+          const r = Math.max(0.75, z.radius + o.radius);
           if (d2 < r * r && d2 > 1e-6) {
             const d = Math.sqrt(d2);
             const w = (r - d) / r;
@@ -1509,13 +1637,12 @@ export class Zombies {
     const G = this.G;
     const p = G.player;
     if (!p) return;
-    let maxAtk = 3;
-    if (G.quality === 'low') maxAtk = 2;
-    else if (G.quality === 'high') maxAtk = 4;
-    const tok = G.director && G.director.tokens;
+    // At most two infected may close in and attack at once.  director.tokens is
+    // the *current* attacker count, so it must never be used as the cap.
+    let maxAtk = 2;
+    if (G.quality === 'low') maxAtk = 1;
+    const tok = G.director && G.director.maxTokens;
     if (typeof tok === 'number') maxAtk = Math.min(maxAtk, tok);
-    else if (tok && typeof tok.melee === 'number') maxAtk = Math.min(maxAtk, tok.melee);
-    else if (tok && typeof tok.count === 'number') maxAtk = Math.min(maxAtk, tok.count);
     this._maxAttackers = maxAtk;
 
     const list = this.list;
@@ -1536,6 +1663,50 @@ export class Zombies {
       cand.sort(_byDist);
     }
     for (let i = 0; i < cand.length && i < maxAtk; i++) cand[i]._isAttacker = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // attack tokens: at most two infected may start an attack in one second
+  // -------------------------------------------------------------------------
+  _updateAttackTokens(dt) {
+    this._attackTokenT += dt;
+    if (this._attackTokenT >= 1) {
+      this._attackTokenT -= 1;
+      this._attackTokens = this._attackTokenMax;
+    }
+  }
+
+  _takeAttackToken() {
+    if (this._attackTokens <= 0) return false;
+    this._attackTokens--;
+    return true;
+  }
+
+  // -------------------------------------------------------------------------
+  // grabs: one per 9 s globally, never while another infected is attacking
+  // -------------------------------------------------------------------------
+  _updateGrabRules(dt) {
+    this._grabCd = Math.max(0, this._grabCd - dt);
+    if (this._grabber && (this._grabber.dead || this._grabber.state === 'dead')) this._grabber = null;
+  }
+
+  canGrab(z) {
+    if (!z || z.dead) return false;
+    if (this._grabCd > 0 || this._grabber) return false;
+    const list = this.list;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (o === z || o.dead) continue;
+      if (o.state === 'attack') return false;
+    }
+    return true;
+  }
+
+  tryGrab(z) {
+    if (!this.canGrab(z)) return false;
+    this._grabber = z;
+    this._grabCd = 9;
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -1603,6 +1774,8 @@ export class Zombies {
 
   // -------------------------------------------------------------------------
   clear() {
+    this._grabCd = 0;
+    this._grabber = null;
     for (let i = 0; i < this.list.length; i++) {
       const z = this.list[i];
       if (z && z.rig) this._releaseRig(z.rig);

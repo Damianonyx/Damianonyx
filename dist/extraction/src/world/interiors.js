@@ -120,7 +120,7 @@ export function buildInteriors (G, batch, group) {
     const rng = lcg(0x51ee7);
     const glass = new GeoCollector(G.gfx.world.glass);
     const ctx = {
-        G: G, batch: batch, group: group, glass: glass, rng: rng,
+        G: G, batch: batch, group: group, glass: glass, rng: rng, tubes: [],
         emissive: function (cx, cy, cz, hx, hy, hz, color, strength) {
             const g = new THREE.BoxGeometry(hx * 2, hy * 2, hz * 2);
             const m = G.gfx.world.lampGlow(color, strength);
@@ -150,6 +150,8 @@ export function buildInteriors (G, batch, group) {
 
     /* furniture */
     for (let i = 0; i < LEVEL.furniture.length; i++) buildFurniture(ctx, LEVEL.furniture[i]);
+    buildAisleSigns(ctx);
+    buildHospitalDressing(ctx);
 
     /* exterior glass panes */
     for (let i = 0; i < LEVEL.panes.length; i++) buildPane(ctx, LEVEL.panes[i]);
@@ -164,7 +166,24 @@ export function buildInteriors (G, batch, group) {
     }
 
     glass.build(group);
-    return { glass: glass };
+    const tubes = ctx.tubes;
+    return {
+        glass: glass,
+        update: function (dt, time) {
+            const t = time || 0;
+            for (let i = 0; i < tubes.length; i++) {
+                const tube = tubes[i];
+                if (!tube.mesh) continue;
+                if (tube.flicker > 0) {
+                    const f = Math.sin(t * 29.0 + tube.phase) * Math.sin(t * 6.3 + tube.phase * 0.7);
+                    const drop = Math.sin(t * 1.7 + tube.phase) > 0.94;
+                    tube.mesh.visible = !drop && f > -0.72;
+                } else {
+                    tube.mesh.visible = true;
+                }
+            }
+        }
+    };
 }
 
 function isIndoor (x, y, z) {
@@ -322,6 +341,7 @@ function addBroken (ctx, w, cx, cz, yaw, slen, o) {
 function buildCeiling (ctx, c) {
     const batch = ctx.batch;
     const panel = 2.4;
+    const supermarket = Math.abs(c.x0 + 38) < 0.01 && Math.abs(c.z0 - 26) < 0.01;
     const nx = Math.max(1, Math.round((c.x1 - c.x0) / panel));
     const nz = Math.max(1, Math.round((c.z1 - c.z0) / panel));
     const sx = (c.x1 - c.x0) / nx, sz = (c.z1 - c.z0) / nz;
@@ -334,7 +354,22 @@ function buildCeiling (ctx, c) {
                 const b = c.broken[k];
                 if (Math.hypot(cx - b.x, cz - b.z) < b.r) { hole = true; break; }
             }
+            if (supermarket && ctx.rng() < 0.065) hole = true;
             if (hole) {
+                if (supermarket) {
+                    /* Two dangling cables per missing panel, with a loose end. */
+                    for (let q = 0; q < 2; q++) {
+                        const dx = (ctx.rng() - 0.5) * sx;
+                        const dz = (ctx.rng() - 0.5) * sz;
+                        const len = 0.35 + ctx.rng() * 1.10;
+                        batch.cyl('metal_paint', [cx + dx, c.y, cz + dz],
+                            [cx + dx + 0.06, c.y - len * 0.55, cz + dz + 0.04], 0.012, 0.012, 4,
+                            { color: [0.055, 0.06, 0.065], caps: false });
+                        batch.cyl('metal_paint', [cx + dx + 0.06, c.y - len * 0.55, cz + dz + 0.04],
+                            [cx + dx + 0.12, c.y - len, cz + dz + 0.08], 0.010, 0.008, 4,
+                            { color: [0.045, 0.05, 0.055], caps: false });
+                    }
+                }
                 /* fallen tiles on the floor */
                 for (let k = 0; k < 2; k++) {
                     const fx = cx + (ctx.rng() - 0.5) * 1.6;
@@ -368,11 +403,17 @@ function buildCeiling (ctx, c) {
 }
 
 function addFluorescent (ctx, L) {
-    const batch = ctx.batch, group = ctx.group;
+    const batch = ctx.batch, group = ctx.group, G = ctx.G;
     const x = L.x, y = L.y, z = L.z;
     batch.box('metal_paint', x, y + 0.07, z, 0.62, 0.05, 0.16, { color: [0.70, 0.70, 0.72] });
     batch.box('metal_paint', x, y + 0.02, z, 0.58, 0.02, 0.12, { color: [0.40, 0.40, 0.42] });
-    ctx.emissive(x, y - 0.01, z, 0.55, 0.025, 0.05, L.color, 2.2);
+    const tubeMat = G.gfx.world.lampGlow(L.color, 2.2);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.10, 8), tubeMat);
+    tube.rotation.z = PI / 2;
+    tube.position.set(x, y - 0.01, z);
+    tube.castShadow = false;
+    group.add(tube);
+    if (ctx.tubes) ctx.tubes.push({ mesh: tube, phase: (x + z) * 0.37, flicker: L.flicker || 0 });
 }
 
 /* -------------------------------------------------------------- panes ------ */
@@ -407,15 +448,564 @@ function buildShopfront (ctx) {
 }
 
 /* ----------------------------------------------------------- furniture ----- */
+/* ---------------------------------------------------- constructed retail ---- */
+/* Runtime-painted sign, used for aisle and hospital wayfinding. No image assets. */
+function textPanel (ctx, text, x, y, z, yaw, w, h, bg, fg) {
+    const cv = document.createElement('canvas');
+    cv.width = 512; cv.height = 128;
+    const c = cv.getContext('2d');
+    c.fillStyle = bg || '#173c32';
+    c.fillRect(0, 0, 512, 128);
+    c.strokeStyle = 'rgba(220,235,215,0.55)';
+    c.lineWidth = 7;
+    c.strokeRect(7, 7, 498, 114);
+    c.fillStyle = fg || '#e8f0df';
+    c.font = 'bold 52px Arial, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, 256, 68, 480);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, toneMapped: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = yaw || 0;
+    mesh.renderOrder = 2;
+    ctx.group.add(mesh);
+    return mesh;
+}
+
+/* A box transformed by a full yaw/pitch frame, used for the toppled gondola. */
+function tiltedBox (batch, layer, x, y, z, yaw, pitch, lx, ly, lz, hx, hy, hz, color) {
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+    const off = new THREE.Vector3(lx, ly, lz).applyQuaternion(q);
+    const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(x + off.x, y + off.y, z + off.z), q,
+        new THREE.Vector3(hx * 2, hy * 2, hz * 2));
+    batch.geom(layer, geo, m, { color: color || [1, 1, 1], grime: 0.15 });
+    geo.dispose();
+}
+
+function prodBox (ctx, cx, cz, py, baseY, ox, oy, oz, hx, hy, hz, col, opts) {
+    const p = lw(cx, cz, py, ox, oz);
+    const o = Object.assign({ yaw: py, color: col }, opts || {});
+    ctx.batch.box('plywood', p[0], baseY + oy, p[1], hx, hy, hz, o);
+}
+
+function prodCyl (ctx, cx, cz, py, baseY, r, h, ox, oy, oz, col, seg) {
+    const p = lw(cx, cz, py, ox, oz);
+    ctx.batch.cyl('metal_paint', [p[0], baseY + oy - h / 2, p[1]],
+        [p[0], baseY + oy + h / 2, p[1]], r, r, seg || 8, { color: col, caps: true });
+}
+
+/* Eight product families: carton, can, bottle, bag, jar, tray, tall carton and
+   window box. Every family has a coloured front label and a second detail. */
+function gondolaProduct (ctx, cx, cz, py, baseY, shape, col, scale) {
+    const s = scale || 1;
+    const label = [Math.min(1, col[0] + 0.25), Math.min(1, col[1] + 0.25), Math.min(1, col[2] + 0.25)];
+    const dark = [0.12, 0.14, 0.15];
+    const metal = [0.62, 0.64, 0.65];
+    const k = shape % 8;
+    if (k === 0) {
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.105 * s, 0, 0.052 * s, 0.105 * s, 0.043 * s, col, { bevel: 0.005 * s });
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.105 * s, 0.044 * s, 0.040 * s, 0.060 * s, 0.003 * s, label);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.213 * s, 0, 0.055 * s, 0.008 * s, 0.045 * s, [0.55, 0.48, 0.36]);
+    } else if (k === 1) {
+        prodCyl(ctx, cx, cz, py, baseY, 0.038 * s, 0.12 * s, 0, 0.06 * s, 0, col, 8);
+        prodCyl(ctx, cx, cz, py, baseY, 0.039 * s, 0.007 * s, 0, 0.121 * s, 0, metal, 8);
+        prodCyl(ctx, cx, cz, py, baseY, 0.039 * s, 0.007 * s, 0, 0.004 * s, 0, [0.45, 0.47, 0.48], 8);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.065 * s, 0.039 * s, 0.045 * s, 0.060 * s, 0.003 * s, label);
+    } else if (k === 2) {
+        prodCyl(ctx, cx, cz, py, baseY, 0.034 * s, 0.14 * s, 0, 0.07 * s, 0, col, 8);
+        prodCyl(ctx, cx, cz, py, baseY, 0.025 * s, 0.035 * s, 0, 0.157 * s, 0, col, 8);
+        prodCyl(ctx, cx, cz, py, baseY, 0.013 * s, 0.050 * s, 0, 0.200 * s, 0, col, 7);
+        prodCyl(ctx, cx, cz, py, baseY, 0.016 * s, 0.012 * s, 0, 0.231 * s, 0, [0.30, 0.28, 0.18], 7);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.075 * s, 0.035 * s, 0.042 * s, 0.060 * s, 0.003 * s, label);
+    } else if (k === 3) {
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.095 * s, 0, 0.060 * s, 0.095 * s, 0.032 * s, col, { bevel: 0.012 * s });
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.150 * s, 0, 0.055 * s, 0.014 * s, 0.025 * s, [0.42, 0.36, 0.26]);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.090 * s, 0.033 * s, 0.045 * s, 0.055 * s, 0.003 * s, label);
+    } else if (k === 4) {
+        prodCyl(ctx, cx, cz, py, baseY, 0.043 * s, 0.095 * s, 0, 0.047 * s, 0, col, 10);
+        prodCyl(ctx, cx, cz, py, baseY, 0.045 * s, 0.014 * s, 0, 0.102 * s, 0, metal, 10);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.050 * s, 0.044 * s, 0.050 * s, 0.050 * s, 0.003 * s, label);
+    } else if (k === 5) {
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.016 * s, 0, 0.072 * s, 0.032 * s, 0.052 * s, col, { bevel: 0.004 * s });
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.020 * s, 0.053 * s, 0.060 * s, 0.018 * s, 0.003 * s, label);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.040 * s, 0, 0.050 * s, 0.018 * s, 0.035 * s, [0.72, 0.68, 0.52]);
+    } else if (k === 6) {
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.085 * s, 0, 0.048 * s, 0.170 * s, 0.038 * s, col, { bevel: 0.004 * s });
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.090 * s, 0.040 * s, 0.038 * s, 0.100 * s, 0.003 * s, label);
+        prodBox(ctx, cx, cz, py, baseY, 0.049 * s, 0.085 * s, 0, 0.003 * s, 0.140 * s, 0.030 * s, dark);
+    } else {
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.065 * s, 0, 0.060 * s, 0.130 * s, 0.045 * s, col, { bevel: 0.005 * s });
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.085 * s, 0.046 * s, 0.040 * s, 0.055 * s, 0.004 * s, dark);
+        prodBox(ctx, cx, cz, py, baseY, 0, 0.030 * s, 0.046 * s, 0.045 * s, 0.020 * s, 0.004 * s, label);
+    }
+}
+
+/* Small helper kept separate so spill code does not allocate Vector3s. */
+function batchCylBetween (batch, ax, ay, az, bx, by, bz, r, col, seg) {
+    batch.cyl('metal_paint', [ax, ay, az], [bx, by, bz], r, r, seg || 8, { color: col, caps: true });
+}
+
+function spillProduct (ctx, x, z, yaw, gy, shape, col, rng) {
+    const py = yaw + rng() * TAU;
+    const k = shape % 3;
+    if (k === 0) {
+        const len = 0.12;
+        batchCylBetween(ctx.batch, x, gy + 0.035, z, x + Math.cos(py) * len, gy + 0.035, z + Math.sin(py) * len,
+            0.035, col, 8);
+    } else if (k === 1) {
+        const len = 0.18;
+        batchCylBetween(ctx.batch, x, gy + 0.035, z, x + Math.cos(py) * len, gy + 0.035, z + Math.sin(py) * len,
+            0.030, col, 8);
+        batchCylBetween(ctx.batch, x + Math.cos(py) * len, gy + 0.035, z + Math.sin(py) * len,
+            x + Math.cos(py) * (len + 0.05), gy + 0.035, z + Math.sin(py) * (len + 0.05), 0.013, col, 7);
+    } else {
+        ctx.batch.box('plywood', x, gy + 0.025, z, 0.060, 0.025, 0.045,
+            { yaw: py, color: col, bevel: 0.005 });
+        ctx.batch.box('cloth', x + Math.cos(py) * 0.02, gy + 0.052, z - Math.sin(py) * 0.02,
+            0.040, 0.003, 0.025, { yaw: py, color: [0.85, 0.82, 0.68] });
+    }
+}
+
+function populateGondola (ctx, item, baseY, side, shelfD) {
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 16;
+    const rng = ctx.rng;
+    const slots = Math.max(4, Math.floor((w - 0.3) / 0.19));
+    const fill = item.fill === undefined ? 0.60 : Math.min(0.68, Math.max(0.45, item.fill * 0.75));
+    for (let i = 0; i < slots; i++) {
+        if (rng() > fill || i % 19 === 7) continue;
+        const lx = -w / 2 + 0.16 + i * 0.19;
+        const lz = side * (0.075 + shelfD * 0.45);
+        const p = lw(x, z, yaw, lx, lz);
+        const shape = Math.floor(rng() * 8);
+        const col = PALETTE[Math.floor(rng() * PALETTE.length)];
+        const scale = 0.82 + rng() * 0.30;
+        gondolaProduct(ctx, p[0], p[1], yaw + (side < 0 ? PI : 0), baseY, shape, col, scale);
+    }
+}
+
+/* A real double-sided gondola: plinth, perforated centre panel, uprights,
+   five 45 cm shelves per side, price rails/tags and a 60 % tidy fill. */
+function gondola (ctx, item) {
+    if (item.fallen) return fallenGondola(ctx, item);
+    const G = ctx.G, batch = ctx.batch;
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 16, d = item.d || 0.9, h = item.h || 1.9;
+    const gy = groundY(G, x, z);
+    const shelfD = 0.45;
+    const outer = 0.035 + shelfD;
+    const metal = 'metal_paint';
+    const steel = [0.38, 0.40, 0.42], dark = [0.16, 0.18, 0.20], rail = [0.72, 0.74, 0.75];
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+    };
+
+    lb(metal, 0, 0.09, 0, w / 2, 0.09, d / 2 + 0.03, { color: dark, bevel: 0.01 });
+    lb(metal, 0, 0.18, 0, w / 2, 0.035, d / 2 + 0.02, { color: steel });
+
+    /* Perforated steel is built as a grid with actual open holes. */
+    const panelBottom = 0.20, panelTop = h - 0.06;
+    const panelH = Math.max(0.2, panelTop - panelBottom);
+    const nv = Math.max(2, Math.round(w / 0.34));
+    for (let i = 0; i <= nv; i++) {
+        const lx = -w / 2 + i * w / nv;
+        lb(metal, lx, (panelBottom + panelTop) / 2, 0, 0.016, panelH / 2, 0.018, { color: [0.26, 0.29, 0.31] });
+    }
+    const nh = Math.max(2, Math.round(panelH / 0.25));
+    for (let j = 0; j <= nh; j++) {
+        const ly = panelBottom + j * panelH / nh;
+        lb(metal, 0, ly, 0, w / 2, 0.014, 0.018, { color: [0.26, 0.29, 0.31] });
+    }
+    lb(metal, 0, panelBottom, 0, w / 2, 0.025, 0.025, { color: steel });
+    lb(metal, 0, panelTop, 0, w / 2, 0.025, 0.025, { color: steel });
+
+    const stations = Math.max(1, Math.round(w / 4));
+    for (let i = 0; i <= stations; i++) {
+        const lx = -w / 2 + 0.035 + i * (w - 0.07) / stations;
+        for (let s = -1; s <= 1; s += 2) {
+            lb(metal, lx, h / 2, s * (d / 2 - 0.02), 0.032, h / 2, 0.032, { color: steel });
+            lb(metal, lx, 0.04, s * (d / 2 - 0.02), 0.060, 0.04, 0.060, { color: dark });
+        }
+    }
+
+    const shelfSpan = Math.max(0.5, h - 0.55);
+    for (let i = 0; i < 5; i++) {
+        const sy = 0.27 + i * shelfSpan / 4;
+        for (let side = -1; side <= 1; side += 2) {
+            const sz = side * (0.035 + shelfD / 2);
+            const railZ = side * (outer + 0.006);
+            lb(metal, 0, sy, sz, w / 2, 0.016, shelfD / 2, { color: steel, bevel: 0.006 });
+            lb(metal, 0, sy + 0.035, railZ, w / 2, 0.032, 0.009, { color: rail });
+            const tags = Math.max(2, Math.floor(w / 0.8));
+            const tagSpan = Math.max(0.05, w - 0.24);
+            for (let j = 0; j < tags; j++) {
+                const tx = -w / 2 + 0.12 + j * tagSpan / Math.max(1, tags - 1);
+                lb('cloth', tx, sy + 0.040, side * (outer + 0.012), 0.075, 0.022, 0.004, { color: [0.92, 0.90, 0.78] });
+            }
+            populateGondola(ctx, item, gy + sy + 0.022, side, shelfD);
+        }
+    }
+    lb(metal, -w / 2, h / 2, 0, 0.018, h / 2, d / 2, { color: dark });
+    lb(metal, w / 2, h / 2, 0, 0.018, h / 2, d / 2, { color: dark });
+    lb(metal, 0, h, 0, w / 2, 0.025, d / 2, { color: steel });
+
+    const rng = ctx.rng;
+    const spills = 10 + Math.floor(rng() * 8);
+    for (let i = 0; i < spills; i++) {
+        const side = rng() < 0.5 ? -1 : 1;
+        const lx = (rng() - 0.5) * w;
+        const lz = side * (d / 2 + 0.15 + rng() * 0.55);
+        const p = lw(x, z, yaw, lx, lz);
+        const sy = groundY(G, p[0], p[1]);
+        spillProduct(ctx, p[0], p[1], yaw, sy, Math.floor(rng() * 8), PALETTE[Math.floor(rng() * PALETTE.length)], rng);
+    }
+    lcol(G, x, z, yaw, 0, gy + h / 2, 0, w / 2, h / 2, d / 2 + 0.04, 'metal', false);
+}
+
+function fallenGondola (ctx, item) {
+    const G = ctx.G, batch = ctx.batch;
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 5, d = item.d || 0.9, h = item.h || 1.9;
+    const gy = groundY(G, x, z);
+    const tilt = 1.22;
+    const steel = [0.34, 0.37, 0.39], dark = [0.15, 0.17, 0.18];
+    tiltedBox(batch, 'metal_paint', x, gy, z, yaw, tilt, 0, h / 2, 0, w / 2, h / 2, 0.025, dark);
+    for (let i = 0; i < 5; i++) {
+        const sy = 0.27 + i * Math.max(0.5, h - 0.55) / 4;
+        for (let side = -1; side <= 1; side += 2) {
+            tiltedBox(batch, 'metal_paint', x, gy, z, yaw, tilt, 0, sy, side * 0.24, w / 2, 0.016, 0.225, steel);
+        }
+    }
+    for (let i = 0; i < 3; i++) {
+        const lx = -w / 2 + i * w / 2;
+        for (let side = -1; side <= 1; side += 2) {
+            tiltedBox(batch, 'metal_paint', x, gy, z, yaw, tilt, lx, h / 2, side * (d / 2 - 0.02), 0.032, h / 2, 0.032, steel);
+        }
+    }
+    const rng = ctx.rng;
+    for (let i = 0; i < 28; i++) {
+        const lx = (rng() - 0.5) * (w + 1.0);
+        const lz = (rng() - 0.5) * 3.0 + 0.4;
+        const p = lw(x, z, yaw, lx, lz);
+        const sy = groundY(G, p[0], p[1]);
+        spillProduct(ctx, p[0], p[1], yaw, sy, Math.floor(rng() * 8), PALETTE[Math.floor(rng() * PALETTE.length)], rng);
+    }
+    lcol(G, x, z, yaw, 0, gy + 0.38, 0.55, w / 2, 0.38, 0.85, 'metal', true);
+}
+
+/* Glass-door freezer cabinet, with a dark interior, four shelves and stock. */
+function freezerCabinet (ctx, item) {
+    const G = ctx.G, batch = ctx.batch;
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 4.5, d = item.d || 0.8, h = item.h || 2.2;
+    const gy = groundY(G, x, z);
+    const front = -d / 2 - 0.012;
+    const white = [0.78, 0.80, 0.81], dark = [0.12, 0.15, 0.17], steel = [0.42, 0.45, 0.47];
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+    };
+    lb('metal_paint', 0, 0.10, 0, w / 2, 0.10, d / 2, { color: steel, bevel: 0.015 });
+    lb('metal_paint', 0, h - 0.06, 0, w / 2, 0.06, d / 2, { color: white, bevel: 0.015 });
+    lb('metal_paint', 0, h / 2, d / 2 - 0.035, w / 2, h / 2, 0.035, { color: white });
+    lb('metal_paint', 0, h / 2, d / 2 - 0.09, w / 2, h / 2, 0.020, { color: dark });
+    for (let s = -1; s <= 1; s += 2) {
+        lb('metal_paint', s * (w / 2 - 0.035), h / 2, 0, 0.035, h / 2, d / 2, { color: white });
+    }
+    for (let i = 0; i < 4; i++) {
+        const sy = 0.35 + i * 0.43;
+        lb('metal_paint', 0, sy, 0, w / 2 - 0.08, 0.018, d / 2 - 0.10, { color: steel });
+        for (let j = 0; j < 12; j++) {
+            const lx = -w / 2 + 0.25 + j * (w - 0.5) / 11;
+            const p = lw(x, z, yaw, lx, -0.12);
+            const col = PALETTE[Math.floor(ctx.rng() * PALETTE.length)];
+            gondolaProduct(ctx, p[0], p[1], yaw + PI, gy + sy + 0.02,
+                Math.floor(ctx.rng() * 8), col, 0.82 + ctx.rng() * 0.20);
+        }
+    }
+    for (let k = -1; k <= 1; k += 2) {
+        const dx = k * w / 4, dw = w / 2;
+        const p = lw(x, z, yaw, dx, front);
+        ctx.glass.addBox(p[0], gy + h * 0.52, p[1], dw / 2 - 0.045, h * 0.42, 0.012, yaw);
+        for (let e = -1; e <= 1; e += 2) {
+            lb('metal_paint', dx + e * dw / 2, h * 0.52, front, 0.025, h * 0.43, 0.025, { color: steel });
+        }
+        for (let e = 0; e < 2; e++) {
+            const yy = e === 0 ? 0.10 * h : 0.94 * h;
+            lb('metal_paint', dx, yy, front, dw / 2, 0.025, 0.025, { color: steel });
+        }
+        const hx = dx + (k < 0 ? dw / 2 - 0.07 : -dw / 2 + 0.07);
+        lb('metal_paint', hx, h * 0.50, front - 0.045, 0.018, 0.16, 0.018, { color: [0.72, 0.74, 0.75] });
+    }
+    const tp = lw(x, z, yaw, 0, front - 0.035);
+    ctx.emissive(tp[0], gy + h - 0.12, tp[1], 0.18, 0.045, 0.008, 0x66ccff, 1.5);
+    G.physics.addBox({ x: x, y: gy + h / 2, z: z, hx: w / 2, hy: h / 2, hz: d / 2, yaw: yaw, mat: 'metal', nav: true });
+}
+
+/* Checkout with a ridged belt, scanner arch, red scan line, monitor and printer. */
+function checkoutDesk (ctx, item) {
+    const G = ctx.G, batch = ctx.batch;
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 2.0, d = item.d || 0.7, h = item.h || 1.0;
+    const gy = groundY(G, x, z);
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+    };
+    lb('metal_paint', 0, h / 2, 0, w / 2, h / 2, d / 2, { color: [0.28, 0.30, 0.32], bevel: 0.015 });
+    lb('metal_paint', 0, h + 0.02, 0, w / 2, 0.02, d / 2, { color: [0.62, 0.64, 0.65] });
+    lb('rubber', -w * 0.12, h + 0.045, 0, w * 0.34, 0.015, d / 2 - 0.06, { color: [0.08, 0.09, 0.10] });
+    for (let i = 0; i < 9; i++) {
+        const lx = -w * 0.40 + i * w * 0.70 / 8;
+        lb('rubber', lx, h + 0.063, 0, 0.012, 0.008, d / 2 - 0.08, { color: [0.16, 0.17, 0.18] });
+    }
+    const sx = -w * 0.15;
+    lb('metal_paint', sx, h + 0.16, -d * 0.32, 0.025, 0.16, 0.025, { color: [0.35, 0.37, 0.39] });
+    lb('metal_paint', sx, h + 0.16, d * 0.32, 0.025, 0.16, 0.025, { color: [0.35, 0.37, 0.39] });
+    lb('metal_paint', sx, h + 0.32, 0, 0.040, 0.025, d * 0.34, { color: [0.35, 0.37, 0.39] });
+    const sp = lw(x, z, yaw, sx, 0);
+    ctx.emissive(sp[0], gy + h + 0.30, sp[1], 0.035, 0.008, d * 0.30, 0xff3322, 1.8);
+    const mp = lw(x, z, yaw, w * 0.32, -0.05);
+    lb('metal_paint', w * 0.32, h + 0.16, -0.05, 0.025, 0.14, 0.025, { color: [0.30, 0.32, 0.34] });
+    lb('metal_paint', w * 0.32, h + 0.34, -0.05, 0.14, 0.10, 0.025, { color: [0.12, 0.14, 0.16] });
+    ctx.emissive(mp[0], gy + h + 0.36, mp[1], 0.11, 0.075, 0.008, 0x66ccff, 1.2);
+    lb('metal_paint', w * 0.40, h + 0.09, 0.12, 0.10, 0.07, 0.08, { color: [0.48, 0.50, 0.51] });
+    lb('cloth', w * 0.40, h + 0.17, 0.12, 0.07, 0.008, 0.05, { color: [0.82, 0.82, 0.78] });
+    for (let s = -1; s <= 1; s += 2) {
+        lb('metal_paint', s * (w / 2 - 0.05), h + 0.18, 0, 0.020, 0.16, d / 2, { color: [0.68, 0.70, 0.71] });
+    }
+    lcol(G, x, z, yaw, 0, gy + h / 2, 0, w / 2, h / 2, d / 2, 'metal', true);
+}
+
+/* --------------------------------------------------------- hospital props ---- */
+/* A subdivided, deterministically rumpled sheet; merged into the world batch. */
+function rumpledSheet (ctx, x, z, yaw, y, w, d, color, seed) {
+    const geo = new THREE.PlaneGeometry(w, d, 5, 8);
+    geo.rotateX(-PI / 2);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+        const px = p.getX(i), pz = p.getZ(i);
+        p.setY(i, Math.sin(px * 19 + seed) * 0.008 + Math.sin(pz * 13 + seed * 2.1) * 0.010 + Math.sin((px + pz) * 31 + seed) * 0.004);
+    }
+    geo.computeVertexNormals();
+    const q = new THREE.Quaternion().setFromAxisAngle(UP, yaw);
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(1, 1, 1));
+    ctx.batch.geom('fabric', geo, m, { color: color, grime: 0.12 });
+    geo.dispose();
+}
+
+/* Gurney / stretcher with a mattress, pillow, rumpled linen, side rails and
+   four swivel wheels. Used by both hospital and evacuation-tent furniture. */
+function gurney (ctx, item) {
+    const G = ctx.G, batch = ctx.batch;
+    const x = item.x, z = item.z, yaw = item.yaw || 0;
+    const w = item.w || 0.8, d = item.d || 2.0, h = item.h || 0.7;
+    const gy = groundY(G, x, z);
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+    };
+    lb('metal_paint', 0, h - 0.08, 0, w / 2, 0.035, d / 2, { color: [0.52, 0.55, 0.57], bevel: 0.01 });
+    lb('fabric', 0, h + 0.01, 0, w / 2 - 0.04, 0.07, d / 2 - 0.04, { color: [0.68, 0.72, 0.72], bevel: 0.02 });
+    rumpledSheet(ctx, x, z, yaw, gy + h + 0.085, w * 0.88, d * 0.88, [0.78, 0.80, 0.78], x * 0.7 + z * 0.3);
+    lb('fabric', 0, h + 0.10, -d * 0.32, w * 0.32, 0.06, d * 0.10, { color: [0.86, 0.86, 0.80], bevel: 0.025 });
+    const bp = lw(x, z, yaw, 0, d * 0.25);
+    rumpledSheet(ctx, bp[0], bp[1], yaw, gy + h + 0.095, w * 0.90, d * 0.42, [0.20, 0.38, 0.40], x * 0.4 - z * 0.2);
+    const ax = Math.cos(yaw) * 0.035, az = -Math.sin(yaw) * 0.035;
+    for (let sx = -1; sx <= 1; sx += 2) {
+        for (let sz = -1; sz <= 1; sz += 2) {
+            const p = lw(x, z, yaw, sx * (w / 2 - 0.06), sz * (d / 2 - 0.15));
+            batch.cyl('metal_paint', [p[0], gy + 0.10, p[1]], [p[0], gy + h - 0.08, p[1]], 0.018, 0.018, 6, { color: [0.48, 0.50, 0.52] });
+            batch.cyl('rubber', [p[0] - ax, gy + 0.07, p[1] - az], [p[0] + ax, gy + 0.07, p[1] + az], 0.065, 0.065, 10, { color: [0.07, 0.075, 0.08] });
+        }
+        const a = lw(x, z, yaw, sx * (w / 2 - 0.02), -d * 0.35);
+        const b = lw(x, z, yaw, sx * (w / 2 - 0.02), d * 0.35);
+        batch.cyl('metal_paint', [a[0], gy + h + 0.18, a[1]], [b[0], gy + h + 0.18, b[1]], 0.015, 0.015, 6, { color: [0.58, 0.60, 0.62] });
+    }
+    G.physics.addBox({ x: x, y: gy + h / 2, z: z, hx: w / 2, hy: h / 2, hz: d / 2, yaw: yaw, mat: 'metal', climb: true, nav: true });
+}
+
+function wheelchair (ctx, x, z, yaw) {
+    const G = ctx.G, batch = ctx.batch;
+    const gy = groundY(G, x, z);
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+    };
+    const cp = function (layer, x1, y1, z1, x2, y2, z2, r, col, seg) {
+        const a = lw(x, z, yaw, x1, z1), b = lw(x, z, yaw, x2, z2);
+        batch.cyl(layer, [a[0], gy + y1, a[1]], [b[0], gy + y2, b[1]], r, r, seg || 8, { color: col, caps: true });
+    };
+    const metal = [0.42, 0.45, 0.47], fabric = [0.16, 0.20, 0.24], rubber = [0.055, 0.06, 0.065];
+    lb('metal_paint', 0, 0.48, 0, 0.34, 0.035, 0.32, { color: metal });
+    lb('fabric', 0, 0.515, 0, 0.32, 0.035, 0.30, { color: fabric, bevel: 0.015 });
+    lb('fabric', 0, 0.78, -0.28, 0.32, 0.28, 0.035, { color: fabric, bevel: 0.015 });
+    for (let s = -1; s <= 1; s += 2) {
+        cp('metal_paint', s * 0.32, 0.10, 0.35, s * 0.32, 0.55, -0.25, 0.018, metal, 6);
+        cp('metal_paint', s * 0.32, 0.55, -0.25, s * 0.32, 0.95, -0.34, 0.018, metal, 6);
+        cp('metal_paint', s * 0.32, 0.95, -0.34, s * 0.32, 0.95, -0.43, 0.022, [0.12, 0.13, 0.14], 6);
+        cp('rubber', s * 0.38 - 0.035, 0.32, 0, s * 0.38 + 0.035, 0.32, 0, 0.14, rubber, 12);
+        cp('metal_paint', s * 0.38 - 0.045, 0.32, 0, s * 0.38 + 0.045, 0.32, 0, 0.045, metal, 8);
+        cp('rubber', s * 0.27 - 0.025, 0.10, 0.34, s * 0.27 + 0.025, 0.10, 0.34, 0.060, rubber, 8);
+        cp('metal_paint', s * 0.25, 0.18, 0.30, s * 0.25, 0.10, 0.52, 0.015, metal, 6);
+    }
+    lb('metal_paint', 0, 0.16, 0.50, 0.25, 0.025, 0.10, { color: metal });
+    lb('fabric', 0, 0.19, 0.50, 0.23, 0.025, 0.08, { color: fabric });
+    G.physics.addBox({ x: x, y: gy + 0.45, z: z, hx: 0.45, hy: 0.45, hz: 0.50, yaw: yaw, mat: 'metal', nav: true });
+}
+
+function medicineCabinet (ctx, x, z, yaw) {
+    const G = ctx.G, batch = ctx.batch;
+    const y = 1.45, w = 0.65, h = 0.90, d = 0.18;
+    const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+        lbox(batch, layer, x, z, yaw, lx, ly, lz, hx, hy, hz, opts);
+    };
+    lb('metal_paint', 0, y, 0, w / 2, h / 2, d / 2, { color: [0.72, 0.75, 0.76], bevel: 0.015 });
+    const p = lw(x, z, yaw, 0, d / 2 + 0.012);
+    ctx.glass.addBox(p[0], y, p[1], w / 2 - 0.04, h / 2 - 0.05, 0.012, yaw);
+    lb('cloth', 0, y + 0.12, d / 2 + 0.025, 0.035, 0.12, 0.008, { color: [0.65, 0.04, 0.03] });
+    lb('cloth', 0, y + 0.12, d / 2 + 0.025, 0.12, 0.035, 0.008, { color: [0.65, 0.04, 0.03] });
+    for (let i = 0; i < 3; i++) {
+        lb('metal_paint', 0, y - 0.25 + i * 0.25, 0, w / 2 - 0.05, 0.015, d / 2 - 0.03, { color: [0.45, 0.48, 0.50] });
+    }
+    for (let i = 0; i < 5; i++) {
+        const bp = lw(x, z, yaw, -w * 0.35 + i * w * 0.175, 0);
+        batch.cyl('metal_paint', [bp[0], y - 0.20, bp[1]], [bp[0], y - 0.08 + (i % 2) * 0.05, bp[1]],
+            0.025, 0.025, 7, { color: i % 2 ? [0.20, 0.45, 0.60] : [0.75, 0.72, 0.58], caps: true });
+    }
+    G.physics.addBox({ x: x, y: y, z: z, hx: w / 2, hy: h / 2, hz: d / 2, yaw: yaw, mat: 'metal', nav: true });
+    textPanel(ctx, 'MEDICINE', x + Math.sin(yaw) * 0.03, y + h / 2 + 0.22, z + Math.cos(yaw) * 0.03,
+        yaw, 0.72, 0.18, '#e5e5dc', '#28333a');
+}
+
+function buildAisleSigns (ctx) {
+    const batch = ctx.batch;
+    const rows = [
+        { z: 29.0, text: '1  FRESH' }, { z: 32.1, text: '2  PANTRY' },
+        { z: 35.2, text: '3  HOUSEHOLD' }, { z: 38.3, text: '4  SEASONAL' },
+        { z: 41.4, text: '5  STOCK' }
+    ];
+    for (let i = 0; i < rows.length; i++) {
+        const r = rows[i], x = -23, z = r.z;
+        for (let s = -1; s <= 1; s += 2) {
+            batch.cyl('metal_paint', [x + s * 0.80, 4.55, z], [x + s * 0.80, 3.55, z],
+                0.012, 0.012, 5, { color: [0.32, 0.34, 0.35], caps: false });
+        }
+        batch.box('metal_paint', x, 3.25, z, 1.20, 0.28, 0.035, { color: [0.08, 0.20, 0.16], bevel: 0.015 });
+        textPanel(ctx, r.text, x, 3.25, z + 0.045, 0, 2.30, 0.50, '#173c32', '#e8f0df');
+        textPanel(ctx, r.text, x, 3.25, z - 0.045, PI, 2.30, 0.50, '#173c32', '#e8f0df');
+    }
+}
+
+/* Hospital storytelling and equipment. Existing p_bed instances receive real
+   linen and rails; the additional equipment is placed against walls, leaving
+   the 3 m corridor and all door approaches clear. */
+function buildHospitalDressing (ctx) {
+    const G = ctx.G, batch = ctx.batch, rng = ctx.rng;
+    for (let i = 0; i < LEVEL.props.length; i++) {
+        const p = LEVEL.props[i];
+        if (p.model !== 'p_bed') continue;
+        const yaw = p.yaw || 0;
+        const gy = p.y !== undefined ? p.y : groundY(G, p.x, p.z);
+        const lb = function (layer, lx, ly, lz, hx, hy, hz, opts) {
+            lbox(batch, layer, p.x, p.z, yaw, lx, gy + ly, lz, hx, hy, hz, opts);
+        };
+        lb('metal_paint', 0, 0.50, 0, 0.45, 0.05, 1.02, { color: [0.48, 0.51, 0.53], bevel: 0.01 });
+        lb('fabric', 0, 0.75, 0, 0.43, 0.07, 0.98, { color: [0.68, 0.72, 0.72], bevel: 0.025 });
+        rumpledSheet(ctx, p.x, p.z, yaw, gy + 0.825, 0.82, 1.85, [0.78, 0.80, 0.78], p.x * 0.73 + p.z * 0.39);
+        lb('fabric', 0, 0.85, -0.72, 0.30, 0.06, 0.18, { color: [0.86, 0.86, 0.80], bevel: 0.025 });
+        const bp = lw(p.x, p.z, yaw, 0, 0.45);
+        rumpledSheet(ctx, bp[0], bp[1], yaw, gy + 0.84, 0.84, 0.75, [0.20, 0.38, 0.40], p.x * 0.4 - p.z * 0.2);
+        for (let s = -1; s <= 1; s += 2) {
+            const a = lw(p.x, p.z, yaw, s * 0.46, -0.65);
+            const b = lw(p.x, p.z, yaw, s * 0.46, 0.65);
+            batch.cyl('metal_paint', [a[0], gy + 0.92, a[1]], [b[0], gy + 0.92, b[1]], 0.015, 0.015, 6, { color: [0.58, 0.60, 0.62] });
+        }
+        lb('cloth', 0, 0.88, 0.92, 0.12, 0.08, 0.015, { color: [0.88, 0.88, 0.82] });
+    }
+
+    for (let i = 0; i < LEVEL.furniture.length; i++) {
+        const f = LEVEL.furniture[i];
+        const yaw = f.yaw || 0;
+        const gy = groundY(G, f.x, f.z);
+        if (f.kind === 'iv') {
+            const h = f.h || 1.8;
+            const bp = lw(f.x, f.z, yaw, 0.3, 0);
+            ctx.glass.addBox(bp[0], gy + h - 0.25, bp[1], 0.055, 0.11, 0.025, yaw);
+            const a = lw(f.x, f.z, yaw, 0.3, 0), b = lw(f.x, f.z, yaw, 0.15, 0.25);
+            batch.cyl('metal_paint', [a[0], gy + h - 0.36, a[1]], [b[0], gy + 0.15, b[1]], 0.006, 0.006, 4,
+                { color: [0.30, 0.38, 0.40], caps: false });
+        } else if (f.kind === 'monitor') {
+            const h = f.h || 1.4;
+            const mp = lw(f.x, f.z, yaw, 0, 0.045);
+            ctx.emissive(mp[0], gy + h - 0.20, mp[1], 0.12, 0.08, 0.005, 0x66ffcc, 1.5);
+            const a = lw(f.x, f.z, yaw, 0, 0), b = lw(f.x, f.z, yaw, 0.20, 0.20);
+            batch.cyl('metal_paint', [a[0], gy + h - 0.30, a[1]], [b[0], gy + 0.05, b[1]], 0.005, 0.005, 4,
+                { color: [0.08, 0.10, 0.11], caps: false });
+        } else if (f.kind === 'curtain') {
+            const h = f.h || 2.2, d = f.d || 3.0;
+            for (let j = 0; j < 9; j++) {
+                const lz = -d / 2 + (j + 0.5) * d / 9;
+                const p = lw(f.x, f.z, yaw, 0, lz);
+                batch.cyl('metal_paint', [p[0], gy + h + 0.035, p[1]], [p[0], gy + h - 0.035, p[1]],
+                    0.014, 0.014, 5, { color: [0.55, 0.57, 0.58] });
+            }
+        }
+    }
+
+    wheelchair(ctx, 18.8, -22.5, PI / 2);
+    wheelchair(ctx, 18.8, -20.8, PI / 2);
+    wheelchair(ctx, 44.8, -5.5, -PI / 2);
+    wheelchair(ctx, 18.5, -2.0, PI / 2);
+    gurney(ctx, { x: 28, z: -4, yaw: 0, w: 0.8, d: 2.0, h: 0.7 });
+    gurney(ctx, { x: 42, z: -14, yaw: PI / 2, w: 0.8, d: 2.0, h: 0.7 });
+    medicineCabinet(ctx, 19.7, -22, -PI / 2);
+    medicineCabinet(ctx, 45.7, -2, -PI / 2);
+
+    textPanel(ctx, 'ST. MERCY', 10.72, 2.70, -6, PI / 2, 2.40, 0.42, '#e5e5dc', '#28333a');
+    textPanel(ctx, 'RECEPTION', 15, 2.55, -23.80, 0, 2.20, 0.40, '#28333a', '#e5e5dc');
+    textPanel(ctx, 'WARD 3', 30, 2.60, -8.68, PI, 1.80, 0.38, '#28333a', '#e5e5dc');
+    textPanel(ctx, 'EMERGENCY', 45.72, 2.50, -2, -PI / 2, 2.20, 0.40, '#6b1717', '#f0e8dc');
+
+    /* Reception desktop clutter. */
+    const ry = groundY(G, 15, -19);
+    for (let i = 0; i < 8; i++) {
+        const p = lw(15, -19, 0, (rng() - 0.5) * 2.2, (rng() - 0.5) * 0.5);
+        batch.box('cloth', p[0], ry + 1.13, p[1], 0.09, 0.003, 0.12,
+            { yaw: rng() * TAU, color: [0.84, 0.84, 0.78], grime: 0.15 });
+    }
+    const phone = lw(15, -19, 0, 0.85, 0.10);
+    batch.box('metal_paint', phone[0], ry + 1.16, phone[1], 0.10, 0.04, 0.08, { color: [0.16, 0.18, 0.20], bevel: 0.01 });
+
+    /* Loose papers, kept as small non-colliding detail. */
+    for (let i = 0; i < 55; i++) {
+        let x, z;
+        if (i < 25) {
+            x = 11.5 + rng() * 7.5; z = -23 + rng() * 26;
+        } else if (i < 45) {
+            x = 21 + rng() * 24; z = -11 + rng() * 2.2;
+        } else {
+            x = 22 + rng() * 22; z = -23 + rng() * 12;
+        }
+        const gy = groundY(G, x, z);
+        batch.box('cloth', x, gy + 0.012, z, 0.09, 0.003, 0.12,
+            { yaw: rng() * TAU, color: [0.80, 0.81, 0.76], grime: 0.25 });
+    }
+}
+
+/* ---------------------------------------------------------- furniture ----- */
 function buildFurniture (ctx, item) {
     const kind = item.kind;
     switch (kind) {
-        case 'shelf': return shelf(ctx, item);
-        case 'freezer': return freezer(ctx, item);
-        case 'checkout': return checkout(ctx, item);
+        case 'shelf': return gondola(ctx, item);
+        case 'freezer': return freezerCabinet(ctx, item);
+        case 'checkout': return checkoutDesk(ctx, item);
         case 'counter': return counter(ctx, item);
         case 'chairs': return chairs(ctx, item);
-        case 'stretcher': return stretcher(ctx, item);
+        case 'stretcher': return gurney(ctx, item);
         case 'iv': return ivStand(ctx, item);
         case 'monitor': return monitor(ctx, item);
         case 'cabinet': return cabinet(ctx, item);

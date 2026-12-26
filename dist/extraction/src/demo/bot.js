@@ -6,6 +6,10 @@ import { valueNoise } from '../player/camera.js';
 const DEG = Math.PI / 180;
 const MAX_LOOK_RATE = 260 * DEG;
 const LOOK_OMEGA = 11.5;
+// Combat uses a stiffer spring and a much higher angular rate so a close
+// target that moves faster than the soft spring can track is still hit.
+const COMBAT_LOOK_OMEGA = 16;
+const COMBAT_MAX_LOOK_RATE = 9;
 const HAND_NOISE = 0.15 * DEG;
 const FIXED_MAX_DT = 1 / 30;
 
@@ -116,6 +120,13 @@ export class Bot {
     this._point = new THREE.Vector3();
     this._aimPt = new THREE.Vector3();
     this._lastStatus = '';
+    this._deadT = 0;
+    this._combatFrame = false;
+    this._prevTargetYaw = 0;
+    this._prevTargetPitch = 0;
+    this._grenadeHold = 0;
+    this._grabMeleeT = 0;
+    this._retries = 0;
     this.reset();
   }
 
@@ -163,8 +174,15 @@ export class Bot {
     this._barrelTarget = null;
     this._dodgeAmount = 0;
     this._jumpRequested = false;
+    this._deadT = 0;
+    this._combatFrame = false;
+    this._grenadeHold = 0;
+    this._grabMeleeT = 0;
+    this._retries = 0;
     const p = this.G.player;
     if (p) {
+      this._prevTargetYaw = p.aimYaw;
+      this._prevTargetPitch = p.aimPitch;
       this._lastPos.copy(p.pos);
       this._aimYaw = p.aimYaw;
       this._aimPitch = p.aimPitch;
@@ -239,9 +257,24 @@ export class Bot {
     this._dodgeAmount = 0;
     this._dodgeRun = false;
     this._jumpRequested = false;
+    this._combatFrame = false;
   }
 
   _tick(dt) {
+    if (this._grenadeHold > 0) {
+      this._grenadeHold -= dt;
+      if (this._grenadeHold <= 0) {
+        this._grenadeHold = 0;
+        this.aimOverride = null;
+        this._grenadeCd = 4.5;
+      }
+    }
+    // While grabbed, pulse melee so the grab breaks at once.
+    const pl = this.G.player;
+    if (pl && pl.grabbedBy) {
+      this._grabMeleeT -= dt;
+      if (this._grabMeleeT <= 0) { this._grabMeleeT = 0.12; this.intent.melee = true; }
+    } else this._grabMeleeT = 0;
     this._shotClock = Math.max(0, this._shotClock - dt);
     this._burstPause = Math.max(0, this._burstPause - dt);
     this._reloadCd = Math.max(0, this._reloadCd - dt);
@@ -337,6 +370,17 @@ export class Bot {
     return out;
   }
 
+  _cameraRayDir(out) {
+    const G = this.G, cam = G.camera;
+    const tgt = (G.camCtl && typeof G.camCtl.target === 'function') ? G.camCtl.target() : null;
+    if (tgt && cam && cam.position) {
+      out.set(tgt.x - cam.position.x, tgt.y - cam.position.y, tgt.z - cam.position.z);
+      if (out.lengthSq() > 1e-8) return out.normalize();
+    }
+    if (cam && typeof cam.getWorldDirection === 'function') return cam.getWorldDirection(out);
+    return out.set(0, 0, 1);
+  }
+
   _updateLook(dt) {
     const G = this.G, p = G.player, it = this.intent;
     if (!p) return;
@@ -379,16 +423,29 @@ export class Bot {
     // target point separately and comes from G.rng.
     targetYaw += valueNoise(this.time * 0.61 + this._noiseSeed) * HAND_NOISE;
     targetPitch += valueNoise(this.time * 0.77 + this._noiseSeed * 1.7) * HAND_NOISE * 0.7;
-    targetPitch = clamp(targetPitch, -1.30, 1.30);
+    targetPitch = clamp(targetPitch, -0.85, 1.30);
+    const combat = this._combatFrame;
+    const omega = combat ? COMBAT_LOOK_OMEGA : LOOK_OMEGA;
+    const maxRate = combat ? COMBAT_MAX_LOOK_RATE : MAX_LOOK_RATE;
     this._targetYaw = targetYaw;
     this._targetPitch = targetPitch;
 
+    // Feed forward the target's angular velocity so a close target that moves
+    // faster than the spring can track does not lag behind.
+    const dtSafe = Math.max(dt, 1e-4);
+    const ffYaw = clamp(angDiff(this._prevTargetYaw, targetYaw) / dtSafe, -maxRate, maxRate);
+    const ffPitch = clamp((targetPitch - this._prevTargetPitch) / dtSafe, -maxRate, maxRate);
+    this._prevTargetYaw = targetYaw;
+    this._prevTargetPitch = targetPitch;
+    this._aimYaw = wrap(this._aimYaw + ffYaw * dt * 0.85);
+    this._aimPitch = clamp(this._aimPitch + ffPitch * dt * 0.85, -1.35, 1.35);
+
     const ey = angDiff(this._aimYaw, targetYaw);
     const ep = targetPitch - this._aimPitch;
-    const ay = LOOK_OMEGA * LOOK_OMEGA * ey - 2 * LOOK_OMEGA * this._aimVelYaw;
-    const ap = LOOK_OMEGA * LOOK_OMEGA * ep - 2 * LOOK_OMEGA * this._aimVelPitch;
-    this._aimVelYaw = clamp(this._aimVelYaw + ay * dt, -MAX_LOOK_RATE, MAX_LOOK_RATE);
-    this._aimVelPitch = clamp(this._aimVelPitch + ap * dt, -MAX_LOOK_RATE, MAX_LOOK_RATE);
+    const ay = omega * omega * ey - 2 * omega * this._aimVelYaw;
+    const ap = omega * omega * ep - 2 * omega * this._aimVelPitch;
+    this._aimVelYaw = clamp(this._aimVelYaw + ay * dt, -maxRate, maxRate);
+    this._aimVelPitch = clamp(this._aimVelPitch + ap * dt, -maxRate, maxRate);
     this._aimYaw = wrap(this._aimYaw + this._aimVelYaw * dt);
     this._aimPitch = clamp(this._aimPitch + this._aimVelPitch * dt, -1.35, 1.35);
 
@@ -401,7 +458,22 @@ export class Bot {
     it.lookY = -dp;
     this.aimYaw = wrap(p.aimYaw + dy);
     this.aimPitch = clamp(p.aimPitch + dp, -1.35, 1.35);
-    this._aimError = Math.hypot(angDiff(this.aimYaw, targetYaw), this.aimPitch - targetPitch);
+    // Error is measured on the camera ray weapons.js really uses: the ray
+    // through camCtl.target() (or the camera forward) versus the ray to the
+    // point we want to hit.
+    if (this.aimOverride) {
+      this._aimError = 0;
+    } else if (this.lookMode === 'point' && G.camera && G.camera.position) {
+      this._cameraRayDir(_dir);
+      _v1.set(this.lookPoint.x - G.camera.position.x, this.lookPoint.y - G.camera.position.y, this.lookPoint.z - G.camera.position.z);
+      const l = _v1.length();
+      if (l > 1e-4) {
+        _v1.multiplyScalar(1 / l);
+        this._aimError = Math.acos(clamp(_dir.dot(_v1), -1, 1));
+      } else this._aimError = 0;
+    } else {
+      this._aimError = Math.hypot(angDiff(this.aimYaw, targetYaw), this.aimPitch - targetPitch);
+    }
   }
 
   // -----------------------------------------------------------------------
@@ -437,13 +509,32 @@ export class Bot {
     this._lastMoveAmount = 0;
   }
 
+  // Move along a direction, but never into a wall: if the straight line is
+  // blocked, try the two perpendiculars, otherwise stop.
+  _moveDir(dx, dz, amount, run) {
+    const p = this.G.player, nav = this.G.nav;
+    const l = Math.hypot(dx, dz);
+    if (l < 1e-5 || amount <= 0) { this._stopMove(); return; }
+    let nx = dx / l, nz = dz / l;
+    if (nav && typeof nav.walkable === 'function' && p) {
+      const px = p.pos.x, pz = p.pos.z;
+      if (!nav.walkable(px + nx * 1.1, pz + nz * 1.1)) {
+        const sx = -nz, sz = nx;
+        if (nav.walkable(px + sx * 1.1, pz + sz * 1.1)) { nx = sx; nz = sz; }
+        else if (nav.walkable(px - sx * 1.1, pz - sz * 1.1)) { nx = -sx; nz = -sz; }
+        else { this._stopMove(); return; }
+      }
+    }
+    this._setMoveWorld(nx, nz, amount, run);
+  }
+
   _goalSpec(x, z, opts) {
     opts = opts || {};
     if (x && typeof x === 'object') {
       const o = x; opts = z || {};
-      return { x: finite(o.x, 0), z: finite(o.z, 0), stop: finite(opts.stop, 0.6), run: !!opts.run, timeout: finite(opts.timeout, 45), fight: !!opts.fight };
+      return { x: finite(o.x, 0), z: finite(o.z, 0), stop: finite(opts.stop, 0.6), run: !!opts.run, timeout: finite(opts.timeout, 0), fight: !!opts.fight };
     }
-    return { x: finite(x, 0), z: finite(z, 0), stop: finite(opts.stop, 0.6), run: !!opts.run, timeout: finite(opts.timeout, 45), fight: !!opts.fight };
+    return { x: finite(x, 0), z: finite(z, 0), stop: finite(opts.stop, 0.6), run: !!opts.run, timeout: finite(opts.timeout, 0), fight: !!opts.fight };
   }
 
   *moveTo(x, z, opts) {
@@ -460,10 +551,14 @@ export class Bot {
     this._fightOpts = goal.fight ? { leash: { x: goal.x, z: goal.z, r: 9 }, keepGoal: true } : null;
     this._setStatus(goal.fight ? 'moving + fighting' : 'moving');
     let elapsed = 0;
-    const timeout = goal.timeout;
+    const timeout = goal.timeout > 0 ? goal.timeout : this._travelTime(goal.x, goal.z);
     while (elapsed < timeout) {
       this._navStep();
       if (this._fightOpts) this._combatStep(this.dt, this._fightOpts);
+      else if (this._stuckT > 0.2 || this._stuckTotal > 0.4) {
+        // Something is in the way: stop and shoot it instead of grinding.
+        this._combatStep(this.dt, { keepGoal: true, range: 16 });
+      }
       if (this._atGoal()) break;
       elapsed += this.dt;
       yield;
@@ -474,6 +569,28 @@ export class Bot {
   }
 
   goTo(x, z, opts) { return this.moveTo(x, z, opts); }
+
+  // Path-length aware timeout: length / 1.6 m/s + 15 s of slack.
+  _travelTime(x, z) {
+    const G = this.G, p = G.player;
+    if (!p) return 30;
+    let len = 0, ok = false;
+    if (G.nav && typeof G.nav.path === 'function') {
+      try {
+        const path = G.nav.path(p.pos.x, p.pos.z, x, z);
+        if (path && path.length > 1) {
+          let px = p.pos.x, pz = p.pos.z;
+          for (let i = 0; i < path.length; i++) {
+            len += Math.hypot(path[i].x - px, path[i].z - pz);
+            px = path[i].x; pz = path[i].z;
+          }
+          ok = true;
+        }
+      } catch (e) { ok = false; }
+    }
+    if (!ok) len = Math.hypot(x - p.pos.x, z - p.pos.z);
+    return len / 1.6 + 15;
+  }
 
   _atGoal() {
     const g = this.moveGoal, p = this.G.player;
@@ -499,7 +616,7 @@ export class Bot {
       if (!this.path || this.repath <= 0 || key !== this._goalKey) {
         this.path = G.nav.path(p.pos.x, p.pos.z, g.x, g.z);
         this.pathIndex = this.path && this.path.length > 1 ? 1 : 0;
-        this.repath = 0.5;
+        this.repath = 0.7;
         this._goalKey = key;
       }
     }
@@ -507,7 +624,7 @@ export class Bot {
       let guard = 0;
       while (this.pathIndex < this.path.length - 1 && guard++ < 32) {
         const n = this.path[this.pathIndex];
-        if (horiz(p.pos.x, p.pos.z, n.x, n.z) < 0.55) this.pathIndex++;
+        if (horiz(p.pos.x, p.pos.z, n.x, n.z) < 0.5) this.pathIndex++;
         else break;
       }
       if (this.pathIndex < this.path.length) {
@@ -633,6 +750,7 @@ export class Bot {
       it.light = true;
       this._lightCd = 0.25;
     }
+    if (this._grenadeHold > 0) it.grenade = true;
   }
 
   // -----------------------------------------------------------------------
@@ -669,6 +787,11 @@ export class Bot {
       this._targetPos(target, pos);
       this.lookAt(pos.x, pos.y + (opts.lookY !== undefined ? opts.lookY : 0.35), pos.z);
       this.intent.interact = true;
+      if (opts.fight) {
+        // shove anything that gets inside arm's reach without breaking the hold
+        const th = this._threatNear(2.6);
+        if (th && this._meleeCd <= 0) { this.intent.melee = true; this._meleeCd = 0.9; }
+      }
       if (!started) { this.intent.interactPressed = true; started = true; }
       if (target.taken || target.enabled === false || target.state === 'saved' || target.state === 'carried') break;
       if (hold <= 0 && t >= this.dt * 1.5) break;
@@ -704,7 +827,7 @@ export class Bot {
     yield* this.waitUntil(() => p.carrying === civ, 1.8);
     if (p.carrying !== civ) return;
     this.setWeapon('pistol');
-    yield* this.moveTo(x, z, { stop: finite(opts.stop, 1.3), run: false, timeout: finite(opts.timeout, 35), fight: true });
+    yield* this.moveTo(x, z, { stop: finite(opts.stop, 1.3), run: false, timeout: finite(opts.timeout, 0) || this._travelTime(x, z), fight: true });
     yield* this.waitUntil(() => civ.state === 'saved' || p.carrying !== civ, 2.5);
     if (p.carrying === civ) yield* this.drop(1.5);
     this._setStatus('civilian delivered');
@@ -732,7 +855,7 @@ export class Bot {
     this._computeGrenadeAim(pt);
     this.aimOverride = this._override;
     this.intent.aim = true;
-    yield* this.waitUntil(() => this._aimError < 0.028, 0.85);
+    yield* this.waitUntil(() => this._aimError < this._aimTolerance() * 1.3, 0.85);
     this.intent.grenade = true;
     this.intent.aim = true;
     let cook = 0;
@@ -834,6 +957,20 @@ export class Bot {
     return best;
   }
 
+  _groupCount(x, z, r) {
+    const G = this.G;
+    if (!G.zombies || !G.zombies.list) return 0;
+    const r2 = r * r;
+    let n = 0;
+    for (let i = 0; i < G.zombies.list.length; i++) {
+      const zz = G.zombies.list[i];
+      if (!zz || zz.dead || zz.hp <= 0) continue;
+      const dx = zz.pos.x - x, dz = zz.pos.z - z;
+      if (dx * dx + dz * dz <= r2) n++;
+    }
+    return n;
+  }
+
   _barrelOpportunity() {
     const G = this.G, p = G.player, props = G.props;
     this._barrelTarget = null;
@@ -879,12 +1016,24 @@ export class Bot {
       return out;
     }
     const z = target;
+    const p = this.G.player;
     const head = dist < 14;
     if (z.rig && typeof z.rig.bonePos === 'function') {
       z.rig.bonePos(head ? 'head' : 'chest', out);
       if (!head) out.y += 0.12;
     } else out.set(z.pos.x, z.pos.y + (head ? 1.55 : 1.05), z.pos.z);
-    const lead = clamp(dist / (z.type === 'runner' ? 150 : 230), 0.025, 0.22);
+    // Close range: the target can be inside the player's own capsule, which
+    // would pitch the aim straight down.  Aim at chest/head height along the
+    // horizontal direction to the target instead.
+    if (dist < 2.2) {
+      let ax = z.pos.x - p.pos.x, az = z.pos.z - p.pos.z;
+      let al = Math.hypot(ax, az);
+      if (al < 0.3) { ax = Math.sin(p.aimYaw); az = Math.cos(p.aimYaw); al = 1; }
+      else { ax /= al; az /= al; }
+      const push = Math.max(0, 1.4 - al);
+      out.set(z.pos.x + ax * push, z.pos.y + (head ? 1.45 : 1.15), z.pos.z + az * push);
+    }
+    const lead = clamp(dist / (z.type === 'runner' ? 130 : 200), 0.03, 0.25);
     out.addScaledVector(z.vel, lead);
     // Deterministic human error, in metres at the target distance.
     if (head) {
@@ -923,17 +1072,32 @@ export class Bot {
     return false;
   }
 
+  // Allowed angular error scales with the target's apparent size: a close
+  // target may be missed by a larger angle than a far one.
+  _aimTolerance() {
+    const t = this._threat;
+    if (!t) return 0.021;
+    const p = this.G.player;
+    if (!p) return 0.021;
+    let dist;
+    if (t.kind === 'barrel') dist = horiz(p.pos.x, p.pos.z, t.x, t.z);
+    else if (t.pos) dist = horiz(p.pos.x, p.pos.z, t.pos.x, t.pos.z);
+    else return 0.021;
+    return Math.max(0.021, Math.atan(0.22 / Math.max(0.5, dist)));
+  }
+
   _canFire() {
     const G = this.G, p = G.player, W = G.weapons;
     if (!p || p.mode === 'dead' || p.mode === 'climb' || p.healing || p.grabbedBy) return false;
     if (!W || W.reloading || W.switchT > 0 || W.grenadeCook >= 0) return false;
-    if (this._aimError > 0.048) return false;
+    if (this._aimError > this._aimTolerance()) return false;
     return true;
   }
 
   _combatStep(dt, opts) {
     opts = opts || {};
     const G = this.G, p = G.player;
+    this._combatFrame = true;
     if (!p || p.mode === 'dead') { this._stopMove(); return; }
     const boss = opts.boss ? this._bossTarget() : null;
     let target = this._barrelOpportunity();
@@ -967,30 +1131,49 @@ export class Bot {
     const carrying = !!p.carrying;
     let weapon = 'rifle';
     if (carrying) weapon = 'pistol';
-    else if (dist < 6.2 && this._weaponOwned(1)) weapon = 'shotgun';
+    else if (dist < 6.0 && this._weaponOwned(1)) weapon = 'shotgun';
     else if (dist > 24 && this._weaponOwned(0)) weapon = 'rifle';
     if (boss) weapon = this._weaponOwned(0) ? 'rifle' : (this._weaponOwned(2) ? 'pistol' : 'shotgun');
+    if (p.grabbedBy) weapon = 'pistol';
     this.setWeapon(weapon);
 
     const W = G.weapons;
-    if (W && W.reloading) { this._stopMove(); this._maybeHeal(); return; }
+    if (W && W.reloading) {
+      // keep backing off while the magazine goes in
+      const bx = p.pos.x - tp.x, bz = p.pos.z - tp.z;
+      this._moveDir(bx, bz, 0.8, false);
+      this._maybeHeal();
+      return;
+    }
     if (W && W.slots) {
       const s = W.slots[this._weaponIndex(weapon)];
       if (s && s.mag <= 0) this.intent.reload = true;
     }
 
+    // Grenade groups of four or more within 6 m of the aim point.
+    if (this._grenadeHold <= 0 && this._grenadeCd <= 0 && G.inventory && G.inventory.grenades > 0 && !boss) {
+      const n = this._groupCount(aim.x, aim.z, 6.0);
+      if (n >= 4) {
+        this._computeGrenadeAim(_v1.set(aim.x, aim.y, aim.z));
+        this.aimOverride = this._override;
+        this._grenadeHold = 0.75;
+        this._grenadeCd = 5.0;
+      }
+    }
+
+    // Keep 5..9 m: advance past 9 m, retreat inside 5 m, circle in between.
     let dx = 0, dz = 0, amount = 0.45, run = false;
-    const desired = boss ? 12.5 : (weapon === 'shotgun' ? 4.3 : 6.5);
-    if (dist > desired + 1.4) {
+    const desired = boss ? 10.0 : 7.0;
+    if (dist > desired + 2.0) {
       dx = tp.x - p.pos.x; dz = tp.z - p.pos.z;
-      amount = 0.9; run = dist > 10 || (boss && dist > 16);
-    } else if (dist < desired - 1.8) {
+      amount = 0.9; run = dist > 12 || (boss && dist > 16);
+    } else if (dist < desired - 2.0) {
       dx = p.pos.x - tp.x; dz = p.pos.z - tp.z;
-      amount = 0.75; run = dist < 2.2;
+      amount = 0.8; run = dist < 2.2;
     } else {
       dx = -(tp.z - p.pos.z) * this._strafeSign;
       dz = (tp.x - p.pos.x) * this._strafeSign;
-      amount = boss ? 0.65 : 0.42;
+      amount = boss ? 0.6 : 0.42;
     }
     if (opts.leash) {
       const l = opts.leash;
@@ -1007,12 +1190,12 @@ export class Bot {
       amount = this._dodgeAmount; run = this._dodgeRun;
     }
     if (opts.noMove) this._stopMove();
-    else this._setMoveWorld(dx, dz, amount, run);
+    else this._moveDir(dx, dz, amount, run);
 
-    if (dist < 1.45 && this._meleeCd <= 0 && !boss) {
+    // Shove first when something is inside arm's reach, then back off and shoot.
+    if (dist < 1.3 && this._meleeCd <= 0 && !boss) {
       this.intent.melee = true;
-      this._meleeCd = 0.85;
-      this._shotClock = Math.max(this._shotClock, 0.25);
+      this._meleeCd = 0.9;
     }
     this._maybeReload();
     this._maybeHeal();
@@ -1104,7 +1287,8 @@ export class Bot {
   _maybeHeal() {
     const G = this.G, p = G.player;
     if (!p || p.healing || this._healCd > 0 || p.hp >= 45 || p.hp <= 0) return;
-    if (this._threatNear(10)) return;
+    // Heal below 45 as soon as nothing is nearer than 5 m.
+    if (this._threatNear(5)) return;
     const inv = G.inventory;
     if (!inv || inv.medkits <= 0) return;
     this.intent.heal = true;
@@ -1130,12 +1314,10 @@ export class Bot {
       this._shotClock = 0.18;
       if (this._burstLeft <= 0) this._burstPause = 0.22;
     } else {
-      if (this._burstLeft <= 0) this._burstLeft = 3 + (G.rng.next() * 4 | 0);
+      const first = this._burstLeft <= 0;
+      if (first) this._burstLeft = 3 + (G.rng.next() * 3 | 0);   // 3..5 round bursts
       it.fire = true;
-      if (this._burstLeft === (3 + 3)) it.firePressed = true;
-      // The first shot of every burst is explicitly edged; weapons.js also
-      // derives its own edge, so semi-auto weapons remain correct.
-      if (this._burstLeft === 3 + 3 || this._burstLeft === 3 + 0) it.firePressed = true;
+      it.firePressed = first;
       this._burstLeft--;
       this._shotClock = 0.098;
       if (this._burstLeft <= 0) this._burstPause = 0.30 + G.rng.range(0, 0.18);
@@ -1160,7 +1342,31 @@ export class Bot {
     const G = this.G;
     this._setStatus('autoplay');
     let guard = 0;
-    while (G.state === 'play' && guard++ < 60000) {
+    this._deadT = 0;
+    while (guard++ < 60000) {
+      if (G.state === 'won') break;
+      if (G.state === 'dead') {
+        // Retry from the checkpoint after 2 s, exactly like the menu button.
+        this._deadT += this.dt;
+        this._stopMove();
+        this.lookAhead();
+        if (this._deadT > 2.0) {
+          this._deadT = 0;
+          this._retries++;
+          if (this._retries > 12) {
+            this._setStatus('retries exhausted');
+            this.gen = null;
+            this._fightOpts = null;
+            this._moving = false;
+            return;
+          }
+          this._retryCheckpoint();
+        }
+        yield;
+        continue;
+      }
+      this._deadT = 0;
+      if (G.state !== 'play') { yield; continue; }
       const m = G.mission;
       if (!m) { yield* this.idle(1); continue; }
       const stage = m.stage;
@@ -1174,7 +1380,7 @@ export class Bot {
       else if (stage === 7) yield* this.idle(0.5);
       else {
         const o = m.objective;
-        if (o) yield* this.moveTo(o.x, o.z, { run: true, fight: true, stop: 1.2, timeout: 20 });
+        if (o) yield* this.moveTo(o.x, o.z, { run: true, fight: true, stop: 1.2, timeout: this._travelTime(o.x, o.z) });
         else yield* this.fight({ duration: 0.5 });
       }
       yield;
@@ -1184,57 +1390,71 @@ export class Bot {
 
   *_autoStage0() {
     const m = this.G.mission;
-    yield* this.moveTo(-8.5, 36, { run: true, fight: true, stop: 1.0, timeout: 50 });
-    if (m.stage === 0) yield* this.moveTo(-14, 37.5, { fight: true, stop: 1.0, timeout: 18 });
+    yield* this.moveTo(-8.5, 36, { run: true, fight: true, stop: 1.0, timeout: this._travelTime(-8.5, 36) });
+    if (m.stage === 0) yield* this.moveTo(-14, 37.5, { fight: true, stop: 1.0, timeout: this._travelTime(-14, 37.5) });
     yield* this.collectNearby('ammo_rifle', 10);
   }
 
   *_autoStage1() {
     const maya = this._findCiv('Maya Torres');
     if (!maya || maya.state === 'dead') { yield* this.idle(0.5); return; }
-    if (maya.state === 'waiting') {
-      yield* this.moveTo(maya.pos.x, maya.pos.z, { fight: true, stop: 0.8, timeout: 25 });
-      yield* this.use(maya, { hold: 0.55, timeout: 3, approach: false });
+    if (maya.state === 'waiting' || maya.state === 'dropped') {
+      yield* this.moveTo(maya.pos.x, maya.pos.z, { fight: true, stop: 0.8, timeout: this._travelTime(maya.pos.x, maya.pos.z) });
+      yield* this.use(maya, { hold: 0.55, timeout: 3, approach: false, fight: true });
     } else yield* this.idle(0.4);
   }
 
   *_autoStage2() {
+    const G = this.G;
     const maya = this._findCiv('Maya Torres');
     if (!maya) { yield* this.idle(0.5); return; }
-    if (maya.state === 'waiting') {
-      yield* this.use(maya, { hold: 0.55, timeout: 3 });
+    if (maya.state === 'waiting' || maya.state === 'dropped') {
+      // she was put down (or never picked up): go back, lift her, keep going
+      if (G.player.carrying) yield* this.drop(1.2);
+      yield* this.moveTo(maya.pos.x, maya.pos.z, { fight: true, stop: 0.8, timeout: this._travelTime(maya.pos.x, maya.pos.z) });
+      yield* this.use(maya, { hold: 0.55, timeout: 3, approach: false, fight: true });
     } else if (maya.state === 'carried') {
-      yield* this.carry(maya, -16, -40, { timeout: 45 });
+      yield* this.carry(maya, -16, -40, { timeout: this._travelTime(-16, -40) });
     } else yield* this.idle(0.5);
   }
 
   *_autoStage3() {
     const G = this.G, m = G.mission;
+    // Move on to the hospital immediately after the evac hand-off: standing at
+    // the tent while the horde closes in is how the autopilot used to die.
+    if (G.player.carrying) yield* this.drop(1.2);
+    yield* this.moveTo(8.5, -10, { run: true, fight: true, stop: 1.2, timeout: this._travelTime(8.5, -10) });
     const civs = G.civilians.list;
     for (let i = 0; i < civs.length; i++) {
       const c = civs[i];
       if (!c || c.state === 'dead' || c.state === 'saved') continue;
       if (m.stage !== 3) break;
-      if (c.state === 'waiting') {
-        yield* this.moveTo(8.5, -10, { run: true, fight: true, stop: 1.2, timeout: 55 });
-        yield* this.moveTo(c.pos.x, c.pos.z, { fight: true, stop: 0.85, timeout: 30 });
-        yield* this.use(c, { hold: 0.55, timeout: 3, approach: false });
+      if (c.state === 'waiting' || c.state === 'dropped') {
+        yield* this.moveTo(c.pos.x, c.pos.z, { fight: true, stop: 0.85, timeout: this._travelTime(c.pos.x, c.pos.z) });
+        yield* this.use(c, { hold: 0.55, timeout: 3, approach: false, fight: true });
       }
-      if (c.state === 'carried') yield* this.carry(c, -16, -40, { timeout: 50 });
-      else yield* this.idle(0.4);
+      if (c.state === 'carried') yield* this.carry(c, -16, -40, { timeout: this._travelTime(-16, -40) });
+      else yield* this.fight({ duration: 0.4, leash: { x: 8.5, z: -10, r: 10 } });
     }
-    if (m.stage === 3) yield* this.fight({ duration: 0.5, leash: { x: -16, z: -40, r: 5 } });
+    if (m.stage === 3) yield* this.fight({ duration: 0.5, leash: { x: 8.5, z: -10, r: 10 } });
   }
 
   *_autoStage4() {
     const G = this.G, m = G.mission;
     if (!m.generatorOn) {
       const target = this._generatorTarget();
-      if (target) yield* this.use(target, { hold: 3.1, timeout: 9, fight: true });
-      else yield* this.moveTo(-9, -19.5, { fight: true, stop: 1.4, timeout: 30 });
+      if (target) {
+        // press it as soon as it is reachable, and keep fighting on the way
+        yield* this.use(target, { hold: 3.1, timeout: 14, fight: true, approachTimeout: this._travelTime(target.x, target.z) });
+      } else {
+        yield* this.moveTo(-9, -19.5, { fight: true, stop: 1.4, timeout: this._travelTime(-9, -19.5) });
+      }
     } else {
-      yield* this.fight({ duration: 0.55, leash: { x: -9, z: -19.5, r: 7 } });
-      yield* this.collectNearby('medkit', 7);
+      // defend the checkpoint: fight, grab medkits, do not stand still
+      yield* this.fight({ duration: 0.55, leash: { x: -9, z: -19.5, r: 9 } });
+      yield* this.collectNearby('medkit', 9);
+      yield* this.collectNearby('ammo_rifle', 9);
+      yield* this.collectNearby('ammo_shell', 9);
     }
   }
 
@@ -1242,27 +1462,28 @@ export class Bot {
     const G = this.G, b = G.boss;
     if (!b || !b.active) {
       const o = G.mission.objective;
-      if (o) yield* this.moveTo(o.x, o.z, { run: true, fight: true, stop: 2, timeout: 30 });
+      if (o) yield* this.moveTo(o.x, o.z, { run: true, fight: true, stop: 2, timeout: this._travelTime(o.x, o.z) });
       else yield* this.idle(0.5);
       return;
     }
-    yield* this.fight({ duration: 0.85, boss: true, leash: { x: b.pos.x, z: b.pos.z, r: 20 } });
+    yield* this.fight({ duration: 0.85, boss: true, leash: { x: 0, z: -58, r: 22 } });
     if (b.active && b.grounded && b.state === 'combat' && G.inventory.grenades > 0 && this._autoGrenadeCd <= 0) {
       yield* this.throwGrenade(() => b.pos);
       this._autoGrenadeCd = 6.5;
     }
-    yield* this.collectNearby('medkit', 5);
+    yield* this.collectNearby('medkit', 7);
+    yield* this.collectNearby('ammo_rifle', 7);
   }
 
   *_autoStage6() {
     const G = this.G;
     if (G.heli && G.heli.state !== 'ground') {
-      yield* this.fight({ duration: 0.5, leash: { x: 0, z: -60, r: 7 } });
+      yield* this.fight({ duration: 0.5, leash: { x: 0, z: -60, r: 9 } });
       return;
     }
     const target = this._heliTarget();
-    if (target) yield* this.use(target, { hold: 1.6, timeout: 6 });
-    else yield* this.moveTo(0, -60, { fight: true, stop: 1.5, timeout: 25 });
+    if (target) yield* this.use(target, { hold: 1.6, timeout: 8, fight: true, approachTimeout: this._travelTime(target.x, target.z) });
+    else yield* this.moveTo(0, -60, { fight: true, stop: 1.5, timeout: this._travelTime(0, -60) });
   }
 
   _findCiv(name) {
@@ -1310,7 +1531,50 @@ export class Bot {
     if (best) yield* this.use(best, { hold: 0.3, timeout: 2.5, fight: true });
   }
 
+  _retryCheckpoint() {
+    const G = this.G;
+    if (G.mission) {
+      G.mission.pendingRespawn = false;
+      G.mission.deathT = 0;
+      if (typeof G.mission.restart === 'function') G.mission.restart();
+    }
+    const p = G.player;
+    if (p) {
+      p.dead = false;
+      p.mode = 'ground';
+      p.hp = p.maxHp || 100;
+      p.vel.set(0, 0, 0);
+      p.ragdoll = null;
+      p.grabbedBy = null;
+      p.carrying = null;
+      p.healing = false;
+      p.meleeActive = false;
+      p.grenadeActive = false;
+      p.putdown = null;
+      p.climb = null;
+      p.ladder = null;
+      p.invulnerable = false;
+      p.stamina = 100;
+      p.hurt = 0;
+      p.flinch = 0;
+      p.hitInvuln = 0;
+      p.grabInvuln = 0;
+      if (p.rig) {
+        p.rig.reset();
+        p.rig.root.visible = true;
+        if (!p.rig.root.parent && G.scene) G.scene.add(p.rig.root);
+      }
+      if (p.anim && typeof p.anim.setBodyHidden === 'function') p.anim.setBodyHidden(false);
+    }
+    G.state = 'play';
+    G.timeScale = 1;
+    G._deathT = 0;
+    G._deathMenuShown = true;
+  }
+
   startAutoplay() {
+    this._retries = 0;
+    this._deadT = 0;
     this.script(this.autoplay);
     return this;
   }

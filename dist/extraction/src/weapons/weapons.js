@@ -223,7 +223,7 @@ export class Weapons {
     this.recoilImpulse.yaw = damp(this.recoilImpulse.yaw, 0, 9, dt);
     this.recoilHeat = damp(this.recoilHeat, 0, 2.2, dt);
 
-    const busy = p.mode === 'climb' || p.mode === 'dead' || p.sprinting || p.healing || (p.healT > 0);
+    const busy = p.mode === 'climb' || p.mode === 'dead' || p.sprinting || p.grabbedBy;
     if (!busy && this.switchT <= 0) this.raiseT = Math.min(0.3, this.raiseT + dt);
     else this.raiseT = 0;
 
@@ -270,7 +270,9 @@ export class Weapons {
     if (this.switchT > 0) return;
     if (this.grenadeCook >= 0) return;
     if (p.mode === 'climb') return;
-    if (p.healing || p.healT > 0) return;
+    // While grabbed the player may still fire the pistol (slot 2).
+    if (p.grabbedBy && this.current !== 2) return;
+    if (p.staggerT > 0) return;
     if (p.sprinting && this.raiseT < 0.22) return;
     if (this.reloading) {
       if (def.id === 'shotgun' && s.mag > 0) this.cancelReload();

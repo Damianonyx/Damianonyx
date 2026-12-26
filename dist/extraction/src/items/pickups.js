@@ -5,6 +5,21 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 
+function makeGlowTexture () {
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const c = cv.getContext('2d');
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(190,225,255,0.85)');
+    g.addColorStop(0.25, 'rgba(150,205,255,0.32)');
+    g.addColorStop(1, 'rgba(120,180,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+}
+
 const PICKUP_DEFS = {
   medkit: { model: 'p_medkit', label: 'Medkit', auto: false, prompt: 'Take medkit', kind: 'medkit' },
   ammo_rifle: { model: 'p_ammo', label: 'Rifle ammo', auto: true, kind: 'ammo', ammo: 'ammo_rifle', n: 30 },
@@ -32,8 +47,11 @@ export class Pickups {
     if (G.scene) G.scene.add(this.group);
 
     this.matModel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.08 });
-    this.glintGeo = new THREE.CircleGeometry(0.32, 18);
-    this.glintGeo.rotateX(-Math.PI / 2);
+    this.rimGeo = new THREE.RingGeometry(0.27, 0.31, 24);
+    this.rimGeo.rotateX(-Math.PI / 2);
+    this.glowGeo = new THREE.PlaneGeometry(1.15, 1.15);
+    this.glowGeo.rotateX(-Math.PI / 2);
+    this.glowTex = makeGlowTexture();
 
     this._offDeath = G.events.on('zombieDeath', (e) => this._onZombieDeath(e));
 
@@ -86,17 +104,26 @@ export class Pickups {
     mesh.receiveShadow = true;
     this.group.add(mesh);
 
-    const glintMat = new THREE.MeshBasicMaterial({
-      color: 0xbfe6ff, transparent: true, opacity: 0.15,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    const rimMat = new THREE.MeshBasicMaterial({
+      color: 0x9fd8ff, transparent: true, opacity: 0.08,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
+      side: THREE.DoubleSide, toneMapped: false,
     });
-    const glint = new THREE.Mesh(this.glintGeo, glintMat);
-    glint.position.set(x, y + 0.03, z);
+    const glint = new THREE.Mesh(this.rimGeo, rimMat);
+    glint.position.set(x, y + 0.035, z);
     this.group.add(glint);
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: this.glowTex, color: 0x9fd8ff, transparent: true, opacity: 0.06,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
+      side: THREE.DoubleSide, toneMapped: false,
+    });
+    const glow = new THREE.Mesh(this.glowGeo, glowMat);
+    glow.position.set(x, y + 0.025, z);
+    this.group.add(glow);
 
     const e = {
       type: type, def: def, x: x, y: y, z: z, yaw: opts.yaw || 0,
-      mesh: mesh, glint: glint, taken: false,
+      mesh: mesh, glint: glint, glow: glow, taken: false,
       phase: (this.list.length * 1.37) % 6.283,
       dynamic: !!opts.dynamic,
       n: opts.n || def.n || 1,
@@ -118,6 +145,7 @@ export class Pickups {
   _remove(e) {
     if (e.mesh) this.group.remove(e.mesh);
     if (e.glint) { this.group.remove(e.glint); if (e.glint.material) e.glint.material.dispose(); }
+    if (e.glow) { this.group.remove(e.glow); if (e.glow.material) e.glow.material.dispose(); }
     const i = this.list.indexOf(e);
     if (i >= 0) this.list.splice(i, 1);
   }
@@ -156,6 +184,7 @@ export class Pickups {
     e.taken = true;
     if (e.mesh) e.mesh.visible = false;
     if (e.glint) e.glint.visible = false;
+    if (e.glow) e.glow.visible = false;
     const def = e.def;
     let n = e.n || def.n || 1;
     const label = def.label;
@@ -187,9 +216,14 @@ export class Pickups {
       const e = this.list[i];
       if (e.taken || !e.glint) continue;
       const k = 0.5 + 0.5 * Math.sin(t * 2.2 + e.phase);
-      e.glint.material.opacity = 0.10 + 0.16 * k;
-      const s = 0.8 + 0.25 * k;
+      e.glint.material.opacity = 0.035 + 0.085 * k;
+      const s = 0.85 + 0.20 * k;
       e.glint.scale.set(s, s, s);
+      if (e.glow) {
+        e.glow.material.opacity = 0.025 + 0.075 * k;
+        const gs = 0.90 + 0.16 * k;
+        e.glow.scale.set(gs, gs, gs);
+      }
     }
     if (G.state !== 'play' || !p || p.mode === 'dead') {
       this.prompt = null;
@@ -239,6 +273,7 @@ export class Pickups {
       e.taken = tk;
       if (e.mesh) e.mesh.visible = !tk;
       if (e.glint) e.glint.visible = !tk;
+      if (e.glow) e.glow.visible = !tk;
     }
     const drops = s.drops || [];
     for (let i = 0; i < drops.length; i++) {
@@ -250,5 +285,6 @@ export class Pickups {
 
   dispose() {
     if (this._offDeath) this._offDeath();
+    if (this.glowTex) this.glowTex.dispose();
   }
 }

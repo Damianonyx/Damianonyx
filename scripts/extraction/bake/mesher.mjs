@@ -53,7 +53,8 @@ const AO_DIRS = AO_RAW.map((v) => {
   return [v[0] / l, v[1] / l, v[2] / l];
 });
 const AO_STEPS = [0.015, 0.05, 0.12];
-const AO_GAIN = 1.5; // tuned: flat open surface -> 1.0, fully occluded hemisphere -> ~0.28
+const AO_GAIN = 1.0; // flat open surface -> 1.0, fully occluded hemisphere -> ~0.5
+const AO_FLOOR = 0.25; // never let baked AO crush a surface to black
 
 const EDGE_A = [0, 2, 4, 6, 0, 1, 4, 5, 0, 1, 2, 3];
 const EDGE_B = [1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7];
@@ -113,7 +114,7 @@ function computeAO(nearParts, x, y, z, nx, ny, nz, aoScale) {
   }
   if (wsum <= 0) return 1;
   const ao = 1 - AO_GAIN * (sum / wsum);
-  return ao < 0 ? 0 : ao > 1 ? 1 : ao;
+  return ao < AO_FLOOR ? AO_FLOOR : ao > 1 ? 1 : ao;
 }
 
 function computeCurv(nearParts, x, y, z, aoScale) {
@@ -168,6 +169,148 @@ function boneBlendAllowed(bestName, name) {
   if ((lb === 'arm' && ls === 'leg') || (lb === 'leg' && ls === 'arm')) return false;
   return true;
 }
+
+// ---------------------------------------------------------------------------
+// Garment skinning.
+//
+// A garment part carries NO rigid `bone` (see _human.mjs clothLayer): every
+// vertex is auto-weighted, so a sleeve follows upperArm -> forearm and a
+// trouser leg follows thigh -> shin.  A rigid bone name would freeze the whole
+// garment to one bone and the legs would walk out of the cloth.
+//
+// Garment weights are distance based like the body, but with three hard rules
+// that stop cloth bleeding onto the wrong limb:
+//   * below the crotch a trouser vertex can only ever be weighted by the leg
+//     on its own side, and hips only fades back in within 0.10 m of the joint;
+//   * outside the shoulder joint a sleeve gets no spine/chest weight beyond
+//     0.09 m along the upper arm;
+//   * a skirt is a blend of both thighs plus hips, mixed by x (softness 0.06).
+// weightSoft defaults to 0.030 for cloth so the blend is tight enough that a
+// sleeve never drags the torso with it.
+// ---------------------------------------------------------------------------
+const CLOTH_SOFT = 0.030;
+const CLOTH_HIPS_R = 0.10;   // hips fade-in radius around the hip joint
+const CLOTH_ARM_R = 0.09;    // spine/chest reach along the upper arm
+const CLOTH_SKIRT_SOFT = 0.06;
+
+function clothKind(part) {
+  const k = part.clothKind;
+  if (k) return k;
+  const n = (part.name || '').toLowerCase();
+  if (n.indexOf('skirt') >= 0 || n.indexOf('dress') >= 0) return 'skirt';
+  if (n.indexOf('trouser') >= 0 || n.indexOf('jean') >= 0 || n.indexOf('pant') >= 0) return 'trousers';
+  if (n.indexOf('jacket') >= 0 || n.indexOf('shirt') >= 0 || n.indexOf('sweater') >= 0 ||
+      n.indexOf('cardigan') >= 0 || n.indexOf('coverall') >= 0 || n.indexOf('coat') >= 0 ||
+      n.indexOf('sleeve') >= 0 || n.indexOf('cuff') >= 0 || n.indexOf('hem') >= 0 ||
+      n.indexOf('ragged') >= 0 || n.indexOf('cloth') >= 0 || n.indexOf('base') >= 0) return 'garment';
+  return null;
+}
+function boneByName(sk, name) {
+  const bones = sk.bones;
+  for (let i = 0; i < bones.length; i++) if (bones[i].name === name) return bones[i];
+  return null;
+}
+function boneIndexByName(sk, name) {
+  const bones = sk.bones;
+  for (let i = 0; i < bones.length; i++) if (bones[i].name === name) return i;
+  return -1;
+}
+// distance from p to the segment a->b, and the projection t along it
+function segDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+  const l2 = dx * dx + dy * dy + dz * dz;
+  let t = l2 > 1e-12 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const qx = a[0] + dx * t - p[0], qy = a[1] + dy * t - p[1], qz = a[2] + dz * t - p[2];
+  return { d: Math.sqrt(qx * qx + qy * qy + qz * qz), t };
+}
+
+// Zero out weights that belong to the wrong limb for this garment vertex.
+function clothMask(kind, sk, x, y, z, bones, w, n) {
+  if (kind === 'trousers') {
+    const hips = sk.hips;
+    if (!hips) return;
+    const crotchY = hips.pos[1] - 0.06;
+    if (y < crotchY) {
+      // own side only; hips fades in within 0.10 m of the hip joint
+      const side = x >= 0 ? 1 : -1;
+      const hipD = Math.hypot(x - hips.pos[0], y - hips.pos[1], z - hips.pos[2]);
+      const hipFade = 1 - clamp(hipD / CLOTH_HIPS_R, 0, 1);
+      for (let i = 0; i < n; i++) {
+        const nm = bones[i].name;
+        if (nm === 'hips') { w[i] *= hipFade; continue; }
+        if (limbOf(nm) === 'leg') {
+          const ss = sideOf(nm);
+          if (ss !== 0 && ss !== side) w[i] = 0;
+        } else if (nm !== 'spine' && nm !== 'chest') {
+          // spine/chest are allowed to fade near the crotch only
+          w[i] *= hipFade;
+        }
+      }
+    }
+    return;
+  }
+  if (kind === 'skirt') {
+    // handled by clothSkirt below
+    return;
+  }
+  // garment (jacket / shirt / sleeves)
+  const hips = sk.hips;
+  if (!hips) return;
+  // outside the shoulder joint: no spine/chest weight beyond 0.09 m along the upper arm
+  for (const side of ['L', 'R']) {
+    const ua = boneByName(sk, 'upperArm' + side);
+    if (!ua) continue;
+    const sd = segDist([x, y, z], ua.pos, ua.tail);
+    const sideSign = side === 'L' ? 1 : -1;
+    // only apply on this side of the body, outside the shoulder ball
+    const outside = (x * sideSign) > (ua.pos[0] * sideSign) && sd.d > 0.02;
+    if (!outside) continue;
+    const along = sd.t; // 0 at shoulder, 1 at elbow
+    const reach = CLOTH_ARM_R;
+    const fade = 1 - clamp((along * Math.sqrt(Math.max(0, 0)) + sd.d) / reach, 0, 1);
+    // fade spine/chest out with distance from the shoulder joint
+    const jd = Math.hypot(x - ua.pos[0], y - ua.pos[1], z - ua.pos[2]);
+    const f = 1 - clamp((jd - 0.02) / reach, 0, 1);
+    for (let i = 0; i < n; i++) {
+      const nm = bones[i].name;
+      if (nm === 'spine' || nm === 'chest' || nm === 'hips' || nm === 'neck') w[i] *= f;
+    }
+  }
+}
+
+// Skirt / dress: both thighs plus hips, blended by x with softness 0.06.
+function clothSkirt(sk, x, y, z, outIdx, outW) {
+  const bones = sk.bones;
+  const n = bones.length;
+  const thL = boneByName(sk, 'thighL'), thR = boneByName(sk, 'thighR');
+  const hips = sk.hips;
+  const iL = boneIndexByName(sk, 'thighL'), iR = boneIndexByName(sk, 'thighR'), iH = boneIndexByName(sk, 'hips');
+  outIdx[0] = 0; outIdx[1] = 0; outIdx[2] = 0; outIdx[3] = 0;
+  outW[0] = 1; outW[1] = 0; outW[2] = 0; outW[3] = 0;
+  if (!thL || !thR || !hips || iL < 0 || iR < 0 || iH < 0) return;
+  const dL = boneDist(thL, x, y, z);
+  const dR = boneDist(thR, x, y, z);
+  const dH = boneDist(hips, x, y, z);
+  // softness 0.06: exponential blend of the two thighs, hips by height
+  const soft = CLOTH_SKIRT_SOFT;
+  let wL = Math.exp(-dL / soft);
+  let wR = Math.exp(-dR / soft);
+  // hips only near the waistband
+  const waistY = hips.pos[1] + 0.02;
+  const hipAmt = clamp((y - (waistY - 0.10)) / 0.10, 0, 1);
+  let wH = Math.exp(-dH / soft) * hipAmt;
+  // blend thighs by x so the skirt follows both legs
+  const sum = wL + wR + wH;
+  if (sum <= 0) { outIdx[0] = iH; return; }
+  wL /= sum; wR /= sum; wH /= sum;
+  // pack into 4 influences (thighL, thighR, hips, + best other)
+  outIdx[0] = iL; outW[0] = wL;
+  outIdx[1] = iR; outW[1] = wR;
+  outIdx[2] = iH; outW[2] = wH;
+  outIdx[3] = 0; outW[3] = 0;
+}
+
 function computeSkin(sculpt, part, x, y, z, rigidBone, outIdx, outW) {
   outIdx[0] = 0; outIdx[1] = 0; outIdx[2] = 0; outIdx[3] = 0;
   outW[0] = 1; outW[1] = 0; outW[2] = 0; outW[3] = 0;
@@ -177,6 +320,10 @@ function computeSkin(sculpt, part, x, y, z, rigidBone, outIdx, outW) {
   const bones = sk.bones;
   const n = bones.length;
   if (n === 0) return;
+
+  const kind = clothKind(part);
+  if (kind === 'skirt') { clothSkirt(sk, x, y, z, outIdx, outW); return; }
+
   const di = n <= _diScratch.length ? _diScratch : new Float64Array(n);
   const w = n <= _wScratch.length ? _wScratch : new Float64Array(n);
   const order = n <= _orderScratch.length ? _orderScratch : new Int32Array(n);
@@ -187,12 +334,13 @@ function computeSkin(sculpt, part, x, y, z, rigidBone, outIdx, outW) {
     if (d < dmin) { dmin = d; best = i; }
   }
   if (best < 0) return;
-  const ws = part.weightSoft;
+  const ws = kind ? CLOTH_SOFT : part.weightSoft;
   for (let i = 0; i < n; i++) w[i] = Math.exp(-(di[i] - dmin) / ws);
   const bestName = bones[best].name;
   for (let i = 0; i < n; i++) {
     if (i !== best && !boneBlendAllowed(bestName, bones[i].name)) w[i] = 0;
   }
+  if (kind) clothMask(kind, sk, x, y, z, bones, w, n);
   for (let i = 0; i < n; i++) order[i] = i;
   const k4 = n < 4 ? n : 4;
   for (let k = 0; k < k4; k++) {
@@ -425,7 +573,7 @@ export async function meshPart(sculpt, part) {
           const vi = verts.length / 3;
           verts.push(vx, vy, vz);
           cellVert.set(cellKey(ci, cj, ck), vi);
-          // quads for the three positive edges of this cell
+          // quads for the three positive edges of that cell
           {
             const d0 = _cv[0], d1 = _cv[1];
             if ((d0 < 0) !== (d1 < 0)) {
@@ -687,6 +835,12 @@ export async function meshSculpt(sculpt) {
 
 // ---------------------------------------------------------------------------
 // LXM1 binary writer
+// Vertex color bytes are sRGB-encoded (the game shader applies wxToLinear);
+// mesh.color itself is linear, straight from the parts / paint hooks.
+function linearToSrgb(c) {
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
+
 export function writeModel(sculpt, mesh, file) {
   const n = mesh.vertexCount;
   const skinned = !!mesh.skinned;
@@ -710,9 +864,9 @@ export function writeModel(sculpt, mesh, file) {
     dv.setInt8(o + 9, Math.round(clamp(mesh.normal[i * 3 + 1], -1, 1) * 127));
     dv.setInt8(o + 10, Math.round(clamp(mesh.normal[i * 3 + 2], -1, 1) * 127));
     vbytes[o + 11] = Math.round(clamp(mesh.ao[i], 0, 1) * 255);
-    vbytes[o + 12] = Math.round(clamp(mesh.color[i * 3], 0, 1) * 255);
-    vbytes[o + 13] = Math.round(clamp(mesh.color[i * 3 + 1], 0, 1) * 255);
-    vbytes[o + 14] = Math.round(clamp(mesh.color[i * 3 + 2], 0, 1) * 255);
+    vbytes[o + 12] = Math.round(clamp(linearToSrgb(mesh.color[i * 3]), 0, 1) * 255);
+    vbytes[o + 13] = Math.round(clamp(linearToSrgb(mesh.color[i * 3 + 1]), 0, 1) * 255);
+    vbytes[o + 14] = Math.round(clamp(linearToSrgb(mesh.color[i * 3 + 2]), 0, 1) * 255);
     vbytes[o + 15] = (Math.round(clamp(mesh.rough[i], 0, 1) * 31) << 3) | Math.round(clamp(mesh.metal[i], 0, 1) * 7);
     if (skinned) {
       vbytes[o + 16] = mesh.skinIndex[i * 4];

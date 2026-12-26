@@ -62,6 +62,9 @@ export class Mission {
     this._off.push(G.events.on('bossDeath', () => this._onBossDeath()));
     this._off.push(G.events.on('win', () => this._onWin()));
     this._off.push(G.events.on('shot', () => { this.stats.shots++; }));
+    this._populatedStage = -1;
+    this.pendingRespawn = false;
+    this.deathT = 0;
     this.setStage(0, true);
   }
 
@@ -112,7 +115,78 @@ export class Mission {
     }
     this.updateMusic();
     this.updateStorm();
+    this.populateStage(id);
     this.checkpoint();
+  }
+
+  // -------------------------------------------------------------------------
+  // ambient population: the street, the store and the hospital are never empty
+  // -------------------------------------------------------------------------
+  populateStage(id) {
+    const G = this.G, Z = G.zombies, p = G.player;
+    if (!Z || !p || !G.level || !G.level.spawns) return;
+    if (this._populatedStage === id) return;
+    this._populatedStage = id;
+    if (id === 0) {
+      // ~10 walkers + 2 runners spread along the avenue x -8..8, z 5..62,
+      // all on walkable nav cells, none closer than 14 m to the player.
+      this._placeAvenue(10, ['walker_m', 'walker_f'], 5, 62, 14);
+      this._placeAvenue(2, ['runner'], 20, 55, 14);
+      this._placeInRect(5, ['walker_m', 'walker_f'], -38, -10.5, 26, 48, 8);
+    } else if (id === 3) {
+      this._placeInRect(8, ['walker_m', 'walker_f', 'runner'], 10.5, 46, -24, 4, 6);
+    } else if (id === 4) {
+      this._placeInRect(4, ['walker_m', 'walker_f'], -40, 40, -30, -10, 10);
+    } else if (id === 5) {
+      // Boss arena: only three small infected at a time.
+      this._placeInRect(3, ['walker_m', 'runner'], -40, 40, -86, -30, 12);
+    }
+  }
+
+  _placeAvenue(count, types, z0, z1, minD) {
+    const G = this.G, p = G.player;
+    let n = 0;
+    for (let i = 0; i < count && n < count; i++) {
+      const z = z0 + (z1 - z0) * (i + 0.5) / count;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const x = (attempt % 2 ? 1 : -1) * G.rng.range(1.5, 7.0);
+        const zz = z + G.rng.range(-1.5, 1.5);
+        if (Math.hypot(x - p.pos.x, zz - p.pos.z) < minD) continue;
+        if (this._spawnAt(x, zz, types[n % types.length])) { n++; break; }
+      }
+    }
+  }
+
+  _placeInRect(count, types, x0, x1, z0, z1, minD) {
+    const G = this.G, p = G.player;
+    let n = 0, guard = 0;
+    while (n < count && guard++ < count * 80) {
+      const x = x0 + (x1 - x0) * G.rng.next();
+      const z = z0 + (z1 - z0) * G.rng.next();
+      if (Math.hypot(x - p.pos.x, z - p.pos.z) < minD) continue;
+      if (this._spawnAt(x, z, types[G.rng.int(0, types.length - 1)])) n++;
+    }
+  }
+
+  _spawnAt(x, z, type) {
+    const G = this.G, Z = G.zombies, nav = G.nav;
+    let px = x, pz = z;
+    if (nav && typeof nav.nearest === 'function') {
+      const nn = nav.nearest(px, pz);
+      px = nn.x; pz = nn.z;
+    }
+    if (nav && typeof nav.walkable === 'function' && !nav.walkable(px, pz)) return false;
+    const feed = G.rng.chance(0.4);
+    const zz = Z.spawn(type, px, pz, {
+      yaw: G.rng.range(0, TAU),
+      state: feed ? 'dormant' : 'idle',
+      alert: false,
+      pose: feed ? 'feed' : 'stand',
+    });
+    if (!zz) return false;
+    zz.alert = 0;
+    zz.placed = true;
+    return true;
   }
 
   radio(speaker, text, time) {
@@ -136,6 +210,15 @@ export class Mission {
     this.totalTime += dt;
     this.stageTime += dt;
     this.stats.time = this.totalTime;
+
+    if (this.pendingRespawn) {
+      this.deathT -= dt;
+      if (this.deathT <= 0) {
+        this.pendingRespawn = false;
+        this.restart();
+        return;
+      }
+    }
 
     if (this.radioT > 0) {
       this.radioT -= dt;
@@ -309,7 +392,11 @@ export class Mission {
     if (this.G.civilians) this.G.civilians.damageFromPlayer(d.dmg || 0, d.fromX, d.fromZ);
   }
 
-  _onPlayerDeath() { this.fail('Vanguard down'); }
+  _onPlayerDeath() {
+    this.fail('Vanguard down');
+    this.pendingRespawn = true;
+    this.deathT = 3.0;
+  }
 
   _onCivSaved(d) {
     this.stats.saved++;
@@ -400,7 +487,14 @@ export class Mission {
     const cp = this.lastCheckpoint || this.checkpoints[0];
     if (!cp) { this.setStage(0, true); return; }
     const rest = (obj, s) => { if (obj && typeof obj.restore === 'function' && s) obj.restore(s); };
+    // Infected within 25 m of the checkpoint are cleared so the restore is
+    // authoritative and nothing from the dead run survives.
+    this._clearNearby(25);
+    if (G.boss && typeof G.boss.reset === 'function') G.boss.reset();
+    if (G.civilians && typeof G.civilians.reset === 'function') G.civilians.reset();
     rest(G.player, cp.player);
+    if (G.player) G.player.hp = G.player.maxHp || 100;
+    if (G.director && typeof G.director.resetDamage === 'function') G.director.resetDamage();
     rest(G.weapons, cp.weapons);
     rest(G.inventory, cp.inventory);
     rest(G.pickups, cp.pickups);
@@ -410,8 +504,22 @@ export class Mission {
     this.tod = cp.tod !== undefined ? cp.tod : this.tod;
     this.todTarget = cp.todTarget !== undefined ? cp.todTarget : this.todTarget;
     if (G.gfx && typeof G.gfx.setTimeOfDay === 'function') G.gfx.setTimeOfDay(this.tod);
-    this.clearEnemies();
+    this.pendingRespawn = false;
+    this.deathT = 0;
+    this.bossDead = false;
+    this.bossSpawned = false;
+    this.generatorOn = false;
+    this.holdRemaining = 75;
+    this.winT = 0;
+    this._populatedStage = -1;
     this.setStage(cp.stage, true);
+    if (G.player) {
+      G.player.dead = false;
+      G.player.mode = 'ground';
+      G.player.hp = Math.max(1, G.player.hp);
+      if (G.player.rig) G.player.rig.root.visible = true;
+    }
+    G.state = 'play';
     G.events.emit('message', { text: 'Checkpoint restored', sub: '', time: 2.5 });
   }
 
@@ -427,6 +535,40 @@ export class Mission {
       }
       z.list.length = 0;
     }
+  }
+
+  _clearNearby(r) {
+    const G = this.G, z = G.zombies;
+    if (!z || !Array.isArray(z.list)) return;
+    const p = G.player;
+    const r2 = r * r;
+    for (let i = z.list.length - 1; i >= 0; i--) {
+      const zz = z.list[i];
+      if (!zz) { z.list.splice(i, 1); continue; }
+      if (p) {
+        const dx = zz.pos.x - p.pos.x, dz = zz.pos.z - p.pos.z;
+        if (dx * dx + dz * dz > r2) continue;
+      }
+      if (zz.rig && typeof z._releaseRig === 'function') z._releaseRig(zz.rig);
+      else if (zz.rig && typeof zz.rig.dispose === 'function') zz.rig.dispose();
+      z.list.splice(i, 1);
+    }
+    if (z.ragdolls) {
+      for (let i = 0; i < z.ragdolls.length; i++) {
+        const rr = z.ragdolls[i];
+        if (rr.rig && typeof z._releaseRig === 'function') z._releaseRig(rr.rig);
+      }
+      z.ragdolls.length = 0;
+    }
+    if (z.bodies) {
+      for (let i = 0; i < z.bodies.length; i++) {
+        const b = z.bodies[i];
+        if (b.rig && typeof z._releaseRig === 'function') z._releaseRig(b.rig);
+      }
+      z.bodies.length = 0;
+    }
+    if (z.acid) z.acid.length = 0;
+    if (z.acidPools) z.acidPools.length = 0;
   }
 
   stageJump(id) {

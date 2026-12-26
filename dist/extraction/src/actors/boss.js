@@ -235,6 +235,7 @@ export class Boss {
     this._ctx.armL = this._armL;
     this._ctx.armR = this._armR;
 
+    this._staggerT = 0;
     this.shockwaves = [];
     this.bombs = [];
     this.caps = [];
@@ -396,7 +397,28 @@ export class Boss {
     const turn = this.turnRate * (this.flying ? 0.55 : 1) * (1 + (this.phase - 1) * 0.25);
     this.yaw = angDamp(this.yaw, desiredYaw, turn, dt);
 
-    if (this.action === 'none') {
+    // Staggered / stunned: no attacks, no locomotion, just recover.  update()
+    // routes these two states here, so they must not run the combat branch.
+    if (this.state === 'stagger' || this.state === 'stun') {
+      this._staggerT = Math.max(0, (this._staggerT || 0) - dt);
+      this.vel.x = damp(this.vel.x, 0, 7, dt);
+      this.vel.z = damp(this.vel.z, 0, 7, dt);
+      if (this._staggerT <= 0) {
+        this.state = 'combat';
+        this.stateT = 0;
+        this.attackCooldown = 0.7;
+        this.action = 'none';
+        this.actionPhase = 'none';
+        this.attack = null;
+      }
+      this.integrate(dt);
+      this.updateShockwaves(dt);
+      this.updateBombs(dt);
+      return;
+    }
+
+    if (this.action === 'none' || !this.attack) {
+      if (this.action !== 'none') { this.action = 'none'; this.actionPhase = 'none'; }
       if (dist > this.preferredRange) this.moveToward(pp, dt);
       else {
         this.vel.x = damp(this.vel.x, 0, 6, dt);
@@ -405,8 +427,8 @@ export class Boss {
       this.attackCooldown -= dt;
       if (this.attackCooldown <= 0) this.chooseAttack(dist);
     } else {
-      this.actionT += dt;
       const a = this.attack;
+      this.actionT += dt;
       if (this.actionPhase === 'windup' && this.actionT >= a.windup) {
         this.actionPhase = 'active';
         this.onActive();
@@ -415,7 +437,8 @@ export class Boss {
       } else if (this.actionPhase === 'recover' && this.actionT >= a.windup + a.active + a.recover) {
         this.endAttack();
       }
-      this.updateAction(dt, dist);
+      // endAttack() nulls this.attack; only drive the action while it exists.
+      if (this.attack) this.updateAction(dt, dist);
     }
     this.integrate(dt);
     this.updateShockwaves(dt);
@@ -489,6 +512,9 @@ export class Boss {
   }
 
   startAttack(id) {
+    if (this.state === 'hidden' || this.state === 'intro' || this.state === 'death' ||
+        this.state === 'stagger' || this.state === 'stun') return;
+    if (!ATK[id]) return;
     this.attack = ATK[id];
     this.action = id;
     this.actionT = 0;
@@ -578,6 +604,7 @@ export class Boss {
   updateAction(dt, dist) {
     const G = this.G;
     const a = this.attack;
+    if (!a) return;
     const kind = a.kind;
     // default: brake
     if (kind !== 'charge' && kind !== 'leap' && kind !== 'dive' && kind !== 'bomb') {
@@ -718,7 +745,7 @@ export class Boss {
       if (pd < a.range && pd > 0.1) {
         const dot = (px / pd) * dx + (pz / pd) * dz;
         if (dot > 0.86) {
-          this.damagePlayer(a.dmg * 0.5, dx, dz, 'acid');
+          this.damagePlayer(a.dmg * 0.5, dx, dz, 'breath');
           G.fx.acid(p.x, p.y + 1, p.z, dx, 0.2, dz, 1.2);
         }
       }
@@ -834,7 +861,7 @@ export class Boss {
         const p = G.player.pos;
         const d = Math.hypot(p.x - b.x, p.z - b.z);
         if (d < 5 && Math.abs(p.y - gy) < 3) {
-          this.damagePlayer(20 * (1 - d / 5), b.x - p.x, b.z - p.z, 'acid');
+          this.damagePlayer(20 * (1 - d / 5), b.x - p.x, b.z - p.z, 'boss');
         }
         G.fx.fire({ x: b.x, y: gy + 0.1, z: b.z, size: 2.0 });
         this.bombs.splice(i, 1);
@@ -849,8 +876,8 @@ export class Boss {
     const G = this.G;
     const p = G.player;
     if (!p || p.hp <= 0) return;
+    // player.damage already emits playerHurt; do not double count it.
     p.damage(dmg, fromX, fromZ, kind || 'boss');
-    G.events.emit('playerHurt', { dmg, fromX, fromZ });
     G.gfx.hurt = Math.min(1, (G.gfx.hurt || 0) + 0.5);
     trauma(G, 0.35);
   }
@@ -903,12 +930,12 @@ export class Boss {
       this.G.events.emit('bossPhase', { phase: this.phase });
       this.G.audio.play('boss_roar', { x: this.pos.x, y: this.pos.y + 4, z: this.pos.z, vol: 1, rate: 0.9 + this.phase * 0.1 });
       this.G.gfx.flash = Math.max(this.G.gfx.flash || 0, 0.8);
-      this.startAttack('roar');
+      if (this.state === 'combat') this.startAttack('roar');
     }
   }
 
   stagger(t) {
-    if (this.state === 'death' || this.state === 'stun') return;
+    if (this.state === 'death' || this.state === 'stun' || this.state === 'stagger' || this.state === 'intro') return;
     this.state = 'stagger';
     this.stateT = 0;
     this._staggerT = t;
@@ -923,6 +950,7 @@ export class Boss {
     const G = this.G;
     this.state = 'stun';
     this.stateT = 0;
+    this._staggerT = 3.2;
     this.action = 'none';
     this.actionPhase = 'none';
     this.attack = null;

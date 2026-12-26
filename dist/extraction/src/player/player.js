@@ -70,6 +70,8 @@ export class Player {
     this.regenDelay = 0;
     this.hurt = 0;
     this.flinch = 0;
+    this.staggerT = 0;
+    this.staggerCd = 0;
     this.landCrouch = 0;
     this.landingPulse = 0;
     this.lookVelYaw = 0;
@@ -83,6 +85,12 @@ export class Player {
     this.grenadeT = 0;
     this.grabbedBy = null;
     this.struggle = 0;
+    this.grabT = 0;
+    this.grabPresses = 0;
+    this.grabPressT = 0;
+    this.grabInvuln = 0;
+    this.hitInvuln = 0;
+    this._grabOwner = null;
     this.carryT = 0;
     this.carryAttached = false;
     this.putdown = null;
@@ -161,19 +169,39 @@ export class Player {
     this.regenDelay = Math.max(0, this.regenDelay - dt);
     this.hurt = Math.max(0, this.hurt - dt * 1.7);
     this.flinch = damp(this.flinch, 0, 9, dt);
+    this.staggerT = Math.max(0, this.staggerT - dt);
+    this.staggerCd = Math.max(0, this.staggerCd - dt);
+    this.grabInvuln = Math.max(0, this.grabInvuln - dt);
+    this.hitInvuln = Math.max(0, this.hitInvuln - dt);
     this.landCrouch = damp(this.landCrouch, 0, 5, dt);
     this.nudge.multiplyScalar(Math.exp(-8 * dt));
-    if (this.grounded && this.mode === 'ground' && this.hp > 0 && this.hp < 30 && this.regenDelay <= 0) {
-      this.hp = Math.min(30, this.hp + 4.5 * dt);
+    if (this.grounded && this.mode === 'ground' && this.hp > 0 && this.hp < 40 && this.regenDelay <= 0) {
+      this.hp = Math.min(40, this.hp + 3.0 * dt);
     }
     if (this.grabbedBy && (this.grabbedBy.dead || this.grabbedBy.hp <= 0 || this.grabbedBy.state === 'dead')) {
       this.grabbedBy = null;
+      this._grabOwner = null;
       this.struggle = 0;
+      this.grabT = 0;
+      this.grabPresses = 0;
+      this.grabPressT = 0;
+      this.grabInvuln = 1.0;
     }
   }
 
   _cameraYaw() {
     return this.aimYaw;
+  }
+
+  // Aiming is only ever cancelled by the things that physically take the
+  // weapon out of the player's hands: climbing, being dead, being grabbed or
+  // the brief hit-stagger.  Healing, melee, low health and nearby props must
+  // NOT drop the sights -- that is what stopped the autopilot firing.
+  _canAim() {
+    if (this.mode === 'climb' || this.dead) return false;
+    // While grabbed the player may still fire the pistol.
+    if (this.grabbedBy) return this._currentWeaponId() === 'pistol';
+    return this.staggerT <= 0;
   }
 
   _readAim(dt, intent) {
@@ -195,8 +223,9 @@ export class Player {
     this.lookVelYaw = damp(this.lookVelYaw, dt > 0 ? dy / dt : 0, 12, dt);
     this.lookVelPitch = damp(this.lookVelPitch, dt > 0 ? -ly / dt : 0, 12, dt);
     const W = this.G.weapons;
-    this.aiming = down(intent, 'aim') && !this.healing && !this.meleeActive && !this.grabbedBy;
-    this.firing = down(intent, 'fire') && !this.healing && !this.meleeActive && !this.grabbedBy && !(W && W.reloading);
+    const canAim = this._canAim();
+    this.aiming = down(intent, 'aim') && canAim;
+    this.firing = down(intent, 'fire') && canAim && !(W && W.reloading);
     if (this.carrying && this._currentWeaponId() !== 'pistol') this.firing = false;
     if (this.firing) this.combatTimer = Math.max(this.combatTimer, 1.5);
     const Z = this.G.zombies;
@@ -521,6 +550,25 @@ export class Player {
       if (pressed(intent, 'grenade', this._prevButtons)) this._startGrenade();
     }
     if (this.grabbedBy) {
+      if (this._grabOwner !== this.grabbedBy) {
+        this._grabOwner = this.grabbedBy;
+        this.grabT = 0;
+        this.grabPresses = 0;
+        this.grabPressT = 0;
+      }
+      this.grabT += dt;
+      this.grabPressT = Math.max(0, this.grabPressT - dt);
+      if (this.grabPressT <= 0) this.grabPresses = 0;
+      // Melee breaks the grab at once; three quick interact/jump presses too.
+      if (pressed(intent, 'melee', this._prevButtons)) {
+        this._endGrab(false);
+      } else if (pressed(intent, 'interact', this._prevButtons) || pressed(intent, 'jump', this._prevButtons)) {
+        this.grabPresses++;
+        this.grabPressT = 0.9;
+        if (this.grabPresses >= 3) this._endGrab(false);
+      }
+      // A grab lasts at most 1.3 s and then deals 8 damage.
+      if (this.grabbedBy && this.grabT >= 1.3) this._endGrab(true);
       this.struggle = Math.max(0, this.struggle - dt * 0.055);
       if (pressed(intent, 'interact', this._prevButtons) || pressed(intent, 'melee', this._prevButtons)) {
         this.struggle = clamp(this.struggle + 0.25, 0, 1);
@@ -541,6 +589,23 @@ export class Player {
     this._updateHeal(dt);
     this._updateGrenade(dt);
     this._updateCarry(dt);
+  }
+
+  _endGrab(damage) {
+    const g = this.grabbedBy;
+    this.grabbedBy = null;
+    this._grabOwner = null;
+    this.struggle = 0;
+    this.grabT = 0;
+    this.grabPresses = 0;
+    this.grabPressT = 0;
+    if (g) {
+      if (typeof g.releaseGrab === 'function') g.releaseGrab();
+      else { g.grabbing = null; g.state = 'stagger'; g.staggerT = 1.2; }
+    }
+    if (damage) this.damage(8, g ? g.pos.x : this.pos.x, g ? g.pos.z : this.pos.z, 'grab');
+    this.grabInvuln = 1.0;
+    this.G.events.emit('noise', { x: this.pos.x, z: this.pos.z, r: 6 });
   }
 
   _startMelee() {
@@ -835,8 +900,17 @@ export class Player {
 
   damage(n, fromX, fromZ, kind) {
     if (this.dead || this.invulnerable || !(n > 0)) return;
+    // 0.45 s of invulnerability after any hit, 1.0 s after a grab.
+    if (this.hitInvuln > 0 || this.grabInvuln > 0) return;
+    // The director caps total damage: 22 per 3 s from normal infected,
+    // 30 per 4 s from the boss.  Extra hits simply miss.
+    if (this.G.director && typeof this.G.director.allowDamage === 'function') {
+      if (!this.G.director.allowDamage(n, kind)) return;
+    }
+    this.hitInvuln = 0.45;
     this.hp = Math.max(0, this.hp - n);
-    this.regenDelay = 5;
+    this.regenDelay = 6;
+    if (this.staggerCd <= 0) { this.staggerT = 0.25; this.staggerCd = 1.2; }
     this.combatTimer = 2;
     this.hurt = Math.max(this.hurt, clamp(n / 35, 0.15, 1));
     this.flinch = 1;
@@ -862,6 +936,13 @@ export class Player {
     this.dead = true;
     this.mode = 'dead';
     this.hp = 0;
+    this.staggerT = 0;
+    this.staggerCd = 0;
+    this.grabbedBy = null;
+    this._grabOwner = null;
+    this.grabT = 0;
+    this.grabPresses = 0;
+    this.grabPressT = 0;
     this.vel.set(0, 0, 0);
     this.sprinting = false;
     this.aiming = false;
@@ -870,6 +951,73 @@ export class Player {
     const at = this.eye(new THREE.Vector3());
     this.ragdoll = new Ragdoll(this.G, this.rig, { impulse, at, power: clamp(n / 30, 0.5, 2) });
     this.G.events.emit('playerDeath', {});
+  }
+
+  snapshot() {
+    return {
+      x: this.pos.x, y: this.pos.y, z: this.pos.z,
+      vx: this.vel.x, vy: this.vel.y, vz: this.vel.z,
+      yaw: this.yaw, aimYaw: this.aimYaw, aimPitch: this.aimPitch,
+      hp: this.hp, stamina: this.stamina, mode: this.mode,
+      crouch: this.crouch, light: this.light, dead: this.dead,
+      carrying: this.carrying ? this.carrying.name : null,
+      grabbedBy: this.grabbedBy ? true : false,
+      grabInvuln: this.grabInvuln,
+      hitInvuln: this.hitInvuln,
+    };
+  }
+
+  restore(s) {
+    if (!s) return;
+    this.pos.set(num(s.x, this.pos.x), num(s.y, this.pos.y), num(s.z, this.pos.z));
+    this.vel.set(num(s.vx, 0), num(s.vy, 0), num(s.vz, 0));
+    this.yaw = num(s.yaw, this.yaw);
+    this.aimYaw = num(s.aimYaw, this.aimYaw);
+    this.aimPitch = num(s.aimPitch, 0);
+    this.hp = num(s.hp, this.maxHp);
+    this.stamina = num(s.stamina, 100);
+    this.mode = 'ground';
+    this.dead = false;
+    this.crouch = !!s.crouch;
+    this.height = this.crouch ? this.crouchHeight : this.standHeight;
+    this.grounded = true;
+    this.carrying = null;
+    this.putdown = null;
+    this.climb = null;
+    this.ladder = null;
+    this.grabbedBy = null;
+    this._grabOwner = null;
+    this.grabT = 0;
+    this.grabPresses = 0;
+    this.grabPressT = 0;
+    this.grabInvuln = 0;
+    this.hitInvuln = 0;
+    this.healing = false;
+    this.meleeActive = false;
+    this.grenadeActive = false;
+    this.staggerT = 0;
+    this.staggerCd = 0;
+    this.regenDelay = 0;
+    this.hurt = 0;
+    this.flinch = 0;
+    this.nudge.set(0, 0, 0);
+    this.aiming = false;
+    this.firing = false;
+    this.sprinting = false;
+    if (this.ragdoll) {
+      if (typeof this.ragdoll.dispose === 'function') this.ragdoll.dispose();
+      this.ragdoll = null;
+    }
+    for (const k in this._prevButtons) this._prevButtons[k] = false;
+    this.interact.label = ''; this.interact.hold = 0; this.interact.progress = 0;
+    this.interact.target = null; this.interact.kind = null; this.interact.available = false;
+    this.rig.root.position.copy(this.pos);
+    this.rig.root.rotation.set(0, this.yaw, 0);
+    this.rig.root.visible = true;
+    this.rig.solve();
+    this.anim.setBodyHidden(false);
+    this.anim.update(0);
+    this._syncRig();
   }
 
   headPos(out) {

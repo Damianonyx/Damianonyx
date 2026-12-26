@@ -30,38 +30,40 @@ import {
 } from './_human.mjs';
 
 // ---------------------------------------------------------------------------
-// palette (sRGB 0..1)
+// palette (authored in sRGB, converted to LINEAR for the paint hook)
 // ---------------------------------------------------------------------------
-const JACKET      = [0.2745, 0.3294, 0.4078]; // slate blue-grey 70,84,104
-const JACKET_DK   = [0.190, 0.230, 0.300];
-const JACKET_LT   = [0.360, 0.410, 0.490];
-const SCARF       = [0.250, 0.260, 0.210];    // olive-grey
-const SCARF_DK    = [0.180, 0.190, 0.150];
-const TR_KHAKI    = [0.320, 0.300, 0.250];
-const TR_GREY     = [0.250, 0.250, 0.240];
-const TR_BROWN    = [0.210, 0.180, 0.140];
-const TR_LIGHT    = [0.380, 0.360, 0.300];
-const BOOT_TAN    = [0.360, 0.280, 0.190];
-const GLOVE       = [0.070, 0.070, 0.080];
-const BALACLAVA   = [0.045, 0.045, 0.050];
-const GOGGLE_FR   = [0.050, 0.050, 0.055];
-const LENS        = [0.040, 0.060, 0.080];
-const HELMET      = [0.150, 0.160, 0.140];
-const HELMET_DK   = [0.100, 0.110, 0.095];
-const POLY        = [0.090, 0.095, 0.085];
-const VEST        = [0.130, 0.140, 0.120];
-const VEST_DK     = [0.090, 0.100, 0.085];
-const PACK        = [0.150, 0.160, 0.140];
-const PACK_DK     = [0.105, 0.115, 0.098];
-const WEBBING     = [0.110, 0.120, 0.100];
-const REFLECT     = [0.560, 0.570, 0.560];
-const OFFWHITE    = [0.820, 0.800, 0.740];
-const RED         = [0.550, 0.070, 0.070];
-const PATCH_TAN   = [0.400, 0.330, 0.200];
-const METAL       = [0.300, 0.300, 0.310];
-const BLACK       = [0.045, 0.045, 0.050];
-const MUD         = [0.130, 0.100, 0.070];
-const IR_RED      = [0.300, 0.050, 0.050];
+const S2L = (c) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const lin = (r, g, b) => [S2L(r), S2L(g), S2L(b)];
+const JACKET      = lin(0.2745, 0.3294, 0.4078); // slate blue-grey 70,84,104
+const JACKET_DK   = lin(0.190, 0.230, 0.300);
+const JACKET_LT   = lin(0.360, 0.410, 0.490);
+const SCARF       = lin(0.250, 0.260, 0.210);    // olive-grey
+const SCARF_DK    = lin(0.180, 0.190, 0.150);
+const TR_KHAKI    = lin(96 / 255, 90 / 255, 74 / 255);   // trousers 96,90,74
+const TR_GREY     = lin(0.250, 0.250, 0.240);
+const TR_BROWN    = lin(0.210, 0.180, 0.140);
+const TR_LIGHT    = lin(0.380, 0.360, 0.300);
+const BOOT_TAN    = lin(120 / 255, 92 / 255, 62 / 255);  // boots 120,92,62
+const GLOVE       = lin(0.070, 0.070, 0.080);
+const BALACLAVA   = lin(0.045, 0.045, 0.050);
+const GOGGLE_FR   = lin(0.050, 0.050, 0.055);
+const LENS        = lin(0.040, 0.060, 0.080);
+const HELMET      = lin(0.150, 0.160, 0.140);
+const HELMET_DK   = lin(0.100, 0.110, 0.095);
+const POLY        = lin(0.090, 0.095, 0.085);
+const VEST        = lin(0.130, 0.140, 0.120);
+const VEST_DK     = lin(0.090, 0.100, 0.085);
+const PACK        = lin(0.150, 0.160, 0.140);
+const PACK_DK     = lin(0.105, 0.115, 0.098);
+const WEBBING     = lin(0.110, 0.120, 0.100);
+const REFLECT     = lin(0.560, 0.570, 0.560);
+const OFFWHITE    = lin(0.820, 0.800, 0.740);
+const RED         = lin(0.550, 0.070, 0.070);
+const PATCH_TAN   = lin(0.400, 0.330, 0.200);
+const METAL       = lin(0.300, 0.300, 0.310);
+const BLACK       = lin(0.045, 0.045, 0.050);
+const MUD         = lin(0.130, 0.100, 0.070);
+const IR_RED      = lin(0.300, 0.050, 0.050);
 
 // armour slab: torso surface + PLATE_OFF + PLATE_THICK  =>  ~0.34 m deep torso
 const PLATE_OFF = 0.024;
@@ -399,21 +401,24 @@ function makeRefs(skel) {
 //    Folds come only from the shared fold function; no added rings.
 // ===========================================================================
 function buildCloth(sculpt, skel, refs) {
-  const p = sculpt.part('cloth', { res: 0.005, tris: 22000 });
+  const p = sculpt.part('cloth', { res: 0.005, tris: 22000, weightSoft: 0.030 });
+  p.clothKind = 'garment';
   const Nk = skel.neck.pos;
   const foldFn = folds(standardFolds(skel, 'all'));
   const build = { muscle: 0.5, fat: 0.3, gaunt: 0 };
 
   // Shared heavy winter jacket: slate blue-grey, final sleeve radii 0.074/0.066/0.052.
+  // NO bone: automatic weights so the sleeves follow upperArm/forearm.
   clothLayer(p, {
     skel, kind: 'jacket', build, color: JACKET, mat: 3, rough: 0.85,
-    sleeves: 1.0, seed: 5, bone: 'spine', sleeveR: [0.074, 0.066, 0.052],
+    sleeves: 1.0, seed: 5, sleeveR: [0.074, 0.066, 0.052],
     hemHalf: 0.22, ease: 0.006, looseness: 0.01,
   });
   // Shared heavy trousers: khaki camo, thigh 0.112 / knee 0.086 / calf 0.074.
+  // NO bone: automatic weights so the legs follow thigh/shin.
   clothLayer(p, {
     skel, kind: 'trousers', build, color: TR_KHAKI, mat: 4, rough: 0.88,
-    legs: 1.0, seed: 6, bone: 'hips', legR: [0.112, 0.086, 0.074],
+    legs: 0.60, seed: 6, legR: [0.112, 0.086, 0.074],
     ease: 0.006, looseness: 0.01,
   });
 
@@ -421,11 +426,11 @@ function buildCloth(sculpt, skel, refs) {
   p.displace(foldFn, 0.02);
   p.displace((x, y, z, d) => -0.005 * Math.exp(-Math.pow((y - 0.7) / 0.3, 2)) * (0.5 + 0.5 * noise3(x * 6, y * 6, z * 6)), 0.005);
 
-  // Stand-up collar hugging the neck.
+  // Stand-up collar hugging the neck (rigid to the neck).
   const neckShape = cone([0, Nk[1] - 0.07, Nk[2] - 0.005], [0, Nk[1] + 0.06, Nk[2] - 0.005], 0.066, 0.060);
   p.wrap(cyl(0.030, 0.080, 0.008).at(0, Nk[1] - 0.02, Nk[2] - 0.005), { of: neckShape, thick: 0.010, off: 0.004, mat: 3, color: JACKET_DK, rough: 0.88, bone: 'neck', k: 0.005 });
   p.groove(capsule([0, Nk[1] - 0.05, Nk[2] + 0.062], [0, Nk[1] + 0.02, Nk[2] + 0.062], 0.003), { width: 0.005, depth: 0.003, k: 0.003, mat: 3, color: JACKET_DK, bone: 'neck' });
-  // Front zip.
+  // Front zip (rigid to the spine).
   p.groove(capsule([0, 1.02, 0.118], [0, 1.44, 0.118], 0.003), { width: 0.005, depth: 0.003, k: 0.003, mat: 3, color: JACKET_DK, bone: 'spine' });
 
   // Reflective arm bands: flat 35 mm bands hugging the sleeve, not floating rings.
@@ -548,7 +553,7 @@ function buildVest(sculpt, skel, refs) {
     p.add(box(0.030, 0.070, 0.050, 0.010).at(rcx, rcy, rcz), { mat: 5, color: VEST, rough: 0.88, bone: 'chest', k: 0.005 });
     p.add(box(0.020, 0.055, 0.034, 0.005).at(rcx, rcy + 0.060, rcz), { mat: 10, color: [0.055, 0.058, 0.050], rough: 0.6, bone: 'chest', k: 0.004 });
     p.add(cyl(0.006, 0.008, 0.003).at(rcx + 0.012, rcy + 0.085, rcz + 0.010), { mat: 10, color: [0.085, 0.088, 0.078], rough: 0.5, bone: 'chest', k: 0.002 });
-    p.add(tube([[rcx - 0.006, rcy + 0.085, rcz - 0.010], [rcx - 0.004, rcy + 0.19, rcz - 0.020], [rcx + 0.004, rcy + 0.27, rcz - 0.055], [rcx + 0.016, rcy + 0.31, rcz - 0.100]], [0.0035, 0.0028, 0.0022, 0.0018], 0.002), { mat: 11, color: [0.085, 0.088, 0.080], rough: 0.5, metal: 0.6, bone: 'chest', k: 0.002 });
+    p.add(tube([[rcx - 0.006, rcy + 0.085, rcz - 0.010], [rcx - 0.004, rcy + 0.145, rcz - 0.018], [rcx + 0.002, rcy + 0.205, rcz - 0.030]], [0.0035, 0.0028, 0.0020], 0.002), { mat: 11, color: [0.085, 0.088, 0.080], rough: 0.5, metal: 0.6, bone: 'chest', k: 0.002 });
     p.add(tube([[rcx, rcy + 0.07, rcz], [0.14, 1.44, 0.06], [0.10, 1.47, 0.08], [0.06, 1.42, 0.10]], [0.003, 0.003, 0.0025, 0.0025], 0.002), { mat: 9, color: BLACK, rough: 0.8, bone: 'chest', k: 0.002 });
   }
 
@@ -834,10 +839,9 @@ function buildHelmet(sculpt, skel, refs) {
     p.add(ellipsoid(0.020, 0.042, 0.036).at(ex, 1.665, 0.0), { mat: 8, color: [0.060, 0.055, 0.050], rough: 0.7, bone: 'head', k: 0.005 });
     p.add(ellipsoid(0.009, 0.028, 0.024).at(ex + sgn * 0.016, 1.665, 0.0), { mat: 10, color: [0.085, 0.080, 0.072], rough: 0.6, bone: 'head', k: 0.003 });
   }
-  p.add(tube([[-0.105, 1.665, 0.0], [-0.100, 1.763, 0.0], [-0.060, 1.828, 0.0], [0.0, 1.850, 0.0], [0.060, 1.828, 0.0], [0.100, 1.763, 0.0], [0.105, 1.665, 0.0]], [0.008, 0.008, 0.008, 0.008, 0.008, 0.008, 0.008], 0.004), { mat: 10, color: [0.070, 0.070, 0.068], rough: 0.6, bone: 'head', k: 0.004 });
-  // mic boom
-  p.add(tube([[-0.105, 1.650, 0.020], [-0.090, 1.600, 0.060], [-0.050, 1.585, 0.100], [-0.020, 1.585, 0.110]], [0.004, 0.0035, 0.003, 0.003], 0.002), { mat: 9, color: BLACK, rough: 0.8, bone: 'head', k: 0.002 });
-  p.add(ellipsoid(0.010, 0.008, 0.008).at(-0.020, 1.585, 0.110), { mat: 10, color: [0.060, 0.060, 0.058], rough: 0.6, bone: 'head', k: 0.002 });
+  // The headset band and mic boom are gone: they read as toy aerials.  The
+  // ear cups stay; the only whip is the 12 cm radio antenna on the left
+  // shoulder (buildVest).
 
   // ---- chin straps to the nape pad ----
   for (const sgn of [1, -1]) {
@@ -866,12 +870,24 @@ function buildHeadPart(sculpt, skel, refs) {
 
   const Hd = skel.head.pos;
   const eyeY = Hd[1] + 0.109;
-  const cran = ellipsoid(0.080, 0.096, 0.100).at(Hd[0], Hd[1] + 0.128, Hd[2] - 0.008);
-  const face = ellipsoid(0.072, 0.085, 0.085).at(Hd[0], Hd[1] + 0.055, Hd[2] + 0.020);
-  const jaw = ellipsoid(0.060, 0.050, 0.070).at(Hd[0], Hd[1] + 0.020, Hd[2] + 0.030);
-  const neckS = cone([0, Hd[1] - 0.10, Hd[2] - 0.010], [0, Hd[1] + 0.02, Hd[2] - 0.005], 0.062, 0.058);
-  const nose = ellipsoid(0.016, 0.022, 0.014).at(Hd[0], Hd[1] + 0.073, Hd[2] + 0.110);
-  const headAll = unionShape([cran, face, jaw, neckS, nose], 0.020);
+  // The balaclava region is deliberately ~20 mm larger than the skin so the
+  // wrap shell (10 mm) is never cut away at the lower face / jaw / neck.
+  const cran = ellipsoid(0.090, 0.106, 0.110).at(Hd[0], Hd[1] + 0.128, Hd[2] - 0.008);
+  const face = ellipsoid(0.082, 0.095, 0.100).at(Hd[0], Hd[1] + 0.055, Hd[2] + 0.025);
+  const jaw = ellipsoid(0.070, 0.060, 0.090).at(Hd[0], Hd[1] + 0.020, Hd[2] + 0.035);
+  const lowerFace = ellipsoid(0.070, 0.070, 0.090).at(Hd[0], Hd[1] + 0.040, Hd[2] + 0.045);
+  const neckS = cone([0, Hd[1] - 0.10, Hd[2] - 0.010], [0, Hd[1] + 0.02, Hd[2] - 0.005], 0.075, 0.070);
+  const nose = ellipsoid(0.020, 0.026, 0.018).at(Hd[0], Hd[1] + 0.073, Hd[2] + 0.110);
+  const headAll = unionShape([cran, face, jaw, lowerFace, neckS, nose], 0.020);
+  // Smooth mask for the lower face: below the goggles, above the scarf,
+  // in front of the ears.  Used to force fabric material and add 4 mm.
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const balMask = function (x, y, z) {
+    const my = sstep(Hd[1] - 0.07, Hd[1] - 0.04, y) * (1 - sstep(eyeY - 0.035, eyeY - 0.015, y));
+    const mz = sstep(Hd[2] + 0.005, Hd[2] + 0.030, z);
+    const mx = 1 - sstep(0.070, 0.088, Math.abs(x - Hd[0]));
+    return my * mz * mx;
+  };
 
   // ---- balaclava: whole head + neck, a horizontal eye slot cut out ----
   const eyeSlot = box(0.060, 0.018, 0.060, 0.008).at(0, eyeY, Hd[2] + 0.060);
@@ -911,7 +927,15 @@ function buildHeadPart(sculpt, skel, refs) {
   p.add(tube([[-0.010, 1.500, 0.090], [-0.030, 1.450, 0.115], [-0.040, 1.400, 0.140]], [0.016, 0.018, 0.012], 0.008), { mat: 21, color: SCARF_DK, rough: 0.95, bone: 'chest', k: 0.008 });
 
   p.displace((x, y, z, d) => noise3(x * 70, y * 70, z * 70) * 0.0012, 0.0012);
+  p.displace(function (x, y, z) { return 0.004 * balMask(x, y, z); }, 0.004);
   p.paint(paintSkin({ skel, zombie: 0, sex: 'm', skin: [0.55, 0.42, 0.35] }));
+  // No bare skin between the goggles and the scarf: the lower face is fabric.
+  p.paint(function (x, y, z, v) {
+    if (v == null || (v.mat !== 0 && v.mat !== 1)) return;
+    if (v.rough !== undefined && v.rough < 0.12) return;
+    if (balMask(x, y, z) <= 0.01) return;
+    v.mat = 7; v.r = BALACLAVA[0]; v.g = BALACLAVA[1]; v.b = BALACLAVA[2]; v.rough = 0.93;
+  });
 }
 
 // ===========================================================================
@@ -945,7 +969,7 @@ function buildGloves(sculpt, skel, refs) {
 function buildBoots(sculpt, skel, refs) {
   const p = sculpt.part('boots', { res: 0.003, tris: 11000 });
   for (const side of ['L', 'R']) {
-    buildBoot(p, side, { skel, kind: 'combat', height: 0.17, color: BOOT_TAN, seed: side === 'L' ? 21 : 22 });
+    buildBoot(p, side, { skel, kind: 'combat', height: 0.24, color: BOOT_TAN, shaftR: [0.098, 0.088], seed: side === 'L' ? 21 : 22 });
   }
   p.paint(paintDirt({ amount: 1.3, mud: MUD }));
   p.paint(paintWear({ wear: 0.4, dust: 0.3, grime: 0.5, mats: [8, 9] }));

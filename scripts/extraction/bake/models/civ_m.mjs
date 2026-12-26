@@ -2,12 +2,12 @@
 // grey trousers, blood on one leg with a bandage, short grey hair + beard.
 // Healthy but dirty. Colours LINEAR in the paint hook. Bones/sockets unchanged.
 import {
-  clamp, lerp, ellipsoid, capsule, cone, box, torus, tube, strap, fn, noise3, fbm3,
+  clamp, lerp, ellipsoid, capsule, cone, box, cyl, torus, tube, strap, fn, noise3, fbm3,
 } from '../sdf.mjs';
 import { Sculpt } from '../sculpt.mjs';
 import { HUMANOID, scaleSkeleton } from '../skeleton.mjs';
 import {
-  buildBody, buildHead, buildHand, buildBoot, clothLayer,
+  buildBody, buildHead, buildHand, buildBoot, clothLayer, coverBody,
   standardFolds, folds, paintSkin, paintCloth, paintDirt, paintBlood,
 } from './_human.mjs';
 
@@ -85,6 +85,10 @@ function civM(sculpt, opts) {
   /* ---------------- body ---------------- */
   const body = sculpt.part('body', { res: 0.006, tris: 8000, bone: 'spine', weightSoft: 0.03 });
   buildBody(body, { skel, build: BUILD, seed, color: skin, mat: 0, rough: 0.55 });
+  // Hide the body under the clothes: shirt, puffer jacket, trousers.
+  coverBody(body, { skel, kind: 'shirt', sleeves: 0.4, build: BUILD, sex: 'm' });
+  coverBody(body, { skel, kind: 'jacket', sleeves: 1.0, build: BUILD, sex: 'm' });
+  coverBody(body, { skel, kind: 'trousers', legs: 1.0, build: BUILD, sex: 'm' });
   body.paint(paintSkin({ skel, zombie: 0, sex: 'm', skin, wounds: [] }));
   body.paint(grimePaint(0.5));
 
@@ -111,26 +115,28 @@ function civM(sculpt, opts) {
   handR.paint(paintSkin({ skel, zombie: 0, sex: 'm', skin }));
 
   /* ---------------- shirt (under puffer) ---------------- */
-  const shirt = sculpt.part('shirt', { res: 0.005, tris: 5000, bone: 'spine', weightSoft: 0.03 });
+  const shirt = sculpt.part('shirt', { res: 0.005, tris: 5000, weightSoft: 0.030 });
+  shirt.clothKind = 'garment';
   clothLayer(shirt, {
     skel, kind: 'shirt', build: BUILD, color: shirtCol, mat: 21, rough: 0.9,
-    thickness: 0.004, looseness: 0.006, sleeves: 0.4, seed: seed + 4, bone: 'spine',
+    thickness: 0.004, looseness: 0.006, sleeves: 0.4, seed: seed + 4,
   });
   shirt.paint(paintCloth({ sun: 0.8 }));
   shirt.paint(grimePaint(0.4));
 
   /* ---------------- orange-red CLOSED puffer jacket ---------------- */
-  const jacket = sculpt.part('jacket', { res: 0.005, tris: 12000, bone: 'spine', weightSoft: 0.03 });
+  const jacket = sculpt.part('jacket', { res: 0.005, tris: 12000, weightSoft: 0.030 });
+  jacket.clothKind = 'garment';
   clothLayer(jacket, {
     skel, kind: 'jacket', build: BUILD, color: pufferCol, mat: 3, rough: 0.7,
-    thickness: 0.010, looseness: 0.016, sleeves: 1.0, seed: seed + 5, bone: 'spine',
+    thickness: 0.010, looseness: 0.016, sleeves: 1.0, seed: seed + 5,
   });
   const Hp = bp(skel, 'hips'), Nk = bp(skel, 'neck'), Ch = bp(skel, 'chest');
   // closed front zip
   jacket.add(box(0.006 * s, 0.15 * s, 0.006 * s, 0.002).at(0, Ch[1] - 0.02 * s, Ch[2] + 0.128 * s),
     { k: 0.003, mat: 11, color: C(0.35, 0.35, 0.38), rough: 0.4, metal: 0.8, bone: 'chest' });
-  // collar
-  jacket.add(torus(0.078 * s, 0.016 * s).at(0, Nk[1] - 0.02 * s, -0.01 * s),
+  // real standing collar: 30 mm up around the neck, not a floating ring
+  jacket.add(cyl(0.030 * s, 0.085 * s, 0.006 * s).at(0, Nk[1] + 0.005 * s, -0.01 * s).shell(0.012 * s),
     { k: 0.008, mat: 3, color: pufferEdge, rough: 0.7, bone: 'neck' });
   // horizontal quilt channels (grooves, not thin rings)
   for (let i = 0; i < 5; i++) {
@@ -152,10 +158,11 @@ function civM(sculpt, opts) {
   jacket.displace(folds(standardFolds(skel, 'all')), 0.016);
 
   /* ---------------- grey trousers + bandaged bleeding leg ---------------- */
-  const trousers = sculpt.part('trousers', { res: 0.005, tris: 8000, bone: 'hips', weightSoft: 0.03 });
+  const trousers = sculpt.part('trousers', { res: 0.005, tris: 8000, weightSoft: 0.030 });
+  trousers.clothKind = 'trousers';
   clothLayer(trousers, {
     skel, kind: 'trousers', build: BUILD, color: trouserCol, mat: 6, rough: 0.88,
-    thickness: 0.006, looseness: 0.010, legs: 1.0, seed: seed + 6, bone: 'hips',
+    thickness: 0.006, looseness: 0.010, legs: 1.0, seed: seed + 6,
   });
   // bandage on the left shin + blood
   {

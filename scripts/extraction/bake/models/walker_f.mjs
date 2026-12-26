@@ -195,6 +195,10 @@ export function build(SculptClass = Sculpt, opts = {}) {
       body.add(capsule(p, q, 0.0062 * S), { k: 0.004, mat: 16, color: boneCol, rough: 0.45, bone: 'forearmL' });
     }
   }
+  // Hide the body under the clothes: the dress (skirt) covers pelvis + legs
+  // down to its hem, the cardigan covers torso + arms.  Lower legs stay bare.
+  H.coverBody(body, { skel, kind: 'skirt', legs: 1.0, hemY: shL[1] - 0.04 * S, build: BUILD, sex: 'f' });
+  H.coverBody(body, { skel, kind: 'jacket', sleeves: 1.0, build: BUILD, sex: 'f' });
   body.paint(H.paintSkin({ skel, zombie: 0, sex: 'f', skin: SKIN }));
   body.paint(infectedPaint(skel));
   body.paint(bloodPaint(0.95));
@@ -242,25 +246,31 @@ export function build(SculptClass = Sculpt, opts = {}) {
   handR.paint(grimePaint(0.6));
 
   /* ---------------- pale-yellow dress: one skirt from the waist ---------------- */
-  const dress = sc.part('dress', { res: 0.005, tris: 12000, bone: 'spine', weightSoft: 0.03 });
+  const dress = sc.part('dress', { res: 0.005, tris: 12000, weightSoft: 0.030 });
+  dress.clothKind = 'skirt';
   const dressCol = C(0.78, 0.74, 0.42), dressEdge = C(0.70, 0.66, 0.36);
   const yBot = shL[1] - 0.04 * S;
   H.clothLayer(dress, {
     skel, kind: 'skirt', build: BUILD, color: dressCol, mat: 21, rough: 0.9,
-    thickness: 0.006, looseness: 0.012, torn: 0.2, seed: 82, bone: 'hips',
+    thickness: 0.006, looseness: 0.012, torn: 0.2, seed: 82,
     hemY: yBot,
   });
+  // Bodice: the pale-yellow dress top, visible in the open cardigan front.
+  // NO bone: the bodice is part of the dress and blends with the skirt.
+  const bodice = cone([0, Hp[1] + 0.02 * S, 0], [0, Ch[1] + 0.06 * S, 0], 0.165 * S, 0.185 * S).stretch(1, 1, 0.72);
+  dress.add(bodice, { k: 0.008, mat: 21, color: dressCol, rough: 0.9 });
   dress.paint(H.paintCloth({ sun: 0.6 }));
   dress.paint(bloodPaint(1.0));
   dress.paint(grimePaint(0.95));
   dress.displace(H.folds(H.standardFolds(skel, 'all')), 0.014);
 
   /* ---------------- dirty grey cardigan (open) ---------------- */
-  const cardigan = sc.part('cardigan', { res: 0.005, tris: 9000, bone: 'spine', weightSoft: 0.03 });
+  const cardigan = sc.part('cardigan', { res: 0.005, tris: 9000, weightSoft: 0.030 });
+  cardigan.clothKind = 'garment';
   const cardCol = C(0.34, 0.34, 0.33), cardEdge = C(0.40, 0.40, 0.39);
   H.clothLayer(cardigan, {
     skel, kind: 'jacket', build: BUILD, color: cardCol, mat: 7, rough: 0.92,
-    thickness: 0.008, looseness: 0.014, sleeves: 1.0, seed: 83, bone: 'spine',
+    thickness: 0.008, looseness: 0.014, sleeves: 1.0, seed: 83,
   });
   const openY0 = Hp[1] - 0.04 * S, openY1 = Nk[1] - 0.02 * S;
   cardigan.sub(box(0.075 * S, (openY1 - openY0) / 2 + 0.05, 0.06 * S, 0.004)
@@ -270,7 +280,7 @@ export function build(SculptClass = Sculpt, opts = {}) {
       .at(sgn * 0.078 * S, Ch[1] + 0.05 * S, 0.125 * S),
       { k: 0.005, mat: 7, color: cardEdge, rough: 0.92, bone: 'chest' });
   }
-  // buttons down one side
+  // buttons down one side (rigid to the chest)
   for (let i = 0; i < 4; i++) {
     cardigan.add(sphere(0.006 * S).at(0.05 * S, Ch[1] + 0.06 * S - i * 0.05 * S, 0.128 * S),
       { k: 0.002, mat: 11, color: C(0.30, 0.28, 0.26), rough: 0.4, metal: 0.5, bone: 'chest' });

@@ -3,6 +3,9 @@ import { clamp, lerp, damp, TAU } from '../core/math.js';
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 
+// Boss attack kinds are budgeted separately from normal infected damage.
+const BOSS_KINDS = { boss: 1, claw: 1, tail: 1, charge: 1, dive: 1, gust: 1, shockwave: 1, breath: 1 };
+
 // weighted composition per mission stage (weights sum to 1)
 const COMP = [
   [['walker_m', 0.70], ['walker_f', 0.30]],
@@ -33,6 +36,8 @@ export class Director {
     this.waveId = 0;
     this.stats = { kills: 0, spawned: 0, waves: 0 };
     this.dormantSpawned = false;
+    this.dmgLog = [];
+    this.bossDmgLog = [];
     this._off = [];
     this._off.push(G.events.on('zombieDeath', (d) => this._onZombieDeath(d)));
     this._off.push(G.events.on('playerHurt', (d) => { this.recentDamage = Math.min(3, this.recentDamage + (d.dmg || 0) * 0.02); }));
@@ -43,8 +48,15 @@ export class Director {
     this.stage = stage;
     this.difficulty = clamp(stage * 0.18, 0, 1);
     this.aliveBudget = Math.round(12 + stage * 4);
-    this.maxTokens = Math.round(3 + stage * 1.4);
+    this.maxTokens = 2;
     this.phaseT = 8;
+    this.dmgLog.length = 0;
+    this.bossDmgLog.length = 0;
+    if (stage === 5) {
+      // Boss arena: only three small infected at a time.
+      this.aliveBudget = 3;
+      this.maxTokens = 2;
+    }
   }
 
   update(dt) {
@@ -85,7 +97,9 @@ export class Director {
       }
     }
     this.tokens = attackers;
-    this.maxTokens = Math.round(3 + this.stage * 1.4 + this.intensity * 5);
+    // Never more than two simultaneous attackers, whatever the intensity.
+    this.maxTokens = 2;
+    if (this.stage === 5) this.aliveBudget = Math.min(this.aliveBudget, 3);
 
     this.updateWaves(dt);
 
@@ -113,9 +127,20 @@ export class Director {
         const d = dx * dx + dz * dz;
         if (d < best) best = d;
       }
-      if (best > 400 && best < 4900) out.push(name);
+      if (best > 196 && best < 700) out.push(name);
     }
     return out;
+  }
+
+  _alert(z) {
+    const G = this.G, p = G.player;
+    if (!z || !p) return;
+    z.alert = 1;
+    z.state = 'chase';
+    z.target = p;
+    z.memory = 10;
+    z.lastSeen.set(p.pos.x, 0, p.pos.z);
+    if (z.dormantPose === 'lie') { z.getup = 1; z.pose = 'stand'; }
   }
 
   canSpawn(x, z) {
@@ -136,6 +161,10 @@ export class Director {
 
   pickType() {
     const G = this.G;
+    if (this.stage === 5) {
+      // Boss stage: only small infected.
+      return G.rng.chance(0.5) ? 'walker_m' : 'runner';
+    }
     const comp = COMP[clamp(this.stage, 0, COMP.length - 1)];
     let r = G.rng.next();
     for (let i = 0; i < comp.length; i++) {
@@ -155,8 +184,8 @@ export class Director {
       if (!pts || !pts.length) continue;
       const pt = pts[G.rng.int(0, pts.length - 1)];
       if (!this.canSpawn(pt.x, pt.z)) continue;
-      const z = G.zombies.spawn(this.pickType(), pt.x, pt.z, { yaw: G.rng.range(0, TAU), state: 'idle', alert: false });
-      if (z) { this.stats.spawned++; return; }
+      const z = G.zombies.spawn(this.pickType(), pt.x, pt.z, { yaw: G.rng.range(0, TAU), state: 'chase', alert: true });
+      if (z) { this._alert(z); this.stats.spawned++; return; }
     }
   }
 
@@ -169,8 +198,8 @@ export class Director {
       if (!pts || !pts.length) continue;
       const pt = pts[G.rng.int(0, pts.length - 1)];
       if (!this.canSpawn(pt.x, pt.z)) continue;
-      const z = G.zombies.spawn(type, pt.x, pt.z, { yaw: G.rng.range(0, TAU), state: 'idle', alert: false });
-      if (z) { this.stats.spawned++; return z; }
+      const z = G.zombies.spawn(type, pt.x, pt.z, { yaw: G.rng.range(0, TAU), state: 'chase', alert: true });
+      if (z) { this._alert(z); this.stats.spawned++; return z; }
     }
     return null;
   }
@@ -245,6 +274,28 @@ export class Director {
     pk.dropItem(type, x, y, z, 1);
   }
 
+  // Damage gate.  Normal infected: at most 22 damage in any 3 s window.
+  // Boss: at most 30 damage in any 4 s window.  Extra hits miss entirely.
+  allowDamage(n, kind) {
+    if (!(n > 0)) return true;
+    const t = this.G.time;
+    const isBoss = BOSS_KINDS[kind] === 1;
+    const log = isBoss ? this.bossDmgLog : this.dmgLog;
+    const win = isBoss ? 4 : 3;
+    const cap = isBoss ? 30 : 22;
+    while (log.length && t - log[0].t > win) log.shift();
+    let sum = 0;
+    for (let i = 0; i < log.length; i++) sum += log[i].dmg;
+    if (sum + n > cap) return false;
+    log.push({ t: t, dmg: n });
+    return true;
+  }
+
+  resetDamage() {
+    this.dmgLog.length = 0;
+    this.bossDmgLog.length = 0;
+  }
+
   snapshot() {
     return {
       intensity: this.intensity, phase: this.phase, phaseT: this.phaseT,
@@ -270,6 +321,8 @@ export class Director {
 
   reset() {
     this.waves.length = 0;
+    this.dmgLog.length = 0;
+    this.bossDmgLog.length = 0;
     this.intensity = 0; this.phase = 'build'; this.phaseT = 12;
     this.recentDamage = 0; this.recentKills = 0; this.nearby = 0;
     this.stats.kills = 0; this.stats.spawned = 0; this.stats.waves = 0;
