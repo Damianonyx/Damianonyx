@@ -163,14 +163,14 @@ export function createStage({ canvas, host, record = false }) {
   }
   setGround(1);
 
-  const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 80);
+  const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 140);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.rotateSpeed = 0.7;
   controls.zoomToCursor = false;
   controls.minDistance = 0.35;
-  controls.maxDistance = 26;
+  controls.maxDistance = 48;
   controls.maxPolarAngle = 150 * DEG;
   controls.enablePan = true;
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -197,6 +197,7 @@ export function createStage({ canvas, host, record = false }) {
   const tmpProj = new THREE.Vector3();
   const glideFromTarget = new THREE.Vector3();
   const glideToTarget = new THREE.Vector3();
+  const followOffset = new THREE.Vector3();
 
   let glideActive = false;
   let glideT = 0;
@@ -295,7 +296,7 @@ export function createStage({ canvas, host, record = false }) {
     if (!insActive) return;
     insT += dt;
     const t = insT >= insDur ? 1 : insT / insDur;
-    const e = smooth(t);
+    const e = smooth(0, 1, t);
     ins.left = lerp(insFrom.left, insTo.left, e);
     ins.right = lerp(insFrom.right, insTo.right, e);
     ins.top = lerp(insFrom.top, insTo.top, e);
@@ -407,7 +408,7 @@ export function createStage({ canvas, host, record = false }) {
   function stepGlide(dt) {
     glideT += dt;
     const t = glideT >= glideDur ? 1 : glideT / glideDur;
-    const e = smooth(t);
+    const e = smooth(0, 1, t);
     controls.target.lerpVectors(glideFromTarget, glideToTarget, e);
     const az = gFromAz + gAzDelta * e;
     const el = lerp(gFromEl, gToEl, e);
@@ -420,6 +421,32 @@ export function createStage({ canvas, host, record = false }) {
     box.getCenter(glideToTarget);
     const dist = fitDistance(box, az, el, pad);
     glide({ target: glideToTarget, az, el, dist }, seconds);
+  }
+
+  function follow(ratio, dx, dy, dz) {
+    const r = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+    followOffset.set(dx || 0, dy || 0, dz || 0);
+    const lr = Math.log(r);
+    if (glideActive) {
+      glideFromTarget.add(followOffset);
+      glideToTarget.add(followOffset);
+      gFromLog += lr;
+      gToLog += lr;
+      const lo = Math.log(controls.minDistance);
+      const hi = Math.log(controls.maxDistance);
+      if (gToLog < lo) gToLog = lo;
+      else if (gToLog > hi) gToLog = hi;
+    } else {
+      controls.target.add(followOffset);
+      camera.position.add(followOffset);
+      tmpOffset.copy(camera.position).sub(controls.target);
+      const len = tmpOffset.length();
+      const dc = clamp(len * r, controls.minDistance, controls.maxDistance);
+      if (len > 1e-9) {
+        tmpOffset.multiplyScalar(dc / len);
+        camera.position.copy(controls.target).add(tmpOffset);
+      }
+    }
   }
 
   function cam() {
@@ -569,6 +596,7 @@ export function createStage({ canvas, host, record = false }) {
     adapt,
     setSize,
     project,
+    follow,
   };
   return api;
 }

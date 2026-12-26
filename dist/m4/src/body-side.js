@@ -339,12 +339,14 @@ function mirrorHousingGeometry() {
 }
 
 function addExteriorMirror(batch) {
+  // Head shifted inboard 0.060 and down 0.010: now spans |z| ~0.83..1.02.
   const housing = mirrorHousingGeometry();
-  at(housing, { x: 0.565, y: 1.010, z: 0.985 });
+  at(housing, { x: 0.565, y: 1.000, z: 0.925 });
   batch.add(housing, M.glossBlack);
 
-  const cap = box(0.132, 0.038, 0.196, 0.015, seg(4, 2));
-  at(cap, { x: 0.565, y: 1.058, z: 0.985 });
+  // Thin carbon shell following the housing's top, sunk 6 mm into it.
+  const cap = box(0.132, 0.022, 0.196, 0.010, seg(4, 2));
+  at(cap, { x: 0.565, y: 1.053, z: 0.925 });
   batch.add(cap, M.carbon);
 
   // Rear-facing bezel and flat mirror glass, both plates normal to X.
@@ -361,38 +363,37 @@ function addExteriorMirror(batch) {
   const bezel = plate(bezelOutline, 0.004, {
     axis: 'x', bevel: 0.0008, holes: [glassOutline]
   });
-  at(bezel, { x: 0.498, y: 1.012, z: 0.985 });
+  at(bezel, { x: 0.498, y: 1.002, z: 0.925 });
   batch.add(bezel, M.glossBlack);
   const mirrorGlass = plate(glassOutline, 0.002, {
     axis: 'x', bevel: 0.0004
   });
-  at(mirrorGlass, { x: 0.495, y: 1.012, z: 0.985 });
+  at(mirrorGlass, { x: 0.495, y: 1.002, z: 0.925 });
   batch.add(mirrorGlass, M.polishedSteel);
 
-  // Twin aerodynamic stalks.
-  const base = new THREE.Vector3(0.600, 0.955, 0.800);
-  const endA = base.clone().add(new THREE.Vector3(-0.015, 0.003, 0));
-  const endB = base.clone().add(new THREE.Vector3(0.015, 0.003, 0));
-  const armA = tube(
-    [new THREE.Vector3(0.545, 0.985, 0.905),
-      new THREE.Vector3(0.558, 0.970, 0.855), endA],
-    0.0085,
-    { segs: seg(24, 12), radial: 10 }
+  // M-style double arm: two flat blades 0.022 apart from the base plate to
+  // the head's underside. Each blade is one swept rounded-rectangle profile,
+  // sunk into the housing so it visibly touches both ends.
+  const baseF = sidePoint(0.600, 0.955, 0.004);
+  batch.add(localBox(0.075, 0.045, 0.018, 0.006, baseF.p, baseF.n), M.glossBlack);
+  const baseTop = baseF.p.clone().add(new THREE.Vector3(0, 0.010, 0));
+  const bladeProfile = roundPoly(
+    [[-0.005, -0.015], [0.005, -0.015], [0.005, 0.015], [-0.005, 0.015]],
+    0.004,
+    seg(3, 2)
   );
-  const armB = tube(
-    [new THREE.Vector3(0.590, 1.035, 0.905),
-      new THREE.Vector3(0.598, 0.995, 0.850), endB],
-    0.0085,
-    { segs: seg(24, 12), radial: 10 }
-  );
-  batch.add(armA, M.glossBlack);
-  batch.add(armB, M.glossBlack);
-  const mb = sidePoint(0.60, 0.955, 0.004);
-  batch.add(localBox(0.075, 0.045, 0.018, 0.006, mb.p, mb.n), M.glossBlack);
+  for (const yOff of [0, 0.022]) {
+    const p0 = baseTop.clone().add(new THREE.Vector3(0, yOff, 0));
+    const p1 = new THREE.Vector3(0.560, 0.970 + yOff, 0.880);
+    const p2 = new THREE.Vector3(0.560, 0.953 + yOff, 0.845);
+    const points = [p0, p1, p2];
+    const normals = [baseF.n.clone(), baseF.n.clone(), baseF.n.clone()];
+    batch.add(sweepStrip(points, normals, bladeProfile), M.glossBlack);
+  }
 
   // Thin orange indicator on the forward face of the housing.
   const indicator = box(0.008, 0.014, 0.150, 0.003, seg(3, 2));
-  at(indicator, { x: 0.632, y: 1.005, z: 0.985 });
+  at(indicator, { x: 0.632, y: 0.995, z: 0.925 });
   batch.add(indicator, M.orange);
 }
 

@@ -28,6 +28,9 @@ const WHEELS = new Set(['front-wheels', 'rear-wheels']);
 const GLASS = new Set(['windscreen', 'rear-window']);
 const HEAT_SECTIONS = new Set(['engine', 'braking']);
 const HEAT_IDS = new Set(['torque-converter', 'gear-train', 'gearbox-casing', 'differential', 'half-shafts', 'propshaft']);
+// Every catalogue id that the heat view keeps: the heated parts themselves plus
+// everything whose section is a heat section. Built once at load.
+const HEAT_SET = new Set([...HEAT_IDS, ...CATALOG.filter((e) => HEAT_SECTIONS.has(e.section)).map((e) => e.id)]);
 const GROUND_SECTIONS = new Set(['bodywork', 'suspension', 'braking', 'steering']);
 const HEAT_SOURCE = {
   turbochargers: 'turbine', exhaust: 'midpipe', 'cylinder-head': 'head', valvetrain: 'head',
@@ -114,12 +117,18 @@ let raf = 0, last = 0, ready = null, firstFrame = true, muteFits = false;
 
 const carBox = new THREE.Box3(), secBox = new THREE.Box3(), tmpBox = new THREE.Box3();
 const startTarget = new THREE.Vector3(), tmpV = new THREE.Vector3();
+// Opening-follow: keep the drawing framed as it opens without touching the
+// user's angle or zoom. Nothing here allocates per frame.
+const followBox = new THREE.Box3();
+const prevCentre = new THREE.Vector3(), boxCentre = new THREE.Vector3();
+let prevFit = 0, prevKey = null;
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 const marksView = { axes: 0, loads: 0, steering: 0 };
 const live = { scale: '1 : 18', stateText: 'Complete' };
 const audioView = { motion: 0, air: 0, engineGain: 1 };
-const tags = [];
-for (let i = 0; i < 6; i++) tags.push({ pos: new THREE.Vector3(), text: '', tone: 'ink' });
+const tagPool = [];
+for (let i = 0; i < 6; i++) tagPool.push({ pos: new THREE.Vector3(), text: '', tone: 'ink' });
+const tags = []; // view array: tags[i] === tagPool[i], rebuilt each frame
 const labelView = {
   on: true, mode: 'names', free: insets, selected: null, filter: null,
   showInner: false, dims: 0, tags, maxLabels: 60,
@@ -183,7 +192,7 @@ function updateLive() {
   let r = clamp(h / Math.max(1, viewH) / 0.0002646, 5, 60);
   r = r < 10 ? Math.round(r) : Math.round(r / 2) * 2;
   const s = '1 : ' + clamp(r, 5, 60);
-  if (s !== live.scale) live.scale = s;
+  if (isFinite(r) && s !== live.scale) live.scale = s; // keep the last good text
   const t = stateText();
   if (t !== live.stateText) live.stateText = t;
 }
@@ -193,9 +202,12 @@ function updateLive() {
 function applyViews() {
   const sec = state.section ? SECTION_BY_ID.get(state.section) : null;
   const ghost = !!(sec && sec.ghost);
+  // Fades to 0 as the drawing opens, so hidden internals are only shaded
+  // while the body actually hides them.
+  const closed = 1 - smooth(0, 0.10, Math.max(1 - state.p, spreadE));
   for (let i = 0; i < CATALOG.length; i++) {
     const e = CATALOG[i];
-    let fade = 0, xray = 0, heat = 0, hi = 0;
+    let fade = 0, xray = 0, heat = 0, hi = 0, shade = 0;
     const inSec = !sec || sec.parts.includes(e.id);
     if (sec) {
       if (!inSec) fade = 1;
@@ -207,18 +219,33 @@ function applyViews() {
       else { fade = 1 - focusGhost; xray = focusGhost > 0 ? 1 : 0; }
     }
 
-    if (state.power) { if (!powerIds.has(e.id) && !WHEELS.has(e.id)) xray = 1; }
-    else if (state.heat) { if (HEAT_SECTIONS.has(e.section) || HEAT_IDS.has(e.id)) heat = 1; else xray = 1; }
+    if (state.power) { if (!powerIds.has(e.id) && !WHEELS.has(e.id)) { xray = 1; fade = Math.max(fade, e.section === 'bodywork' ? 0.70 : 0.93); } }
+    else if (state.heat) { if (HEAT_SECTIONS.has(e.section) || HEAT_IDS.has(e.id)) heat = 1; else { xray = 1; fade = Math.max(fade, e.section === 'bodywork' ? 0.70 : 0.93); } }
     else if (state.xray && (e.section === 'bodywork' || e.section === 'chassis' || e.section === 'interior' || WHEELS.has(e.id))) xray = 1;
 
     if (sec && sec.xray && sec.xray.includes(e.id)) xray = 1;
     if (state.part === e.id) hi = 1; else if (hoverId === e.id) hi = 0.6;
 
-    vt.fade = fade; vt.xray = xray; vt.heat = heat; vt.hi = hi;
+    // Shading for parts hidden inside the closed body. Brakes are partly
+    // visible through the spokes, so they get a lighter touch.
+    if (e.section !== 'bodywork' && !WHEELS.has(e.id) && !sec && !focusIds &&
+        state.body && !state.xray && !state.power && !state.heat) {
+      shade = closed;
+      if (e.id === 'front-discs' || e.id === 'rear-discs' || e.id === 'calipers') shade *= 0.35;
+    }
+
+    // Quantised so the dirty check is stable and setView is not called needlessly.
+    const qFade = Math.round(fade * 50) / 50, qXray = Math.round(xray * 50) / 50;
+    const qHeat = Math.round(heat * 50) / 50, qHi = Math.round(hi * 50) / 50;
+    const qShade = Math.round(shade * 50) / 50;
+
+    vt.fade = fade; vt.xray = xray; vt.heat = heat; vt.hi = hi; vt.shade = shade;
     const prev = lastView.get(e.id);
-    if (!prev || prev[0] !== fade || prev[1] !== xray || prev[2] !== heat || prev[3] !== hi) {
-      if (!prev) lastView.set(e.id, [fade, xray, heat, hi]);
-      else { prev[0] = fade; prev[1] = xray; prev[2] = heat; prev[3] = hi; }
+    if (!prev || Math.abs(prev[0] - qFade) > 0.004 || Math.abs(prev[1] - qXray) > 0.004 ||
+        Math.abs(prev[2] - qHeat) > 0.004 || Math.abs(prev[3] - qHi) > 0.004 ||
+        Math.abs(prev[4] - qShade) > 0.004) {
+      if (!prev) lastView.set(e.id, [qFade, qXray, qHeat, qHi, qShade]);
+      else { prev[0] = qFade; prev[1] = qXray; prev[2] = qHeat; prev[3] = qHi; prev[4] = qShade; }
       assembly.setView(e.id, vt);
     }
   }
@@ -238,30 +265,34 @@ function applyHeat() {
 function updateLabelView(S) {
   labelView.on = state.labels;
   labelView.selected = state.part;
-  labelView.filter = sectionSet;
+  // In the power and heat views, only the subject's own labels are drawn;
+  // otherwise the non-subject labels pile up and become unreadable.
+  labelView.filter = !state.section && state.power ? powerIds
+    : (!state.section && state.heat ? HEAT_SET : sectionSet);
   labelView.showInner = !!state.section || !state.body || state.xray || state.power || state.heat;
   labelView.dims = dimsE;
   labelView.mode = viewW - insets.left - insets.right > 640 ? 'names' : 'numbers';
   let n = 0;
   if (state.section === 'braking' || state.section === 'chassis') {
     for (let i = 0; i < 4 && i < marks.loadPoints.length; i++) {
-      const t = tags[n++];
+      const t = tagPool[n++];
       t.pos.copy(marks.loadPoints[i]);
       t.text = (num(S.loads[i]) / 1000).toFixed(1) + ' kN';
       t.tone = 'blue';
     }
-    const t = tags[n++];
+    const t = tagPool[n++];
     t.pos.copy(marks.loadPoints[4]);
     t.text = (num(S.accel) / 9.81).toFixed(2) + ' g';
     t.tone = 'red';
   }
   if (state.section === 'steering' && isFinite(S.turnRadius)) {
-    const t = tags[n++];
+    const t = tagPool[n++];
     t.pos.copy(marks.turnPoint);
     t.text = 'R ' + Math.abs(S.turnRadius).toFixed(1) + ' m';
     t.tone = 'blue';
   }
   tags.length = n;
+  for (let i = 0; i < n; i++) tags[i] = tagPool[i];
 }
 
 /* ---------------------------------------------------------------- actions */
@@ -285,7 +316,7 @@ function setSection(id) {
     isoTarget = 1;
     restControls(sim.C);
     glideP(1, 0.8);
-    assembly.bounds(sec.parts, secBox);
+    assembly.bounds(sec.frame || sec.parts, secBox);
     stage.glideTo(secBox, sec.view.az, sec.view.el, 1.2, 1.1);
   } else {
     state.demo = false; isoTarget = 0; pGlide = null;
@@ -506,11 +537,44 @@ function bindPicking() {
 
 /* ------------------------------------------------------------------- boot */
 
+// Scale the camera distance by the ratio of the drawing's fit this frame to
+// last frame's, and translate with the centre. Runs after the pose, so the
+// opening/closing car stays framed while the user keeps their own view.
+function followOpening() {
+  if (state.film) return;
+  const key = state.section || 'car';
+  const sec = state.section ? SECTION_BY_ID.get(state.section) : null;
+  const ids = sec ? (sec.frame || sec.parts) : ALL_IDS;
+  assembly.bounds(ids, followBox);
+  followBox.getCenter(boxCentre);
+  const opening = smooth(0, 1, Math.max(1 - state.p, spreadE));
+  const f = stage.fitDistance(followBox, 38, 13, 1) * lerp(1, state.section ? 0.9 : 0.74, opening);
+
+  if (prevKey !== key || !(prevFit > 0)) {
+    // New subject (or first frame): nothing to compare against, just record.
+    prevKey = key;
+    prevFit = f;
+    prevCentre.copy(boxCentre);
+    return;
+  }
+
+  const ratio = f / prevFit;
+  const dx = boxCentre.x - prevCentre.x;
+  const dy = boxCentre.y - prevCentre.y;
+  const dz = boxCentre.z - prevCentre.z;
+  const moved = dx * dx + dy * dy + dz * dz > 1e-12;
+
+  if (Math.abs(ratio - 1) > 1e-5 || moved) stage.follow(ratio, dx, dy, dz);
+
+  prevFit = f;
+  prevCentre.copy(boxCentre);
+}
+
 function startView(immediate) {
   assembly.bounds(ALL_IDS, carBox);
   carBox.getCenter(startTarget);
   const az = 38, el = 13;
-  const dist = stage.fitDistance(carBox, az, el, 1.14);
+  const dist = stage.fitDistance(carBox, az, el, 1.24);
   if (immediate || REDUCED) stage.place({ target: startTarget, az, el, dist });
   else {
     stage.place({ target: startTarget, az: 18, el: 27, dist: dist * 1.32 });
@@ -564,6 +628,7 @@ async function boot() {
   ui.setLoading(0.88, 'Assembling the car');
   assembly = createAssembly({ root: stage.root, sprungRoot: stage.sprungRoot, parts, heatAt });
   m4.assembly = assembly;
+  assembly.measure(sim.S);
   powerflow = createPowerFlow(assembly);
   powerIds = new Set(Object.keys(powerflow.parts));
   marks = createMarks({ scene: stage.scene, assembly });
@@ -676,6 +741,7 @@ function step(dt, draw) {
 
   // 4. pose, views, heat
   assembly.setPose(state.p, spreadE, isoE);
+  followOpening();
   fitSounds(S);
   applyViews();
   heatAcc += dt;
@@ -694,7 +760,8 @@ function step(dt, draw) {
   marksView.loads = state.section === 'braking' || state.section === 'chassis' ? 1 : 0;
   marksView.steering = state.section === 'steering' ? 1 : 0;
   marks.update(dt, S, marksView);
-  const dimsTarget = state.film ? state.dims : (state.labels && state.p > 0.995 && !state.section && !state.part && airK < 0.05 ? 1 : 0);
+  const dimsTarget = state.film ? state.dims
+    : (state.labels && state.p > 0.995 && !state.section && !state.part && airK < 0.05 && !state.power && !state.heat && !state.xray ? 1 : 0);
   dimsE = lerp(dimsE, dimsTarget, 1 - Math.exp(-dt / 0.13));
 
   // 6. visual state of every part, then the camera

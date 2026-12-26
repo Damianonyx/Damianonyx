@@ -77,13 +77,13 @@ export const CATALOG = [
   },
   {
     id: 'intake', no: 10, name: 'Intake and charge cooler', section: 'engine', also: [], stage: 2,
-    sprung: true, inner: true, moves: [{ v: [0.1, 0, -0.36], w: [0.6, 0.9] }, G],
+    sprung: true, inner: true, moves: [{ v: [0.86, 0, 0], w: [0.72, 1] }, G],
     facts: [['Cooling', 'Indirect charge-air'], ['Side', 'Intake, opposite the turbos'], ['Air path', 'Filter, compressor, cooler, throttle']],
     text: "Filtered, compressed air is cooled in the plenum's charge cooler, because cool air is denser and lowers the risk of knock."
   },
   {
     id: 'accessories', no: 11, name: 'Belt drive', section: 'engine', also: [], stage: 2,
-    sprung: true, inner: true, moves: [{ v: [0.34, 0, 0], w: [0.75, 1] }, G],
+    sprung: true, inner: true, moves: [{ v: [0.34, 0, 0], w: [0.5, 0.74] }, G],
     facts: [['Drive', 'Belt from the crank'], ['Role', 'Powers engine accessories'], ['Position', 'Front of the engine']],
     text: 'A belt turned by the crank drives the alternator and air-conditioning compressor at the front of the engine; the coolant pump is electric.'
   },
@@ -155,7 +155,7 @@ export const CATALOG = [
   },
   {
     id: 'front-struts', no: 23, name: 'Front spring struts', section: 'suspension', also: ['steering'], stage: 6,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 0.7], w: [0.55, 0.8] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.62], w: [0.55, 0.8] }],
     facts: [['Type', 'Spring and damper in one'], ['Top mount', 'At the strut tower'], ['Role', 'Locates the wheel from above']],
     text: 'Each strut is a coil spring and damper in one body, locating the wheel from above and smoothing bumps.'
   },
@@ -167,7 +167,7 @@ export const CATALOG = [
   },
   {
     id: 'rear-links', no: 25, name: 'Rear five-link axle', section: 'suspension', also: [], stage: 6,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 0.85], w: [0.75, 1] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.7], w: [0.75, 1] }],
     facts: [['Links', '5 per side'], ['Role', 'Locates the wheel in all directions'], ['Camber', 'Changes with load']],
     text: 'Five separate links per side locate each rear wheel, controlling camber and toe as it moves.'
   },
@@ -179,25 +179,25 @@ export const CATALOG = [
   },
   {
     id: 'cooling', no: 27, name: 'Cooling pack', section: 'engine', also: [], stage: 7,
-    sprung: true, inner: true, moves: [{ v: [0, 0.66, 0], w: [0.3, 0.6] }],
+    sprung: true, inner: true, moves: [{ v: [0.0, 0.66, 0], w: [0.3, 0.6] }],
     facts: [['Role', 'Cools engine and charge air'], ['Parts', 'Radiator, intercooler, fans'], ['Position', 'Behind the front bumper']],
     text: 'The cooling pack sits behind the front bumper, with radiators for coolant, the charge-air circuit and oil, and an electric fan that helps at low speed.'
   },
   {
     id: 'front-discs', no: 28, name: 'Front brake discs', section: 'braking', also: [], stage: 7,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 1.05], w: [0.5, 0.8] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.92], w: [0.5, 0.8] }],
     facts: [['Diameter', '380 mm'], ['Caliper', 'Six-piston fixed'], ['Role', 'Slows the front wheels']],
     text: "The front discs are squeezed by fixed six-piston calipers, turning the car's speed into heat at the friction faces."
   },
   {
     id: 'rear-discs', no: 29, name: 'Rear brake discs', section: 'braking', also: [], stage: 7,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 1.05], w: [0.5, 0.8] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.92], w: [0.5, 0.8] }],
     facts: [['Diameter', '370 mm'], ['Caliper', 'Floating'], ['Role', 'Slows the rear wheels']],
     text: 'Rear discs work with floating calipers, which slide slightly so both pads bear on the disc as it wears.'
   },
   {
     id: 'calipers', no: 30, name: 'Brake calipers', section: 'braking', also: [], stage: 7,
-    sprung: false, inner: true, moves: [{ v: [0, 0, 1.05], w: [0.55, 0.85] }, { v: [-0.17, 0, 0], vRear: [0.17, 0, 0], w: [0.8, 1] }],
+    sprung: false, inner: true, moves: [{ v: [0, 0, 0.92], w: [0.55, 0.85] }, { v: [-0.17, 0, 0], vRear: [0.17, 0, 0], w: [0.8, 1] }],
     facts: [['Front', 'Six-piston fixed'], ['Rear', 'Floating'], ['Action', 'Clamps pads onto the disc']],
     text: 'Calipers clamp pads against the spinning discs; hydraulic pressure does the clamping, and the reaction slows the car.'
   },
@@ -209,25 +209,25 @@ export const CATALOG = [
   },
   {
     id: 'dashboard', no: 32, name: 'Dashboard and displays', section: 'interior', also: [], stage: 8,
-    sprung: true, inner: true, moves: [{ v: [0.1, 0.9, 0], w: [0.15, 0.5] }],
+    sprung: true, inner: true, moves: [{ v: [-0.04, 0.9, 0], w: [0.15, 0.5] }],
     facts: [['Displays', 'Driver instrument cluster'], ['Also', 'Central touch screen'], ['Role', 'Shows speed, rpm and settings']],
     text: "One curved glass panel holds the driver's instruments and the central screen, showing speed, engine speed and the car's settings."
   },
   {
     id: 'rear-bench', no: 33, name: 'Rear seats', section: 'interior', also: [], stage: 8,
-    sprung: true, inner: true, moves: [{ v: [-0.05, 0.8, 0], w: [0.3, 0.6] }],
+    sprung: true, inner: true, moves: [{ v: [-0.3, 0.8, 0], w: [0.3, 0.6] }],
     facts: [['Role', 'Carries rear passengers'], ['Restraint', 'Three-point belts'], ['Fold-down', 'Backrest folds for luggage']],
     text: 'The rear bench carries passengers and folds to extend the boot, with belts and head restraints for each place.'
   },
   {
     id: 'steering-wheel', no: 34, name: 'Steering wheel and column', section: 'interior', also: ['steering'], stage: 8,
-    sprung: true, inner: true, moves: [{ v: [-0.22, 1.02, 0], w: [0.45, 0.75] }],
+    sprung: true, inner: true, moves: [{ v: [-0.12, 1.02, 0], w: [0.45, 0.7] }],
     facts: [['Role', 'Steers the car'], ['Controls', 'Audio, cruise, driving modes'], ['Column', 'Collapsible for safety']],
     text: 'The wheel turns the steering column and rack to aim the front wheels, and carries controls for sound and speed.'
   },
   {
     id: 'seats', no: 35, name: 'M sport seats', section: 'interior', also: [], stage: 8,
-    sprung: true, inner: true, moves: [{ v: [0, 0.84, 0], w: [0.6, 1] }],
+    sprung: true, inner: true, moves: [{ v: [-0.16, 0.84, 0], w: [0.68, 1] }],
     facts: [['Role', 'Holds driver and passenger'], ['Bolsters', 'Support in corners'], ['Adjust', 'Electric, with memory']],
     text: 'The sport seats hold driver and passenger firmly in place, with side bolsters that support the body in corners.'
   },
@@ -239,7 +239,7 @@ export const CATALOG = [
   },
   {
     id: 'body-sides', no: 37, name: 'Body sides', section: 'bodywork', also: [], stage: 9,
-    sprung: true, inner: false, moves: [{ v: [0, 0, 0.86], w: [0.25, 0.55] }],
+    sprung: true, inner: false, moves: [{ v: [0, 0, 1.2], w: [0.25, 0.55] }],
     facts: [['Role', 'Forms the outer side panels'], ['Includes', 'Door apertures'], ['Material', 'Steel and aluminium']],
     text: "The side panels form the car's outer skin, set the door openings and carry the creases that shape its sides."
   },
@@ -263,19 +263,19 @@ export const CATALOG = [
   },
   {
     id: 'sills', no: 41, name: 'Side sills', section: 'bodywork', also: [], stage: 10,
-    sprung: true, inner: false, moves: [{ v: [0, -0.14, 0.8], w: [0, 0.25] }],
+    sprung: true, inner: false, moves: [{ v: [0, -0.14, 1.15], w: [0, 0.25] }],
     facts: [['Role', 'Stiffens the floor edges'], ['Position', 'Between the wheels'], ['Also', 'Carries side impact load']],
     text: 'The sills run along the lower doors, stiffening the shell and carrying side-impact loads into the floor structure.'
   },
   {
     id: 'doors', no: 42, name: 'Doors', section: 'bodywork', also: [], stage: 10,
-    sprung: true, inner: false, moves: [{ v: [0, 0, 1.28], w: [0.1, 0.4] }],
+    sprung: true, inner: false, moves: [{ v: [0, 0, 1.62], w: [0.1, 0.4] }],
     facts: [['Hinges', 'Front-hinged'], ['Contents', 'Window, mirror, trim'], ['Lock', 'Central, with latch']],
     text: 'Each door opens to let people in, carries its window and mirror, and locks into the shell to keep the cabin sealed.'
   },
   {
     id: 'front-wings', no: 43, name: 'Front wings', section: 'bodywork', also: [], stage: 10,
-    sprung: true, inner: false, moves: [{ v: [0.06, 0, 0.9], w: [0.3, 0.6] }],
+    sprung: true, inner: false, moves: [{ v: [0.06, 0, 1.24], w: [0.3, 0.6] }],
     facts: [['Role', 'Covers the front wheels'], ['Aperture', 'Wheel arch'], ['Also', 'Carries the headlight edge']],
     text: 'The front wings wrap the front wheels and carry the arches that let them turn, while shaping the air along the sides.'
   },
@@ -323,13 +323,13 @@ export const CATALOG = [
   },
   {
     id: 'front-wheels', no: 51, name: 'Front wheels', section: 'suspension', also: ['steering', 'braking'], stage: 12,
-    sprung: false, inner: false, moves: [{ v: [0, 0, 1.66], w: [0, 0.65] }],
+    sprung: false, inner: false, moves: [{ v: [0, 0, 2.05], w: [0, 0.65] }],
     facts: [['Tyres', '275/35 R19'], ['Track', '1,617 mm'], ['Rim', '19-inch']],
     text: 'The front wheels steer the car and do most of the braking, on 19-inch rims with low-profile tyres.'
   },
   {
     id: 'rear-wheels', no: 52, name: 'Rear wheels', section: 'suspension', also: ['braking', 'transmission'], stage: 12,
-    sprung: false, inner: false, moves: [{ v: [0, 0, 1.66], w: [0.25, 0.9] }],
+    sprung: false, inner: false, moves: [{ v: [0, 0, 2.05], w: [0.25, 0.9] }],
     facts: [['Tyres', '285/30 R20'], ['Rim', '20-inch'], ['Drive', 'Rear wheels receive the drive']],
     text: "The rear wheels put the engine's drive down to the road, on 20-inch rims with wider tyres than the front."
   }
@@ -352,6 +352,7 @@ export const SECTIONS = [
     points: ['2,993 cm³ inline six', '375 kW (510 PS) at 6,250 rpm', '650 Nm from 2,750 rpm'],
     parts: ['crankshaft', 'engine-block', 'pistons', 'sump', 'cylinder-head', 'valvetrain', 'cam-cover', 'turbochargers', 'intake', 'accessories', 'exhaust', 'cooling'],
     xray: ['engine-block', 'cylinder-head', 'cam-cover'], ghost: false, view: { az: 48, el: 22 }, demo: 'engine',
+    frame: ['engine-block', 'cylinder-head', 'cam-cover', 'turbochargers', 'sump', 'intake', 'accessories'],
     demoText: 'Engine speed sweeps from 900 to 6,500 rpm.'
   },
   {
@@ -360,6 +361,7 @@ export const SECTIONS = [
     points: ['Eight forward gears', 'Ratios 5.000 to 0.640', 'Final drive 3.154:1'],
     parts: ['torque-converter', 'gear-train', 'gearbox-casing', 'mechatronics', 'differential', 'half-shafts', 'propshaft', 'rear-wheels'],
     xray: ['gearbox-casing'], ghost: true, view: { az: 125, el: 20 }, demo: 'gears',
+    frame: ['torque-converter', 'gear-train', 'gearbox-casing', 'differential', 'propshaft', 'half-shafts', 'rear-wheels'],
     demoText: 'All eight forward gears are selected in turn.'
   },
   {
@@ -384,6 +386,7 @@ export const SECTIONS = [
     points: ['Ratio about 14.6:1', 'Rack and pinion', 'Tie rods steer the front wheels'],
     parts: ['steering-rack', 'front-links', 'front-struts', 'steering-wheel', 'front-wheels'],
     xray: ['front-wheels'], ghost: false, view: { az: 20, el: 34 }, demo: 'steer',
+    frame: ['steering-rack', 'steering-wheel', 'front-wheels', 'front-struts'],
     demoText: 'The wheel turns lock to lock, steering the front wheels.'
   },
   {

@@ -47,10 +47,10 @@ export function buildSteering() {
   const R = 0.027, CX = 1.575, CY = 0.200;
 
   // --- housing tube, ribs, mounts
-  cast.push(at(cyl(R, 0.060, { axis: 'z', segs: seg(40) }), { z: -0.270 }));   // z -0.30..-0.24
-  cast.push(at(cyl(R, 0.460, { axis: 'z', segs: seg(40) }), { z: 0.070 }));    // z -0.16.. 0.30
+  cast.push(at(cyl(R, 0.060, { axis: 'z', segs: seg(40) }), { x: CX, y: CY, z: -0.270 }));   // z -0.30..-0.24
+  cast.push(at(cyl(R, 0.460, { axis: 'z', segs: seg(40) }), { x: CX, y: CY, z: 0.070 }));    // z -0.16.. 0.30
   for (const z of [-0.28, -0.12, -0.06, 0.0, 0.06, 0.12, 0.18, 0.24]) {
-    cast.push(at(ring(R - 0.001, R + 0.004, 0.006, { axis: 'z', segs: seg(40) }), { z }));
+    cast.push(at(ring(R - 0.001, R + 0.004, 0.006, { axis: 'z', segs: seg(40) }), { x: CX, y: CY, z }));
   }
   for (const s of [-1, 1]) {
     cast.push(at(box(0.05, 0.05, 0.025, 0.006), { x: CX, y: 0.165, z: s * 0.22 }));
@@ -70,8 +70,8 @@ export function buildSteering() {
   const baySide = [[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]];
   cast.push(at(plate(baySide, 0.004, { axis: 'z' }), { z: bz0 }));
   cast.push(at(plate(baySide, 0.004, { axis: 'z' }), { z: bz1 }));
-  cast.push(at(ring(R - 0.001, 0.034, 0.008, { axis: 'z', segs: seg(40) }), { z: bz0 }));
-  cast.push(at(ring(R - 0.001, 0.034, 0.008, { axis: 'z', segs: seg(40) }), { z: bz1 }));
+  cast.push(at(ring(R - 0.001, 0.034, 0.008, { axis: 'z', segs: seg(40) }), { x: CX, y: CY, z: bz0 }));
+  cast.push(at(ring(R - 0.001, 0.034, 0.008, { axis: 'z', segs: seg(40) }), { x: CX, y: CY, z: bz1 }));
   body.add(mesh(at(plate(bayHole, 0.001, { axis: 'x' }), { x: bx1 }), M.glassClear, 'rack-window'));
 
   // --- pinion, input shaft, U-joint, intermediate shaft

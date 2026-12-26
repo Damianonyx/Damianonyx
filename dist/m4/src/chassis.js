@@ -161,10 +161,10 @@ function buildFloor() {
     at(outer, { z: side * 0.82 });
     put('ecoat', outer);
     const jp = box(0.12, 0.08, 0.03, 0.006);
-    at(jp, { x: 0.3, y: 0.25, z: side * 0.845 });
+    at(jp, { x: 0.3, y: 0.25, z: side * 0.790 });
     put('ecoatDark', jp);
     const b = bolt(0.012, 0.016, { washer: true });
-    at(b, { x: 0.3, y: 0.25, z: side * 0.845, rx: side * Math.PI / 2 });
+    at(b, { x: 0.3, y: 0.25, z: side * 0.790, rx: side * Math.PI / 2 });
     put('zinc', b);
   }
 
@@ -226,9 +226,9 @@ function buildFloor() {
   put('ecoat', sw4);
 
   /* rear panel and rear seat-back frame */
-  const rearPanelOutline = [[-0.70, 0.46], [0.70, 0.46], [0.70, 0.72], [-0.70, 0.72]];
+  const rearPanelOutline = [[-0.60, 0.46], [0.60, 0.46], [0.60, 0.72], [-0.60, 0.72]];
   const rearPanel = plate(rearPanelOutline, 0.03, { axis: 'x' });
-  at(rearPanel, { x: -2.33 });
+  at(rearPanel, { x: -2.28 });
   put('ecoat', rearPanel);
   for (const side of [1, -1]) {
     const frame = box(0.06, 0.37, 0.06, 0.008);
@@ -329,9 +329,14 @@ function buildFloor() {
     }
   }
   {
-    const beam = box(0.06, 0.08, 1.30, 0.01);
-    at(beam, { x: -2.38, y: 0.52, z: 0 });
-    put('machinedAlu', beam);
+    const pts = [];
+    const n = seg(16, 8);
+    for (let i = 0; i <= n; i++) {
+      const z = -0.56 + 1.12 * i / n;
+      const x = -2.33 - 0.03 * (1 - (z / 0.56) ** 2);
+      pts.push(new THREE.Vector3(x, 0.52, z));
+    }
+    put('machinedAlu', tube(pts, 0.035, { segs: seg(24, 12), radial: seg(10, 6) }));
   }
 
   /* M strut braces and bulkhead-top transverse brace */

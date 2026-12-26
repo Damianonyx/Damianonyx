@@ -253,7 +253,7 @@ h2 {
   z-index: 2;
   min-height: 0;
   pointer-events: auto;
-  padding: 14px 16px;
+  padding: 12px 16px 14px;
   border-left: 1px solid var(--hair);
   background: rgba(251, 251, 248, .9);
   overflow: auto;
@@ -383,14 +383,14 @@ h2 {
 #si-close:hover { color: var(--red); }
 
 /* ---------- Controls ---------- */
-#controls { margin-bottom: 12px; }
+#controls { margin-bottom: 8px; }
 .ctl {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   column-gap: 8px;
-  row-gap: 2px;
-  margin-bottom: 9px;
+  row-gap: 0;
+  margin-bottom: 3px;
   min-width: 0;
 }
 .ctl label { font-size: 13px; line-height: 1.2; }
@@ -408,7 +408,7 @@ input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 24px;
+  height: 22px;
   margin: 0;
   padding: 0;
   background: transparent;
@@ -509,7 +509,7 @@ input[type="range"][data-center]::-moz-range-track {
   margin-top: 4px;
 }
 #gears button {
-  height: 26px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-left: 1px solid var(--ink);
@@ -532,7 +532,7 @@ input[type="range"][data-center]::-moz-range-track {
 }
 
 /* ---------- Readings ---------- */
-#readings { margin-top: 10px; }
+#readings { margin-top: 6px; }
 #readings dl {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -540,7 +540,7 @@ input[type="range"][data-center]::-moz-range-track {
 }
 .read {
   min-width: 0;
-  padding: 5px 6px 6px;
+  padding: 4px 6px 5px;
   border-bottom: 1px solid var(--hair);
 }
 .read:nth-child(odd) { border-right: 1px solid var(--hair); }
@@ -550,7 +550,7 @@ input[type="range"][data-center]::-moz-range-track {
   align-items: baseline;
   gap: 4px;
   margin: 0;
-  font: 500 24px/1.1 var(--mono);
+  font: 500 22px/1.1 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -573,13 +573,50 @@ input[type="range"][data-center]::-moz-range-track {
   transform: scaleX(var(--k, 0));
   transform-origin: left;
 }
-#curve { display: block; width: 100%; height: auto; margin-top: 8px; }
+#curve {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 92px;
+  margin-top: 6px;
+}
+/* A legend takes the panel space the curve would use. */
+.right:has(#legend:not([hidden])) #curve { display: none; }
 
 /* Legend */
 #legend { margin-top: 10px; font-size: 11.5px; }
 #legend-body { display: flex; flex-direction: column; gap: 4px; }
 #legend-body > * { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #legend-body i { width: 14px; height: 3px; flex: none; display: inline-block; }
+/* Heat legend: full-width 9 px gradient with the temperature marks spread under it. */
+#legend-body > .heat-bar {
+  display: block;
+  width: 100%;
+  height: 9px;
+  background: var(--hair);
+}
+#legend-body > .heat-bar > i {
+  display: block;
+  width: 100%;
+  height: 9px;
+}
+#legend-body > .heat-marks {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 12px;
+  margin-top: 3px;
+}
+#legend-body > .heat-marks > span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font: 10px/1 var(--mono);
+  color: var(--soft);
+  white-space: nowrap;
+}
+#legend-body > .heat-marks > span:first-child { transform: translateX(0); }
+#legend-body > .heat-marks > span:last-child { transform: translateX(-100%); }
 
 /* ---------- Footer ---------- */
 .bottom {
@@ -667,20 +704,27 @@ input[type="range"][data-center]::-moz-range-track {
 #tl-ticks button {
   position: absolute;
   top: 0;
-  height: 100%;
+  height: auto;
   width: 7.6em;
   max-width: 7.6em;
   transform: translateX(-50%);
   border: 0;
   background: none;
-  padding: calc(50% + 7px) 0 0;
+  padding: 27px 0 0;
   margin: 0;
   cursor: ew-resize;
   font: 10.5px/1.15 var(--mono);
   color: var(--ink);
   text-align: center;
-  overflow: visible;
+  overflow: hidden;
   white-space: normal;
+}
+#tl-ticks .tick-line { display: none; }
+#tl-ticks .tick-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 #tl-ticks button::before {
   content: "";
@@ -690,9 +734,20 @@ input[type="range"][data-center]::-moz-range-track {
   background: var(--ink);
   transform: translate(-50%, -50%);
 }
-#tl-ticks button:first-child { transform: translateX(0); text-align: left; }
+#tl-ticks button:not(:first-child):not(:last-child) { max-width: 7em; }
+#tl-ticks button:first-child {
+  transform: translateX(0);
+  text-align: left;
+  width: 4.4em;
+  max-width: 4.4em;
+}
 #tl-ticks button:first-child::before { left: 0; }
-#tl-ticks button:last-child { transform: translateX(-100%); text-align: right; }
+#tl-ticks button:last-child {
+  transform: translateX(-100%);
+  text-align: right;
+  width: 4.4em;
+  max-width: 4.4em;
+}
 #tl-ticks button:last-child::before { left: 100%; }
 @media (max-width: 1249px) {
   #tl-ticks button:nth-child(even) { color: transparent; }
@@ -958,7 +1013,7 @@ svg .dim, svg .tag {
   pointer-events: none;
 }
 #leaders path { fill: none; }
-#leaders .l-normal { stroke: var(--ink); stroke-width: .8; opacity: .7; }
+#leaders .l-normal { stroke: var(--ink); stroke-width: .7; opacity: .38; }
 #leaders .l-hot { stroke: var(--red); stroke-width: 1.4; opacity: 1; }
 #leaders .l-dots { stroke-dasharray: 2 3; }
 
@@ -1065,6 +1120,7 @@ body[data-film="1"] #titleblock {
 }
 
 /* ---------- Zone strips hidden below 900 px ---------- */
+.tabs { display: none; }
 @media (max-width: 899px) {
   .sheet {
     grid-template-columns: minmax(0, 1fr);

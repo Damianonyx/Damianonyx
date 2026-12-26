@@ -277,7 +277,7 @@ export function bonnetPoint(x, z, target) {
   const q = clamp(az / ez, 0, 1);
   const yc = YcBfun(x);
   const zr = lerp(0.27, 0.43, clamp((2.15 - x) / 1.35, 0, 1));
-  const dome = 0.011 * smooth(zr + 0.028, zr - 0.004, az) * smooth(2.17, 1.95, x);
+  const dome = 0.011 * smooth(zr + 0.060, zr - 0.030, az) * smooth(2.17, 1.95, x);
   const y = e.y + (yc - e.y) * (1 - Math.pow(q, 2.4)) + dome;
   const t = target || new THREE.Vector3();
   t.set(x, y, z);

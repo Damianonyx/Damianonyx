@@ -43,8 +43,11 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 
 	const fxOpts = {};
 	const fxOptsOwn = {};
-	const _boundsBox = new THREE.Box3();
 	const _heatV = new THREE.Vector3();
+	const _mInv = new THREE.Matrix4();
+	const _mRel = new THREE.Matrix4();
+	const _mInst = new THREE.Matrix4();
+	const _bx = new THREE.Box3();
 
 	function isHeatEligible( entry ) {
 		if ( entry.section === 'engine' ) return true;
@@ -69,16 +72,16 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 			state: {
 				fade: 0, xray: 0, heat: 0, power: 0,
 				powerColor: new THREE.Color( '#ff7a1a' ), hi: 0,
-				heatLevel: 0, glow: 0,
+				heatLevel: 0, glow: 0, shade: 0,
 			},
 			target: {
 				fade: 0, xray: 0, heat: 0, power: 0,
 				powerColor: new THREE.Color( '#ff7a1a' ), hi: 0,
-				heatLevel: 0, glow: 0,
+				heatLevel: 0, glow: 0, shade: 0,
 			},
 			applied: {
 				fade: - 1, xray: - 1, heat: - 1, power: - 1, hi: - 1,
-				heatLevel: - 1, glow: - 1, powerColor: new THREE.Color( 0, 0, 0 ),
+				heatLevel: - 1, glow: - 1, shade: - 1, powerColor: new THREE.Color( 0, 0, 0 ),
 			},
 			materials: [],   // cloned fx materials, one per source material
 			plain: [],       // { material, baseOpacity } for unpatched materials
@@ -195,10 +198,46 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 	function computeHome( part ) {
 		part.homeBox.makeEmpty();
 		for ( const piece of part.pieces ) {
-			piece.homeBox.setFromObject( piece.group, false );
+			measurePiece( part, piece );
 			part.homeBox.union( piece.homeBox );
 		}
 		part.homeBox.getCenter( part.homeCenter );
+	}
+
+	function rehome() {
+		root.updateMatrixWorld( true );
+		sprungRoot.updateMatrixWorld( true );
+		for ( let pi = 0; pi < partList.length; pi ++ ) computeHome( partList[ pi ] );
+	}
+
+	// Fitted-extent box of one piece from its visible meshes (InstancedMesh
+	// included).  piece.homeBox is always kept in car coordinates: the
+	// temporary pose used by measure() is compensated for here, so the
+	// result does not depend on where the piece group currently sits.
+	function measurePiece( part, piece ) {
+		const box = piece.homeBox;
+		box.makeEmpty();
+		piece.group.updateWorldMatrix( true, true );
+		const parent = piece.group.parent;
+		if ( parent ) _mInv.copy( parent.matrixWorld ).invert();
+		else _mInv.identity();
+		piece.group.traverse( ( obj ) => {
+			const geo = obj.geometry;
+			if ( ! obj.isMesh || ! obj.visible || ! geo || ! geo.attributes.position ) return;
+			if ( ! geo.boundingBox ) geo.computeBoundingBox();
+			_mRel.multiplyMatrices( _mInv, obj.matrixWorld );
+			const n = obj.isInstancedMesh ? obj.count : 1;
+			for ( let i = 0; i < n; i ++ ) {
+				_bx.copy( geo.boundingBox );
+				if ( obj.isInstancedMesh ) {
+					obj.getMatrixAt( i, _mInst );
+					_bx.applyMatrix4( _mInst );
+				}
+				box.union( _bx.applyMatrix4( _mRel ) );
+			}
+		} );
+		// the piece may be displaced while measuring: store the fitted extent
+		box.translate( _heatV.copy( piece.group.position ).negate() );
 	}
 
 	function bakeHeat( geo, matrixWorld, id ) {
@@ -237,6 +276,10 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 		p = clamp( p, 0, 1 );
 		d = clamp( d, 0, 1.2 );
 		iso = clamp( iso, 0, 1 );
+		// Dismantling order: outer parts (late stages) leave first, inner
+		// parts follow, and everything is fully open at d = 1.
+		const lag = 0.5 * ( 1 - iso );
+		const boost = ( d > 1 ) ? d : 1;
 		justFitted.length = 0;
 		justFreed.length = 0;
 		let moveSum = 0;
@@ -260,7 +303,15 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				let t = ( dw < 1e-6 ) ? ( ( s < w0 ) ? 0 : 1 ) : ( s - w0 ) / dw;
 				t = clamp( t, 0, 1 );
 				let e = 1 - EASE( t );
-				if ( e < d ) e = d;
+				// Staggered uniform opening: t0 delays the start, ed shapes
+				// the progress of the "explosion distance" for this move.
+				const order = ( 12 - k ) / 11;
+				const inner = 1 - w1;
+				const t0 = lag * clamp( order + 0.09 * ( inner - 0.5 ), 0, 1 );
+				let ed = clamp( ( d - t0 ) / ( 1 - lag ), 0, 1 );
+				ed = 0.5 * ed + 0.5 * ( ed * ed * ( 3 - 2 * ed ) );
+				if ( boost > 1 ) ed *= boost;
+				if ( e < ed ) e = ed;
 				if ( mv.group ) e *= isoScale;
 				part.moveE[ i ] = e;
 				if ( e > maxE ) maxE = e;
@@ -311,6 +362,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 		if ( opts.heat !== undefined ) tg.heat = opts.heat;
 		if ( opts.power !== undefined ) tg.power = opts.power;
 		if ( opts.hi !== undefined ) tg.hi = opts.hi;
+		if ( opts.shade !== undefined ) tg.shade = opts.shade;
 		if ( opts.powerColor !== undefined ) {
 			if ( opts.powerColor && opts.powerColor.isColor ) tg.powerColor.copy( opts.powerColor );
 			else tg.powerColor.set( opts.powerColor );
@@ -337,6 +389,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				st.fade = tg.fade; st.xray = tg.xray; st.heat = tg.heat;
 				st.power = tg.power; st.hi = tg.hi;
 				st.heatLevel = tg.heatLevel; st.glow = tg.glow;
+				st.shade = tg.shade;
 				st.powerColor.copy( tg.powerColor );
 			} else {
 				st.fade = lerp( st.fade, tg.fade, f );
@@ -346,6 +399,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				st.hi = lerp( st.hi, tg.hi, f );
 				st.heatLevel = lerp( st.heatLevel, tg.heatLevel, f );
 				st.glow = lerp( st.glow, tg.glow, f );
+				st.shade = lerp( st.shade, tg.shade, f );
 				st.powerColor.lerp( tg.powerColor, f );
 			}
 
@@ -357,6 +411,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 			if ( Math.abs( st.hi - ap.hi ) > 1e-4 ) dirty = true;
 			if ( Math.abs( st.heatLevel - ap.heatLevel ) > 0.004 ) dirty = true;
 			if ( Math.abs( st.glow - ap.glow ) > 0.004 ) dirty = true;
+			if ( Math.abs( st.shade - ap.shade ) > 0.004 ) dirty = true;
 			if ( Math.abs( st.powerColor.r - ap.powerColor.r ) > 1e-4 ||
 				Math.abs( st.powerColor.g - ap.powerColor.g ) > 1e-4 ||
 				Math.abs( st.powerColor.b - ap.powerColor.b ) > 1e-4 ) dirty = true;
@@ -370,6 +425,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				fxOpts.hi = st.hi;
 				fxOpts.heatLevel = st.heatLevel;
 				fxOpts.glow = st.glow;
+				fxOpts.shade = st.shade;
 				fxOptsOwn.fade = st.fade;
 				fxOptsOwn.xray = st.xray;
 				fxOptsOwn.heat = st.heat;
@@ -377,6 +433,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				fxOptsOwn.powerColor = st.powerColor;
 				fxOptsOwn.hi = st.hi;
 				fxOptsOwn.heatLevel = st.heatLevel;
+				fxOptsOwn.shade = st.shade;
 				for ( let mi = 0; mi < part.materials.length; mi ++ ) {
 					const mat = part.materials[ mi ];
 					setFx( mat, ( mat.userData && mat.userData.own ) ? fxOptsOwn : fxOpts );
@@ -393,6 +450,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 				ap.fade = st.fade; ap.xray = st.xray; ap.heat = st.heat;
 				ap.power = st.power; ap.hi = st.hi;
 				ap.heatLevel = st.heatLevel; ap.glow = st.glow;
+				ap.shade = st.shade;
 				ap.powerColor.copy( st.powerColor );
 			}
 
@@ -418,6 +476,21 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 	function snap() { update( 0, undefined ); }
 
 	/* ------------------------------------------------------------------ */
+	/* measurement                                                         */
+	/* ------------------------------------------------------------------ */
+
+	// Moving pieces sit at the origin until their first update, so the home
+	// boxes measured at registration can be wrong for them.  Pose every part
+	// once at the given simulation state, then re-measure the fitted extents.
+	function measure( S ) {
+		for ( let pi = 0; pi < partList.length; pi ++ ) {
+			const part = partList[ pi ];
+			if ( part.updateFn ) part.updateFn( S, 0 );
+		}
+		rehome();
+	}
+
+	/* ------------------------------------------------------------------ */
 	/* queries                                                             */
 	/* ------------------------------------------------------------------ */
 
@@ -428,8 +501,8 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 			if ( ! part ) continue;
 			for ( let j = 0; j < part.pieces.length; j ++ ) {
 				const piece = part.pieces[ j ];
-				_boundsBox.copy( piece.homeBox ).translate( piece.offset );
-				target.union( _boundsBox );
+				_bx.copy( piece.homeBox ).translate( piece.offset );
+				target.union( _bx );
 			}
 		}
 		return target;
@@ -470,6 +543,7 @@ export function createAssembly( { root, sprungRoot, parts, heatAt } ) {
 		setHeat,
 		update,
 		snap,
+		measure,
 		bounds,
 		anchorWorld,
 		pick,

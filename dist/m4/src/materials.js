@@ -379,6 +379,7 @@ uniform float uGlow;
 uniform float uPower;
 uniform vec3 uPowerColor;
 uniform float uHi;
+uniform float uShade;
 varying float vHeatFx;
 
 ${THERMAL_GLSL}
@@ -396,6 +397,8 @@ vec3 fxBlackbody( float t ) {
 // and before tone mapping.
 const FX_FRAG = `
 {
+	gl_FragColor.rgb *= 1.0 - 0.80 * uShade;
+
 	float fxLum = dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
 
 	gl_FragColor.rgb += fxBlackbody( vHeatFx * uGlow );
@@ -427,6 +430,7 @@ function makeFxUniforms() {
 		uPower: { value: 0 },
 		uPowerColor: { value: new THREE.Color( '#ff7a1a' ) },
 		uHi: { value: 0 },
+		uShade: { value: 0 },
 	};
 }
 
@@ -449,6 +453,7 @@ export function patch( mat ) {
 		shader.uniforms.uPower = fx.uPower;
 		shader.uniforms.uPowerColor = fx.uPowerColor;
 		shader.uniforms.uHi = fx.uHi;
+		shader.uniforms.uShade = fx.uShade;
 
 		shader.vertexShader = shader.vertexShader
 			.replace( '#include <common>', '#include <common>\n' + FX_VERT )
@@ -496,6 +501,8 @@ export function setFx( mat, o ) {
 		if ( o.powerColor && o.powerColor.isColor ) c.copy( o.powerColor );
 		else c.set( o.powerColor );
 	}
+	// Emissive lamps and glass must not be darkened.
+	if ( ! mat.userData.noShade && o.shade !== undefined ) fx.uShade.value = o.shade;
 
 	const base = mat.userData.base;
 	const fade = fx.uFade.value, xray = fx.uXray.value;
@@ -618,6 +625,8 @@ export const M = {
 	ledRed: new THREE.MeshStandardMaterial( {
 		color: 0xffffff, emissive: 0xff1a1a, emissiveIntensity: 1.6, roughness: 0.4,
 	} ),
+	// uShade is a lighting effect: these materials keep their own brightness.
+	// The flags are set below, once every material has been patched.
 
 	// cabin
 	leather: new THREE.MeshStandardMaterial( {
@@ -652,6 +661,11 @@ export const M = {
 };
 
 for ( const key of Object.keys( M ) ) patch( M[ key ] );
+
+// Materials that must ignore the interior shade channel (see setFx).
+for ( const key of [ 'glass', 'glassClear', 'lens', 'lensRed', 'ledWhite', 'ledRed' ] ) {
+	M[ key ].userData.noShade = true;
+}
 
 /* ------------------------------------------------------------------ */
 /* procedural photo studio                                              */

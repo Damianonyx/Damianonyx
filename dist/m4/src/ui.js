@@ -333,7 +333,7 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
       for (let i = 0; i <= 10; i++) {
         const t = i / 10;
         let c = '#8a877f';
-        try { c = heatPalette(t); } catch { c = '#8a877f'; }
+        try { c = heatPalette(t); if (c && typeof c.getStyle === 'function') c = c.getStyle(); } catch { c = '#8a877f'; }
         stops.push(`${c} ${(t * 100).toFixed(0)}%`);
       }
       grad.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
@@ -700,7 +700,10 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
     if (wheel < 0) wheel = num(S.wheels, 0);
     let frontT, rearT;
     const bt = S.brakeTemp;
-    if (bt && typeof bt === 'object') {
+    if (Array.isArray(bt)) {
+      frontT = Math.max(num(bt[0]), num(bt[1]));
+      rearT = Math.max(num(bt[2]), num(bt[3]));
+    } else if (bt && typeof bt === 'object') {
       frontT = num(bt.front ?? bt.hottest);
       rearT = num(bt.rear);
     } else {
@@ -710,8 +713,8 @@ export function createUI({ app, sections, stages, spec, torqueCurve, powerLegend
     return { rpm, torque, power, wheel, frontT, rearT };
   }
   function setBar(el, ratio) {
-    const pct = Math.max(0, Math.min(1, ratio)) * 100;
-    setStyle(el, 'width', pct.toFixed(1) + '%');
+    const k = Math.max(0, Math.min(1, ratio)).toFixed(3);
+    setStyleVar(el, '--k', k);
   }
   function renderText(live, v) {
     setText(rTorque, String(Math.round(v.torque)));

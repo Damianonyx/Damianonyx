@@ -307,7 +307,7 @@ function buildBonnet() {
   const group = new THREE.Group();
   group.name = 'bonnet';
 
-  const panel = skinPanel({ ...SURF.bonnet, outer: OUT.bonnet, flange: 0.02, maxEdge: 0.03 });
+  const panel = skinPanel({ ...SURF.bonnet, outer: OUT.bonnet, flange: 0.02, maxEdge: 0.022 });
   group.add(mesh(panel.front, M.paint, 'bonnet-outer'));
   group.add(mesh(panel.back, M.paintInner, 'bonnet-inner-face'));
 
@@ -333,10 +333,10 @@ function buildBonnet() {
   for (const b of [bb.b0 + 0.25 * w, bb.b0 + 0.75 * w]) {
     const fr = surfaceFrame(SURF.bonnet, bb.a0 + 0.05 * bb.w, b);
     const base = box(0.055, 0.014, 0.032, 0.003);
-    base.applyMatrix4(frameMatrix(fr, 0.004));
+    base.applyMatrix4(frameMatrix(fr, -0.034));
     hingeGeos.push(base);
     const pin = cyl(0.005, 0.036, { axis: 'y', segs: seg(16) });
-    pin.applyMatrix4(frameMatrix(fr, 0.007));
+    pin.applyMatrix4(frameMatrix(fr, -0.030));
     hingeGeos.push(pin);
   }
   group.add(mesh(mergeGeos(hingeGeos), M.darkSteel, 'bonnet-hinges'));
@@ -344,9 +344,9 @@ function buildBonnet() {
   // Latch at the front edge.
   const latchFr = surfaceFrame(SURF.bonnet, bb.a1 - 0.05 * bb.w, zMid);
   const latch = box(0.03, 0.008, 0.022, 0.002);
-  latch.applyMatrix4(frameMatrix(latchFr, 0.003));
+  latch.applyMatrix4(frameMatrix(latchFr, -0.020));
   const latchPin = cyl(0.004, 0.026, { axis: 'y', segs: seg(12) });
-  latchPin.applyMatrix4(frameMatrix(latchFr, 0.006));
+  latchPin.applyMatrix4(frameMatrix(latchFr, -0.017));
   group.add(mesh(mergeGeos([latch, latchPin]), M.darkSteel, 'bonnet-latch'));
 
   // Two washer nozzles near the cowl.
@@ -354,10 +354,10 @@ function buildBonnet() {
   for (const b of [bb.b0 + 0.38 * w, bb.b0 + 0.62 * w]) {
     const fr = surfaceFrame(SURF.bonnet, bb.a0 + 0.18 * bb.w, b);
     const base = cyl(0.007, 0.006, { axis: 'z', segs: seg(16) });
-    base.applyMatrix4(frameMatrix(fr, 0.003));
+    base.applyMatrix4(frameMatrix(fr, -0.003));
     nozGeos.push(base);
     const spout = cyl(0.0025, 0.018, { axis: 'y', segs: seg(8) });
-    const m = frameMatrix(fr, 0.010);
+    const m = frameMatrix(fr, 0.004);
     m.multiply(new THREE.Matrix4().makeRotationX(0.6));
     spout.applyMatrix4(m);
     nozGeos.push(spout);
@@ -426,7 +426,7 @@ function buildWings() {
   for (const f of [0.2, 0.4, 0.6, 0.8]) {
     const fr = surfaceFrame(SURF.side, wb.a0 + wb.w * f, wb.b1 - 0.015);
     const t = box(0.035, 0.012, 0.025, 0.002);
-    t.applyMatrix4(frameMatrix(fr, -0.012));
+    t.applyMatrix4(frameMatrix(fr, -0.020));
     tabGeos.push(t);
   }
   base.push({ geo: mergeGeos(tabGeos), mat: M.ecoatDark, name: 'wing-tabs' });

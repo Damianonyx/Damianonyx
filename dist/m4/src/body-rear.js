@@ -191,7 +191,29 @@ function centreParam(surf, x) {
   return (lo + hi) / 2;
 }
 
-// Parameter b for which surf.point(a, b).z == zTarget.
+// frontView/rearView take [[z,y],...] and return (u,v); accept both shapes.
+function viewUV(fn, z, y) {
+  const r = fn([[z, y]]);
+  if (r && typeof r.x === 'number' && typeof r.y === 'number') return [r.x, r.y];
+  const first = Array.isArray(r[0]) ? r[0] : r;
+  return first;
+}
+
+// Point-in-polygon test for a closed loop in a 2D parameter space.
+function pointInPoly(loop, x, y) {
+  let inside = false;
+  const n = loop.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = loop[i][0], yi = loop[i][1];
+    const xj = loop[j][0], yj = loop[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+// Parameter b for which surf.point(a, b).z == zTarget, on a SURF.top surface.
 function findBForZ(surf, a, zTarget) {
   const p = new THREE.Vector3();
   const f = (b) => { surf.point(a, b, p); return p.z - zTarget; };
@@ -212,12 +234,40 @@ function findBForZ(surf, a, zTarget) {
   return 0;
 }
 
-// frontView/rearView take [[z,y],...] and return (u,v); accept both shapes.
-function viewUV(fn, z, y) {
-  const r = fn([[z, y]]);
-  if (r && typeof r.x === 'number' && typeof r.y === 'number') return [r.x, r.y];
-  const first = Array.isArray(r[0]) ? r[0] : r;
-  return first;
+// Surface parameters (a, b) on a SURF.rear panel whose world point (z, y)
+// is closest to (zTarget, yTarget). Coarse 48x48 search over the parameter
+// box of the outline, then three 9x9 refinement passes (each over 1/8 of the
+// current range).
+function findParamsForZY(surf, outline, zTarget, yTarget) {
+  const bb = paramBounds(outline);
+  let bestA = bb.a0, bestB = bb.b0, bestD = Infinity;
+  const P = new THREE.Vector3();
+  const N = 48;
+  for (let i = 0; i < N; i++) {
+    const a = lerp(bb.a0, bb.a1, i / (N - 1));
+    for (let j = 0; j < N; j++) {
+      const b = lerp(bb.b0, bb.b1, j / (N - 1));
+      surf.point(a, b, P);
+      const d = (P.z - zTarget) * (P.z - zTarget) + (P.y - yTarget) * (P.y - yTarget);
+      if (d < bestD) { bestD = d; bestA = a; bestB = b; }
+    }
+  }
+  let spanA = (bb.a1 - bb.a0) / N, spanB = (bb.b1 - bb.b0) / N;
+  for (let pass = 0; pass < 3; pass++) {
+    spanA *= 0.25; spanB *= 0.25;
+    const a0 = bestA - spanA, a1 = bestA + spanA;
+    const b0 = bestB - spanB, b1 = bestB + spanB;
+    for (let i = 0; i < 9; i++) {
+      const a = lerp(a0, a1, i / 8);
+      for (let j = 0; j < 9; j++) {
+        const b = lerp(b0, b1, j / 8);
+        surf.point(a, b, P);
+        const d = (P.z - zTarget) * (P.z - zTarget) + (P.y - yTarget) * (P.y - yTarget);
+        if (d < bestD) { bestD = d; bestA = a; bestB = b; }
+      }
+    }
+  }
+  return [bestA, bestB];
 }
 
 // z-range (or b-range) of a param loop at a given a.
@@ -235,24 +285,145 @@ function loopSpanAtA(loop, a) {
   return [Math.min(...bs), Math.max(...bs)];
 }
 
-// The rear (min-x) edge of a deck loop, resampled and limited to |z| < zLim.
-function rearEdgeCurve(loop, zLim = 0.62) {
-  const pts = [];
+// Minimum x of a deck loop on 49 z stations, lightly smoothed with a 1-2-1
+// kernel so the spoiler follows the painted edge without inheriting facets.
+function rearEdgeCurveSmooth(loop, count = 49, halfWidth = 0.60) {
   const n = loop.length;
+  const xs = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const z = -halfWidth + 2 * halfWidth * i / (count - 1);
+    let xMin = Infinity;
+    for (let k = 0; k < n; k++) {
+      const a = loop[k], b = loop[(k + 1) % n];
+      const dz = b[1] - a[1];
+      if ((a[1] - z) * (b[1] - z) > 0 || Math.abs(dz) < 1e-9) continue;
+      const t = (z - a[1]) / dz;
+      if (t < 0 || t > 1) continue;
+      xMin = Math.min(xMin, a[0] + (b[0] - a[0]) * t);
+    }
+    xs[i] = Number.isFinite(xMin) ? xMin : -1.872;
+  }
+  let src = xs, dst = new Array(count);
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < count; i++) {
+      if (i === 0 || i === count - 1) dst[i] = src[i];
+      else dst[i] = 0.25 * src[i - 1] + 0.5 * src[i] + 0.25 * src[i + 1];
+    }
+    const tmp = src; src = dst; dst = tmp;
+  }
+  return src;
+}
+
+// Sweep a closed 2D profile ([back, up]) along a path of surface points.
+// back = metres towards the tail, perpendicular to the path tangent and the
+// surface normal; up = along the surface normal. Each profile face gets its
+// own vertices so edges stay flat-shaded; normals are smoothed along the
+// path only. Both ends are capped. Winding is fixed by signed volume.
+function sweepRings(pts3, nrs3, prof, scales) {
+  const n = pts3.length;
+  const m = prof.length;
+  const P = new THREE.Vector3(), N = new THREE.Vector3(), T = new THREE.Vector3(), B = new THREE.Vector3();
+  const p = new THREE.Vector3(), pPrev = new THREE.Vector3(), pNext = new THREE.Vector3();
+
+  // Per station: ring vertices, face normals and u coordinates.
+  const rings = [];
   for (let i = 0; i < n; i++) {
-    const a = loop[i], b = loop[(i + 1) % n];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const steps = Math.max(1, Math.round(len / 0.01));
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps;
-      pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    P.copy(pts3[i]); N.copy(nrs3[i]).normalize();
+    if (i === 0) pNext.copy(pts3[1]); else pNext.copy(pts3[i + 1] ?? pts3[i]);
+    if (i === n - 1) pPrev.copy(pts3[n - 2]); else pPrev.copy(pts3[i - 1] ?? pts3[i]);
+    T.copy(pNext).sub(pPrev);
+    if (T.lengthSq() < 1e-12) T.set(1, 0, 0); else T.normalize();
+    // back direction: perpendicular to tangent and normal, pointing towards -X
+    B.crossVectors(T, N);
+    if (B.lengthSq() < 1e-12) B.set(-1, 0, 0); else B.normalize();
+    if (B.x > 0) B.negate();
+    const s = scales[i];
+    const ring = [];
+    for (let f = 0; f < m; f++) {
+      const a = prof[f], b = prof[(f + 1) % m];
+      const ax = a[0] * s, ay = a[1] * s - 0.001;
+      const bx = b[0] * s, by = b[1] * s - 0.001;
+      const vA = P.clone().addScaledVector(B, ax).addScaledVector(N, ay);
+      const vB = P.clone().addScaledVector(B, bx).addScaledVector(N, by);
+      ring.push({ vA, vB });
+    }
+    rings.push(ring);
+  }
+
+  // Build the closed surface: for each face, quads between consecutive rings.
+  const pos = [], nor = [], uv = [], idx = [];
+  const fn = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const faceCount = m;
+  for (let f = 0; f < faceCount; f++) {
+    const start = pos.length / 3;
+    // two normals per face for the two ring ends (used for smoothing only
+    // along the path; the face itself is flat in profile space).
+    for (let i = 0; i < n; i++) {
+      const r0 = rings[i][f], r1 = rings[i][(f + 1) % m];
+      pos.push(r0.vA.x, r0.vA.y, r0.vA.z, r1.vA.x, r1.vA.y, r1.vA.z);
+      uv.push(i / (n - 1), f / faceCount, i / (n - 1), (f + 1) / faceCount);
+      // face normal from the profile segment, constant along the path
+      e1.subVectors(r1.vA, r0.vA);
+      e2.subVectors(rings[Math.min(i + 1, n - 1)][f].vA, rings[i][f].vA);
+      fn.crossVectors(e1, e2);
+      if (fn.lengthSq() < 1e-12) {
+        // degenerate along path: use profile normal directly
+        const a = prof[f], b = prof[(f + 1) % m];
+        fn.set(b[0] - a[0], 0, b[1] - a[1]).normalize();
+      } else fn.normalize();
+      nor.push(fn.x, fn.y, fn.z, fn.x, fn.y, fn.z);
+    }
+    for (let i = 0; i < n - 1; i++) {
+      const a = start + 2 * i, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, c, d, a, d, b);
     }
   }
-  let xMin = Infinity;
-  for (const [x] of pts) xMin = Math.min(xMin, x);
-  const sel = pts.filter(([x, z]) => x < xMin + 0.03 && Math.abs(z) < zLim);
-  sel.sort((p, q) => p[1] - q[1]);
-  return sel;
+
+  // End caps: triangle fans around the ring centroid.
+  for (const end of [0, n - 1]) {
+    const ring = rings[end];
+    const c = new THREE.Vector3();
+    for (let f = 0; f < m; f++) c.add(ring[f].vA);
+    c.multiplyScalar(1 / m);
+    const centre = pos.length / 3;
+    pos.push(c.x, c.y, c.z);
+    // cap normal: along the path direction (outward at the two ends)
+    const capN = end === 0
+      ? new THREE.Vector3().subVectors(pts3[0], pts3[1]).normalize()
+      : new THREE.Vector3().subVectors(pts3[n - 1], pts3[n - 2]).normalize();
+    nor.push(capN.x, capN.y, capN.z);
+    uv.push(0.5, 0.5);
+    const base = pos.length / 3;
+    for (let f = 0; f < m; f++) {
+      const a = ring[f].vA, b = ring[(f + 1) % m].vA;
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      nor.push(capN.x, capN.y, capN.z, capN.x, capN.y, capN.z);
+      uv.push(0, 0, 1, 0);
+    }
+    for (let f = 0; f < m; f++) {
+      const a = base + 2 * f, b = a + 1;
+      idx.push(centre, a, b);
+    }
+  }
+
+  // Compute signed volume; flip winding and normals if negative.
+  const g = finishGeometry(pos, nor, uv, idx);
+  let vol = 0;
+  const ip = g.getIndex().array, pa = g.getAttribute('position');
+  for (let i = 0; i < ip.length; i += 3) {
+    const a = ip[i] * 3, b = ip[i + 1] * 3, c = ip[i + 2] * 3;
+    vol += pa.array[a] * (pa.array[b + 1] * pa.array[c + 2] - pa.array[b + 2] * pa.array[c + 1])
+         - pa.array[a + 1] * (pa.array[b] * pa.array[c + 2] - pa.array[b + 2] * pa.array[c])
+         + pa.array[a + 2] * (pa.array[b] * pa.array[c + 1] - pa.array[b + 1] * pa.array[c]);
+  }
+  if (vol < 0) {
+    for (let i = 0; i < ip.length; i += 3) { const t = ip[i + 1]; ip[i + 1] = ip[i + 2]; ip[i + 2] = t; }
+    g.setIndex(new THREE.Uint32BufferAttribute(ip, 1));
+    const na = g.getAttribute('normal');
+    for (let i = 0; i < na.array.length; i++) na.array[i] = -na.array[i];
+    na.needsUpdate = true;
+  }
+  return g;
 }
 
 // Longest contiguous arc of a loop that lies on the bottom / outer end (L guide).
@@ -380,28 +551,48 @@ function buildWindscreen() {
   g.add(mesh(camGeo, M.softBlack, 'camera-housing'));
   g.add(mesh(camLens, M.lens, 'camera-lens'));
 
-  // two wipers resting along the lower edge
-  const xGlass = bbW.a1 - 0.025;
+  // two parallel wipers: each blade follows the curved lower glass edge at
+  // 30 mm inboard of it, so the whole blade stays on the glass. The lower
+  // glass edge is the largest parameter x whose (x, s) point is still inside
+  // OUT.windscreen. Nothing is placed outside |z| = 0.56.
   const wiperGeos = [];
+  const _wp = new THREE.Vector3();
+  function xEdgeAt(z) {
+    for (let x = bbW.a1; x > bbW.a0; x -= 0.004) {
+      const s = findBForZ(SURF.top, x, z);
+      SURF.top.point(x, s, _wp);
+      if (pointInPoly(OUT.windscreen, x, s) && _wp.z * z >= -1e-6) return x;
+    }
+    return bbW.a0;
+  }
   for (const zs of [1, -1]) {
-    const zBlade = zs * 0.33;
-    const sB = findBForZ(SURF.top, xGlass, zBlade);
-    const pB = new THREE.Vector3(), nB = new THREE.Vector3();
-    SURF.top.point(xGlass, sB, pB); SURF.top.normal(xGlass, sB, nB);
-    const bladePos = pB.clone().addScaledVector(nB, 0.001);
-    const up = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 1), nB);
-    const blade = box(0.010, 0.007, 0.42, 0.002);
-    orient(blade, bladePos, nB, up);
-    const xPivot = bbW.a1 + 0.06;
-    const zPivot = zs * 0.55;
-    const pP = new THREE.Vector3(), nP = new THREE.Vector3();
-    SURF.bonnet.point(xPivot, zPivot, pP); SURF.bonnet.normal(xPivot, zPivot, nP);
-    const pivotPos = pP.clone().addScaledVector(nP, -0.008);
-    const armEnd = bladePos.clone().add(new THREE.Vector3(0, 0.01, 0));
-    const arm = tube([pivotPos, armEnd], 0.005, { segs: seg(8), radial: seg(8, 6) });
-    const pivotBase = cyl(0.012, 0.016, { axis: 'x', segs: seg(12) });
-    orient(pivotBase, pivotPos, nP, new THREE.Vector3(0, 1, 0));
-    wiperGeos.push(blade, arm, pivotBase);
+    const zc = zs * 0.28;
+    const bladePts = [];
+    for (let i = 0; i < 11; i++) {
+      const z = zc - 0.24 + 0.48 * i / 10;
+      const x = xEdgeAt(z) - 0.030;
+      const s = findBForZ(SURF.top, x, z);
+      const p = new THREE.Vector3(), n = new THREE.Vector3();
+      SURF.top.point(x, s, p); SURF.top.normal(x, s, n);
+      bladePts.push(p.addScaledVector(n, 0.004));
+    }
+    wiperGeos.push(tube(bladePts, 0.004, { segs: seg(18), radial: seg(6, 5) }));
+    // arm from the blade middle to a pivot on the lower edge, 8 mm proud
+    const xMid = xEdgeAt(zc) - 0.030;
+    const sMid = findBForZ(SURF.top, xMid, zc);
+    const pMid = new THREE.Vector3(), nMid = new THREE.Vector3();
+    SURF.top.point(xMid, sMid, pMid); SURF.top.normal(xMid, sMid, nMid);
+    const zPivot = zc + 0.20;
+    const xPivot = xEdgeAt(zPivot) + 0.010;
+    const sPivot = findBForZ(SURF.top, xPivot, zPivot);
+    const pPivot = new THREE.Vector3(), nPivot = new THREE.Vector3();
+    SURF.top.point(xPivot, sPivot, pPivot); SURF.top.normal(xPivot, sPivot, nPivot);
+    const armEnd = pMid.clone().addScaledVector(nMid, 0.004);
+    const armStart = pPivot.clone().addScaledVector(nPivot, 0.008);
+    wiperGeos.push(tube([armStart, armEnd], 0.0035, { segs: seg(8), radial: seg(6, 5) }));
+    const pivotBase = cyl(0.010, 0.012, { axis: 'x', segs: seg(14) });
+    orient(pivotBase, armStart, nPivot, new THREE.Vector3(0, 1, 0));
+    wiperGeos.push(pivotBase);
   }
   g.add(mesh(mergeGeos(wiperGeos), M.satinBlack, 'wipers'));
 
@@ -416,6 +607,18 @@ function buildRearWindow() {
   g.add(mesh(glass.front, M.glass, 'rear-window-glass'));
   const border = ribbonOnSurface(surf, OUT.rearWindow, 0.0015, 0.0315, 0.0005);
   g.add(mesh(border, M.glossBlack, 'rear-window-border'));
+
+  // high-mounted brake light inside the glass at its upper edge
+  {
+    const bbW = paramBounds(OUT.rearWindow);
+    const xCh = bbW.a0 + 0.035;
+    const sC = centreParam(SURF.top, xCh);
+    const pCh = new THREE.Vector3(), nCh = new THREE.Vector3();
+    SURF.top.point(xCh, sC, pCh); SURF.top.normal(xCh, sC, nCh);
+    const chGeo = box(0.012, 0.008, 0.30, 0.003);
+    orient(chGeo, pCh.clone().addScaledVector(nCh, -0.012), nCh, new THREE.Vector3(1, 0, 0));
+    g.add(mesh(chGeo, M.ledRed, 'rear-window-chmsl'));
+  }
 
   // twelve defroster lines
   const bb = paramBounds(OUT.rearWindow);
@@ -484,34 +687,26 @@ function buildBootlid() {
     barGeos.push(bar);
   }
 
-  // carbon lip spoiler along the tail edge
+  // carbon lip spoiler along the tail edge: a slim lip, 20 mm high in the
+  // middle tapering to 6 mm over the last 0.12 m at both ends, sitting on the
+  // painted deck with its lower face 1 mm under the surface, leaning back.
   let spo = null;
-  const edgePts = rearEdgeCurve(OUT.deck, 0.62);
-  if (edgePts.length > 1) {
-    const pts3 = [], nrs3 = [];
-    let edgeX = 0, edgeY = 0;
-    for (const [x, z] of edgePts) {
+  {
+    const xs = rearEdgeCurveSmooth(OUT.deck, 49, 0.60);
+    const nPts = xs.length;
+    const pts3 = [], nrs3 = [], scales = [];
+    const prof = [[0.000, 0.000], [0.016, 0.002], [0.024, 0.010], [0.018, 0.020], [0.000, 0.020]];
+    for (let i = 0; i < nPts; i++) {
+      const z = -0.60 + 1.20 * i / (nPts - 1);
+      const x = xs[i] + 0.012;
       const p = new THREE.Vector3(), n = new THREE.Vector3();
       SURF.deck.point(x, z, p); SURF.deck.normal(x, z, n);
       pts3.push(p); nrs3.push(n);
-      edgeX += p.x; edgeY += p.y;
+      const dz = Math.min(i, nPts - 1 - i) / (nPts - 1) * 1.20;
+      scales.push(dz < 0.12 ? lerp(0.3, 1.0, dz / 0.12) : 1.0);
     }
-    edgeX /= pts3.length; edgeY /= pts3.length;
-    const prof = [[0, 0], [0.05, 0.006], [0.048, 0.030], [0, 0.024]];
-    spo = sweepStrip(pts3, nrs3, prof);
-    const bbS = new THREE.Box3().setFromBufferAttribute(spo.attributes.position);
-    if (!(bbS.min.x < edgeX - 0.015 && bbS.max.y > edgeY + 0.012)) {
-      spo = sweepStrip(pts3, nrs3, prof.map(([o, u]) => [o, -u]));
-    }
+    spo = sweepRings(pts3, nrs3, prof, scales);
   }
-
-  // high-mounted brake light strip at the front edge of the deck
-  const bbD = paramBounds(OUT.deck);
-  const xCh = bbD.a1 - 0.02;
-  const pCh = new THREE.Vector3(), nCh = new THREE.Vector3();
-  SURF.deck.point(xCh, 0, pCh); SURF.deck.normal(xCh, 0, nCh);
-  const chGeo = box(0.012, 0.008, 0.30, 0.003);
-  orient(chGeo, pCh.clone().addScaledVector(nCh, 0.003), nCh, new THREE.Vector3(1, 0, 0));
 
   g.add(mesh(mergeGeos(paintGeos), M.paint, 'bootlid-paint'));
   g.add(mesh(mergeGeos(innerGeos), M.paintInner, 'bootlid-inner'));
@@ -520,7 +715,6 @@ function buildBootlid() {
   g.add(mesh(ringGeo, M.glossBlack, 'bootlid-roundel-ring'));
   g.add(mesh(mergeGeos(barGeos), M.polishedSteel, 'bootlid-badge'));
   if (spo) g.add(mesh(spo, M.carbon, 'bootlid-spoiler'));
-  g.add(mesh(chGeo, M.ledRed, 'bootlid-chmsl'));
 
   const anchor = rP.clone().addScaledVector(rN, 0.01);
   return { id: 'bootlid', pieces: [{ group: g, side: 0 }], anchor };
@@ -560,10 +754,10 @@ function buildRearBumper() {
     barGeos.push(bar);
   }
 
-  // parking sensors
+  // parking sensors (parameters found by a surface search, not viewUV)
   const sensorPos = [[0.60, 0.60], [-0.60, 0.60], [0.32, 0.52], [-0.32, 0.52]];
   for (const [z, y] of sensorPos) {
-    const [su, sv] = viewUV(rearView, z, y);
+    const [su, sv] = findParamsForZY(SURF.rear, OUT.rearBumper, z, y);
     const sP = new THREE.Vector3(), sN = new THREE.Vector3();
     SURF.rear.point(su, sv, sP); SURF.rear.normal(su, sv, sN);
     const sGeo = cyl(0.012, 0.004, { axis: 'x', segs: seg(16) });
@@ -582,13 +776,14 @@ function buildRearBumper() {
   }
   const finGeos = [];
   for (const zs of [1, -1]) {
-    for (const z of [0.06, 0.18, 0.30]) {
-      const outline = [
-        [xRear + 0.02, 0.10],
-        [xRear + 0.24, 0.16],
-        [xRear + 0.24, 0.24],
-        [xRear + 0.02, 0.28],
-      ];
+    for (const z of [0.10, 0.24]) {
+      const outline = roundPoly([
+        [xRear + 0.015, 0.205],
+        [xRear + 0.20, 0.150],
+        [xRear + 0.24, 0.165],
+        [xRear + 0.24, 0.235],
+        [xRear + 0.03, 0.285],
+      ], 0.008, 5);
       const fin = plate(outline, 0.006, { axis: 'z', bevel: 0.001 });
       at(fin, { z: zs * z });
       finGeos.push(fin);
@@ -608,7 +803,7 @@ function buildRearBumper() {
   // red reflectors low at the sides
   const reflGeos = [];
   for (const zs of [1, -1]) {
-    const [ru, rv] = viewUV(rearView, zs * 0.70, 0.45);
+    const [ru, rv] = findParamsForZY(SURF.rear, OUT.rearBumper, zs * 0.70, 0.40);
     const rP = new THREE.Vector3(), rN = new THREE.Vector3();
     SURF.rear.point(ru, rv, rP); SURF.rear.normal(ru, rv, rN);
     const refl = plate(roundPoly([[-0.05, -0.015], [0.05, -0.015], [0.05, 0.015], [-0.05, 0.015]], 0.006, 4), 0.003, { axis: 'x', bevel: 0.001 });

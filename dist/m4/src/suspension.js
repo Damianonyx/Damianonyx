@@ -58,16 +58,27 @@ function bootMesh(rTop, rBot, h, mat, name, segs) {
   return m;
 }
 
-// Mirror a piece's geometry (z -> -z) and return a fresh mesh.
+// Mirror a piece's geometry (z -> -z) and mirror its transform too.
+// Each mesh's matrix is composed relative to srcGroup first (so nested groups
+// are handled), then decomposed; position.z and the quaternion's x/y/w terms
+// are flipped so the whole piece reflects across the x/y plane.
+const _relMat = new THREE.Matrix4();
+const _relPos = V();
+const _relQuat = new THREE.Quaternion();
+const _relScale = V();
 function mirroredPiece(srcGroup, side) {
   if (side === 1) return srcGroup;
+  srcGroup.updateMatrixWorld(true);
+  const invSrc = new THREE.Matrix4().copy(srcGroup.matrixWorld).invert();
   const g = new THREE.Group();
   srcGroup.traverse((o) => {
     if (o.isMesh) {
+      _relMat.multiplyMatrices(invSrc, o.matrixWorld);
+      _relMat.decompose(_relPos, _relQuat, _relScale);
       const m = mesh(mirrorZ(o.geometry), o.material, o.name + '-mir');
-      m.position.copy(o.position);
-      m.quaternion.copy(o.quaternion);
-      m.scale.copy(o.scale);
+      m.position.set(_relPos.x, _relPos.y, -_relPos.z);
+      m.quaternion.set(-_relQuat.x, -_relQuat.y, _relQuat.z, _relQuat.w);
+      m.scale.copy(_relScale);
       g.add(m);
     }
   });
@@ -105,8 +116,9 @@ function buildTopMount(name) {
   return g;
 }
 
-// Forged wheel-bearing + hub flange (wheel side). Returns group + hub face z.
-function buildHubUnit(name, hubFaceZ, bearingLen) {
+// Forged wheel-bearing + hub flange (wheel side). side = +1/-1: the flange
+// faces outwards (+Z on the right, -Z on the left, via mirrored geometry).
+function buildHubUnit(name, hubFaceZ, bearingLen, side) {
   const g = new THREE.Group();
   g.name = name + '-hubunit';
   const bear = [];
@@ -125,10 +137,11 @@ function buildHubUnit(name, hubFaceZ, bearingLen) {
   // centre bore
   hub.push(at(cyl(0.012, 0.05, { axis: 'z', segs: 12 }), { z: bearingLen * 0.5 + 0.008 }));
 
-  const bm = mesh(mergeGeos(bear), M.darkSteel, name + '-bearing');
-  const hm = mesh(mergeGeos(hub), M.machinedAlu, name + '-hubflange');
-  bm.position.z = hubFaceZ - bearingLen * 0.5;
-  hm.position.z = hubFaceZ - bearingLen * 0.5 - 0.01;
+  const sz = side >= 0 ? 1 : -1;
+  const bm = mesh(side >= 0 ? mergeGeos(bear) : mirrorZ(mergeGeos(bear)), M.darkSteel, name + '-bearing');
+  const hm = mesh(side >= 0 ? mergeGeos(hub) : mirrorZ(mergeGeos(hub)), M.machinedAlu, name + '-hubflange');
+  bm.position.z = sz * (hubFaceZ - bearingLen * 0.5);
+  hm.position.z = sz * (hubFaceZ - bearingLen * 0.5 - 0.01);
   g.add(bm, hm);
   return g;
 }
@@ -257,8 +270,8 @@ function buildFrontStruts() {
     pinch.position.set(kpTop.x, kpTop.y - 0.02, kpTop.z + s * 0.03);
     carrier.add(pinch);
 
-    // wheel bearing + hub flange
-    const hubUnit = buildHubUnit(name + '-strut', 0.752, 0.045);
+    // wheel bearing + hub flange (outboard face on the side of the car)
+    const hubUnit = buildHubUnit(name + '-strut', 0.752, 0.045, s);
     hubUnit.position.set(hubC.x, hubC.y, 0);
     carrier.add(hubUnit);
 
@@ -478,8 +491,8 @@ function buildRearLinks() {
       const dn = forgedBlank(0.07, 0.16, 0.05, 0.012, name + '-carrier-dn', M.castAlu);
       dn.position.set(c.x - 0.02, c.y - 0.12, c.z);
       carrier.add(dn);
-      // wheel bearing + hub flange at |z| = 0.748
-      const hubUnit = buildHubUnit(name + '-rear', 0.748, 0.05);
+      // wheel bearing + hub flange at |z| = 0.748 (outboard face on the side of the car)
+      const hubUnit = buildHubUnit(name + '-rear', 0.748, 0.05, s);
       hubUnit.position.set(c.x, c.y, 0);
       carrier.add(hubUnit);
     }

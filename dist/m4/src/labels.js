@@ -116,9 +116,9 @@ export function createLabels({ host, svg, box, stage, assembly, onPick, onHover 
   svg.appendChild(gDims);
 
   // leaders: one path for normal, one for highlighted, one for the dots.
-  const normalPath = svgEl('path', { fill: 'none', stroke: INK, 'stroke-width': '0.8', opacity: '0.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+  const normalPath = svgEl('path', { fill: 'none', stroke: INK, 'stroke-width': '0.7', opacity: '0.36', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
   const hiPath = svgEl('path', { fill: 'none', stroke: RED, 'stroke-width': '1.4', opacity: '0.95', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-  const dotsPath = svgEl('path', { fill: INK, stroke: 'none', opacity: '0.8' });
+  const dotsPath = svgEl('path', { fill: INK, stroke: 'none', opacity: '0.6' });
   svg.appendChild(normalPath);
   svg.appendChild(hiPath);
   svg.appendChild(dotsPath);

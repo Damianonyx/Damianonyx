@@ -165,73 +165,83 @@ function makeTyre(R, W, rimR) {
   ];
 }
 
+// Forged double-spoke section: a strong, deep spoke with a dished profile.
+// The radial stations are denser than 12 mm so the dish curve stays smooth.
 function makeSpokeBase(rimR) {
   const r0 = 0.050;
   const r1 = rimR - 0.006;
-  const stations = [
-    [r0, 0.014],
-    [0.078, 0.011],
-    [0.145, 0.008],
-    [r1 - 0.018, 0.0068],
-    [r1, 0.0085]
+  const knots = [
+    [r0, 0.021],
+    [0.078, 0.0165],
+    [0.145, 0.0130],
+    [r1 - 0.018, 0.0125],
+    [r1, 0.0175]
   ];
-  const outline = [];
-  for (const [r, w] of stations) outline.push([-w, r]);
-  for (let i = stations.length - 1; i >= 0; i--) {
-    outline.push([stations[i][1], stations[i][0]]);
+  const radii = [r0];
+  for (let i = 0; i < knots.length - 1; i++) {
+    const a = knots[i][0];
+    const b = knots[i + 1][0];
+    const n = Math.max(1, Math.ceil((b - a) / 0.012));
+    for (let k = 1; k <= n; k++) radii.push(a + (b - a) * (k / n));
   }
-  const main = plate(outline, 0.010, { axis: 'z', bevel: 0.0008 });
-
   const widthAt = (r) => {
-    for (let i = 1; i < stations.length; i++) {
-      if (r <= stations[i][0]) {
-        const a = stations[i - 1];
-        const b = stations[i];
+    for (let i = 1; i < knots.length; i++) {
+      if (r <= knots[i][0]) {
+        const a = knots[i - 1];
+        const b = knots[i];
         const t = (r - a[0]) / (b[0] - a[0]);
         return a[1] + (b[1] - a[1]) * t;
       }
     }
-    return stations[stations.length - 1][1];
+    return knots[knots.length - 1][1];
   };
+  const left = radii.map(r => [-widthAt(r), r]);
+  const right = radii.slice().reverse().map(r => [widthAt(r), r]);
+  const main = plate(left.concat(right), 0.024, { axis: 'z', bevel: 0.0022 });
 
-  const rails = [];
-  const railStations = [0.078, 0.120, r1 - 0.025, r1 - 0.006];
-  for (const sign of [-1, 1]) {
-    const left = [];
-    const right = [];
-    for (const r of railStations) {
-      const centre = sign * widthAt(r) * 0.45;
-      left.push([centre - 0.0016, r]);
-      right.push([centre + 0.0016, r]);
-    }
-    right.reverse();
-    rails.push(plate(left.concat(right), 0.0014, {
-      axis: 'z', bevel: 0.00025
-    }));
+  // One machined face per spoke: 62 % of the local width, inset in r so a
+  // black chamfer stays visible on both sides of the bright surface.
+  const fr0 = 0.085;
+  const fr1 = r1 - 0.006;
+  const fr = [fr0];
+  for (let i = 0; i < knots.length - 1; i++) {
+    const a = Math.max(fr0, knots[i][0]);
+    const b = Math.min(fr1, knots[i + 1][0]);
+    if (b <= a) continue;
+    const n = Math.max(1, Math.ceil((b - a) / 0.012));
+    for (let k = 1; k <= n; k++) fr.push(a + (b - a) * (k / n));
   }
-  return { main, rails, r0, r1 };
+  if (fr[fr.length - 1] < fr1) fr.push(fr1);
+  const fl = fr.map(r => [-0.31 * widthAt(r), r]);
+  const frr = fr.slice().reverse().map(r => [0.31 * widthAt(r), r]);
+  const face = plate(fl.concat(frr), 0.0016, { axis: 'z', bevel: 0.0003 });
+
+  return { main, face, r0, r1 };
 }
 
-// Extruded spokes are bent in place: angular sweep gives the V pairs and dish,
-// while the two bright rails leave a recessed central pocket.
+// Extruded spokes are bent in place: the angular sweep opens each pair into a
+// narrow V towards the rim and the radial profile dishes the spokes inward.
+// The machined face is bent with the same map, offset so its front sits 0.6 mm
+// proud of the black face. Brake clearance: at r > 0.12 nothing comes closer
+// to the hub plane than z = faceZ - 0.045.
 function bendSpoke(geo, options) {
   const { r0, r1, angle, split, innerFront, outerFront, thickness } = options;
+  const offset = options.offset || 0;
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const r = pos.getY(i);
     const z = pos.getZ(i);
     const t = clamp((r - r0) / (r1 - r0), 0, 1);
-    const a = angle + split * (0.015 + 0.085 * t)
-      + 0.025 * Math.sin(Math.PI * t);
-    const front = innerFront + (outerFront - innerFront) * t
-      + 0.004 * Math.sin(Math.PI * t);
+    const a = angle + split * (0.05 + 0.17 * t);
+    let front = innerFront + (outerFront - innerFront) * t;
+    if (r > 0.12) front = Math.max(front, outerFront - 0.045);
     const c = Math.cos(a);
     const s = Math.sin(a);
     pos.setXYZ(i,
       x * c - r * s,
       x * s + r * c,
-      front - thickness / 2 + z);
+      front - thickness / 2 + offset + z);
   }
   pos.needsUpdate = true;
   geo.computeVertexNormals();
@@ -272,7 +282,7 @@ function makeRim(W, rimR, faceZ) {
   }));
 
   for (const sign of [-1, 1]) {
-    const lip = ring(rimR - 0.009, rimR, 0.003, {
+    const lip = ring(rimR - 0.011, rimR, 0.003, {
       axis: 'z', segs: seg(96, 56), bevel: 0.0005
     });
     at(lip, { z: sign > 0 ? zf - 0.0015 : zb + 0.0015 });
@@ -290,13 +300,11 @@ function makeRim(W, rimR, faceZ) {
         split
       };
       forged.push(bendSpoke(base.main.clone(), {
-        ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.010
+        ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.024
       }));
-      for (const rail of base.rails) {
-        cut.push(bendSpoke(rail.clone(), {
-          ...common, innerFront: 0.061, outerFront: faceZ, thickness: 0.0014
-        }));
-      }
+      cut.push(bendSpoke(base.face.clone(), {
+        ...common, innerFront: 0.060, outerFront: faceZ - 0.001, thickness: 0.0016, offset: 0.024
+      }));
     }
   }
 
