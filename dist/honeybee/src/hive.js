@@ -114,97 +114,75 @@ const woodFragHead = /* glsl */`
   uniform float c_zincMix;
   varying float vSeed;
   varying vec3 vLocal;
+  // Sawn timber: growth rings cut lengthwise, fibres, an occasional knot. Each
+  // scale fades out when a pixel ('foot', in cm) can no longer hold it.
+  vec3 timber(vec2 uv, float seed, vec3 dark, vec3 light, float foot, out float h){
+    vec2 d = uv - vec2(hash11(seed*91.)*36. - 18., (hash11(seed*57.) - .5)*5.);
+    float w = tex(vec2(uv.x*.011 + seed*7., uv.y*.06)).r - .5, w2 = tex(vec2(uv.x*.05 + seed*3., uv.y*.19)).g - .5;
+    float f = (length(d*vec2(.07, 1.)) + w*1.5 + w2*.35)*3.1, b = fract(f), k1 = 1./(1. + foot*foot*50.), k2 = 1./(1. + foot*foot*900.), k3 = 1./(1. + foot*foot*14000.);
+    float late = mix(.36, smooth(.30, .92, b)*(1. - smooth(.94, 1., b)), k1);
+    float fib = (tex(vec2(uv.x*.035 + seed*13., uv.y*1.1)).r - .5)*k2, fine = (tex(vec2(uv.x*.16 + seed*5., uv.y*4.3)).g - .5)*k3;
+    float knot = smooth(.60, .22, length(d*vec2(.75, 1.)))*step(.55, hash11(seed*33.));
+    h = -.5*late*k1 + .7*fib + .35*fine - .3*knot;
+    vec3 c = mix(dark, light, clamp(.96 - .62*late + .9*fib + .6*fine, 0., 1.15))*(.80 + .40*hash11(seed*7.7));
+    return mix(c, dark*.40, knot*.8);
+  }
+  // Relief across the grain, from the height a little further over (screen
+  // derivatives of the height itself come out in blocks).
+  vec3 grainN(vec3 n, vec2 uv, float seed, float foot, float h, float k){
+    float e = max(.025, foot), h2; timber(uv + vec2(0., e), seed, vec3(0.), vec3(1.), foot, h2);
+    vec3 px = dFdx(vW), py = dFdy(vW); vec2 ux = dFdx(vUv), uy = dFdy(vUv); float det = ux.x*uy.y - ux.y*uy.x;
+    vec3 T = (py*ux.x - px*uy.x)*sign(det); float l = length(T);
+    return l < 1e-9 ? n : normalize(n - T/l*clamp((h2 - h)/e*k, -.6, .6));
+  }
+  float footprint(vec3 w, vec3 n){ vec3 e = cameraPosition - w; float l = length(e); return l*.0011/max(abs(dot(e, n))/l, .07); }
 `;
 const woodFrag = /* glsl */`
-  // uv is in cm along/across the board.  Grain runs along u.
-  vec2 uv = vUv;
-  float seed = vSeed;
-  // long fibres: stretch noise hard along the grain
-  float fib = tex(vec2(uv.x * 0.06 + seed * 13.0, uv.y * 1.7)).r;
-  float fib2 = tex(vec2(uv.x * 0.22 + seed * 5.0, uv.y * 4.0)).g;
-  // growth rings: curves around a knot somewhere on the board
-  vec2 knot = vec2(hash11(seed * 91.0) * 30.0 - 15.0, (hash11(seed * 57.0) - 0.5) * 6.0);
-  vec2 d = uv - knot;
-  float ring = sin(length(d * vec2(0.25, 1.4)) * 2.2 + fib * 3.0);
-  // splits: thin dark lines along the grain, a few per board
-  float split = 0.0;
-  for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float yy = (hash11(seed * 17.0 + fi * 3.1) - 0.5) * 8.0;
-    float w = 0.02 + 0.03 * hash11(seed * 23.0 + fi);
-    float line = smooth(0.0, w, abs(uv.y - yy + (fib - 0.5) * 0.6));
-    float len = smooth(0.0, 6.0, uv.x - hash11(seed * 31.0 + fi) * 20.0 + 10.0);
-    split = max(split, (1.0 - line) * len);
-  }
-  // paint: flaking patches showing silvered wood underneath
-  float paintMask = smooth(0.42, 0.58, tex(vec2(uv.x * 0.09 + seed * 3.0, uv.y * 0.5)).r + 0.18 * fib2);
-  vec3 woodCol = mix(c_silvered, c_paint, paintMask);
-  // grain darkening
-  woodCol *= 0.82 + 0.30 * fib + 0.10 * ring;
-  woodCol *= 1.0 - 0.55 * split;
-  // fine fibres, only when close: three scales, finest ~0.01 cm
-  float close = 1.0 - smooth(2.0, 7.0, dist);
-  if (close > 0.001) {
-    float f1 = tex(vec2(uv.x * 1.3 + seed * 7.0, uv.y * 22.0)).a;
-    float f2 = tex(vec2(uv.x * 3.1 + seed * 2.0, uv.y * 55.0)).g;
-    woodCol *= 1.0 + close * (0.10 * (f1 - 0.5) + 0.07 * (f2 - 0.5));
-  }
-  s.alb = woodCol;
-  s.rough = 0.72 + 0.15 * fib2 - 0.1 * paintMask;
-  // bump from the grain height, strength fades with distance
-  float h = fib * 0.6 + fib2 * 0.3 + ring * 0.1 - split * 0.8;
-  s.n = bump(s.n, vW, h, 0.9 * (1.0 - smooth(4.0, 14.0, dist)) + 0.25);
-  s.ao = 1.0 - 0.35 * split;
+  // cedar boards, oiled once, greying where the weather gets at them
+  float h, foot = footprint(vW, vN);
+  s.alb = timber(vUv, vSeed, vec3(.135, .060, .022), vec3(.50, .275, .105), foot, h);
+  float grey = smooth(.44, .70, tex(vW.xy*vec2(.006, .017) + vW.z*.005).r + .10*(tex(vUv*vec2(.02, .3)).g - .5));
+  s.alb = mix(s.alb, vec3(dot(s.alb, vec3(.35, .5, .15)))*vec3(1.22, 1.13, 1.0) + .02, grey*.55);
+  // the shadow line between one board and the next
+  float edge = 1.6 - abs(vUv.y), gap = smooth(.0, .16, abs(edge));
+  s.alb *= mix(.22, 1., gap);
+  // splashed and mossy towards the foot
+  float low = smooth(48., 38., vW.y + 6.*(tex(vW.xy*.02).g - .5));
+  s.alb = mix(s.alb, s.alb*vec3(.55, .62, .42), low*.8);
+  // two nails at each board end, weeping rust
+  vec2 q = vec2(abs(vUv.x) - mix(22.7, 25.7, step(.5, abs(vN.x))), abs(vUv.y) - .75);
+  float nail = smooth(.19, .15, length(q)), weep = smooth(.22, .0, abs(q.x))*smooth(-.1, .15, -q.y)*smooth(1.6, .1, -q.y)*step(0., vUv.y);
+  s.alb = mix(s.alb, s.alb*vec3(.55, .40, .30), weep*.6);
+  s.alb = mix(s.alb, vec3(.085, .070, .060), nail);
+  s.rough = .74; s.ao = mix(.4, 1., gap); s.spec = .035;
+  s.n = grainN(s.n, vUv, vSeed, foot, h, .06);
 `;
 
 // ---------------------------------------------------------------- inside wood
 const innerFrag = /* glsl */`
-  vec2 uv = vUv;
-  float seed = vSeed;
-  float fib = tex(vec2(uv.x * 0.08 + seed * 11.0, uv.y * 1.4)).r;
-  float fib2 = tex(vec2(uv.x * 0.3 + seed * 4.0, uv.y * 3.5)).g;
-  // amber stain, darker near the floor and around the slot
-  float stain = smooth(0.35, 0.75, tex(vec2(uv.x * 0.05 + seed * 2.0, uv.y * 0.4)).r);
-  vec3 col = mix(c_innerDark, c_inner, 0.35 + 0.65 * stain);
-  // propolis smears: glossy dark patches
-  float prop = smooth(0.62, 0.78, tex(vec2(uv.x * 0.12 + seed * 9.0, uv.y * 0.9)).g);
-  col = mix(col, c_propolis, prop * 0.8);
-  col *= 0.85 + 0.25 * fib + 0.08 * fib2;
-  s.alb = col;
-  s.rough = mix(0.8, 0.35, prop);
-  s.coat = prop * 0.5;
-  float h = fib * 0.5 + fib2 * 0.3;
-  s.n = bump(s.n, vW, h, 0.7 * (1.0 - smooth(3.0, 10.0, dist)) + 0.2);
-  s.ao = 0.85 + 0.15 * fib;
+  float h, foot = footprint(vW, vN);
+  s.alb = timber(vUv, vSeed, vec3(.10, .048, .018), vec3(.40, .235, .098), foot, h);
+  // varnished with propolis, thickest near the way in, walked matt in the middle
+  float prop = smooth(.48, .66, tex(vUv*vec2(.018, .045) + vSeed*9.).g);
+  s.alb = mix(s.alb, s.alb*vec3(.55, .36, .22), prop*.8);
+  s.alb *= .82 + .36*tex(vUv*.05 + 3.).b;
+  s.rough = mix(.62, .30, prop); s.coat = .10 + .30*prop; s.spec = .04;
+  s.n = grainN(s.n, vUv, vSeed, foot, h, .045);
 `;
 
 // ---------------------------------------------------------------- landing board
 // Sun-bleached, fine splits, real displaced relief near the path.
 const boardFrag = /* glsl */`
-  vec2 uv = vUv;
-  float seed = vSeed;
-  float fib = tex(vec2(uv.x * 0.07 + seed * 13.0, uv.y * 1.6)).r;
-  float fib2 = tex(vec2(uv.x * 0.25 + seed * 6.0, uv.y * 4.5)).g;
-  vec3 col = mix(c_silvered, c_paintCream, 0.35 * smooth(0.4, 0.7, fib));
-  col *= 0.8 + 0.3 * fib + 0.1 * fib2;
-  // fine splits along the grain
-  float split = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float fi = float(i);
-    float yy = (hash11(seed * 41.0 + fi * 7.7) - 0.5) * 10.0;
-    float w = 0.015 + 0.025 * hash11(seed * 43.0 + fi);
-    float line = smooth(0.0, w, abs(uv.y - yy + (fib - 0.5) * 0.5));
-    split = max(split, 1.0 - line);
-  }
-  col *= 1.0 - 0.5 * split;
-  // bleached by sun: lighter on top
-  col = mix(col, col * 1.25 + 0.05, smooth(0.0, 1.0, s.n.y));
-  s.alb = col;
-  s.rough = 0.78;
-  float close = 1.0 - smooth(2.0, 8.0, dist);
-  float h = fib * 0.5 + fib2 * 0.3 - split * 0.7;
-  s.n = bump(s.n, vW, h, 0.8 * (1.0 - smooth(4.0, 14.0, dist)) + 0.25);
-  s.ao = 1.0 - 0.4 * split;
+  // the landing board: pine bleached by the sun and polished by feet
+  float h, foot = footprint(vW, vN);
+  s.alb = timber(vUv, .37, vec3(.22, .125, .055), vec3(.60, .42, .22), foot, h);
+  float worn = smooth(13., 3., abs(vW.x))*smooth(-41., -33., vW.z);
+  s.alb = mix(vec3(dot(s.alb, vec3(.3, .55, .15)))*vec3(1.12, 1.04, .92), s.alb, .45 + .55*worn);
+  float split = 0.;
+  for (int i = 0; i < 4; i++) { float fi = float(i), yy = -38.6 + 3.1*fi + (tex(vec2(vUv.x*.02, fi*.31)).r - .5)*1.1; split = max(split, smooth(.055, .015, abs(vUv.y - yy))*smooth(0., 5., abs(vUv.x - 9. + 6.*fi))); }
+  s.alb *= 1. - .75*split; s.ao = 1. - .5*split;
+  s.rough = mix(.80, .52, worn); s.spec = .035;
+  s.n = grainN(s.n, vUv, .37, foot, h, .06);
 `;
 
 // ---------------------------------------------------------------- tar / zinc lid
@@ -227,16 +205,11 @@ const lidFrag = /* glsl */`
 
 // ---------------------------------------------------------------- ground / stand
 const standFrag = /* glsl */`
-  vec2 uv = vUv;
-  float fib = tex(vec2(uv.x * 0.1, uv.y * 1.2)).r;
-  vec3 col = c_silvered * (0.7 + 0.4 * fib);
-  // grass stain at the foot
-  float foot = smooth(6.0, 0.0, vW.y);
-  float stain = smooth(0.4, 0.7, tex(uv * 0.3).g);
-  col = mix(col, c_moss * 0.7, foot * stain * 0.8);
-  s.alb = col;
-  s.rough = 0.85;
-  s.n = bump(s.n, vW, fib, 0.6);
+  float h, foot = footprint(vW, vN);
+  s.alb = timber(vUv, vSeed, vec3(.11, .075, .045), vec3(.36, .27, .175), foot, h);
+  float low = smooth(14., 0., vW.y + 5.*(tex(vUv*.05).g - .5));
+  s.alb = mix(s.alb, vec3(.050, .070, .018), low*.65);
+  s.rough = .85; s.n = grainN(s.n, vUv, vSeed, foot, h, .05);
 `;
 
 // ---------------------------------------------------------------- stone
@@ -350,6 +323,7 @@ export async function buildHive(ctx) {
     const g = boardGeo(len, wid, thk, Math.max(4, Math.round(len / 3)));
     const m = new THREE.Matrix4();
     if (along === 'x') { m.makeRotationY(ry); m.setPosition(cx, cy, cz); }
+    else if (along === 'y') { m.makeRotationZ(Math.PI / 2); m.setPosition(cx, cy, cz); }
     else { m.makeRotationY(Math.PI / 2 + ry); m.setPosition(cx, cy, cz); }
     const seed = (seedCounter++ * 0.6180339887) % 1;
     // bake the seed into the colour alpha of every vertex
@@ -375,6 +349,8 @@ export async function buildHive(ctx) {
       const lx0 = x0, lx1 = slot.x0, rx0 = slot.x1, rx1 = x1;
       if (lx1 > lx0) push(outer, (lx0 + lx1) / 2, y, frontZ, lx1 - lx0, wall, course, 'x', WOOD.silvered);
       if (rx1 > rx0) push(outer, (rx0 + rx1) / 2, y, frontZ, rx1 - rx0, wall, course, 'x', WOOD.silvered);
+      // the sill below it, flush with the floor
+      if (yb < slot.y0) push(inner, 0, (yb + slot.y0) / 2, frontZ, slot.x1 - slot.x0, wall, slot.y0 - yb, 'x', WOOD.inner);
       // above the slot up to the top of the course
       if (yt > slot.y1) {
         const h = yt - slot.y1;
@@ -394,7 +370,7 @@ export async function buildHive(ctx) {
   // Rebated corners: a thin vertical trim board at each corner, slightly proud.
   for (const cx of [x0 + 0.4, x1 - 0.4]) {
     for (const cz of [z0 + 0.4, z1 - 0.4]) {
-      push(outer, cx, (y0 + y1) / 2, cz, y1 - y0, 1.2, 1.2, 'z', WOOD.silvered);
+      push(outer, cx, (y0 + y1) / 2, cz, y1 - y0, 2.4, 2.4, 'y', WOOD.silvered);
     }
   }
   // Seam trim at y=65: a slightly proud horizontal band around the box.
@@ -700,6 +676,6 @@ export async function buildHive(ctx) {
   };
 
   await breathe();
-  return { group, over, from: -1, to: 9.6, cull, fixed: true };
+  return { group, over, from: -1, to: 99, cull, fixed: true };
 }
 

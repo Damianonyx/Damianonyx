@@ -279,3 +279,7 @@ export const BRANCH = {
 // ---------------------------------------------------------------------------
 export const MEADOW = { x0: -400, x1: 700, z0: -1500, z1: 200 };
 export const FIELD = { x0: 40, x1: 460, z0: -1330, z1: -880 };
+
+/** Where her tongue goes: the nectar in the floret and the mouth of the bee
+ *  she feeds. Filled in by the modules that own them. */
+export const TASTE = { nectar: new THREE.Vector3(), mouth: new THREE.Vector3() };

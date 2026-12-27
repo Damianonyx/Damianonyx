@@ -1,332 +1,165 @@
 import * as THREE from 'three';
 import { Bees } from './beemodel.js';
-import { clamp, lerp, smooth, rng, TAU, DEG, noise1 } from './util.js';
-import { SF, discHeight, sfPoint, HIVE, groundY, streamDist, streamS, streamPoint, WEB, DRIP } from './layout.js';
-import { pose, pathNear, CUES } from './camera.js';
-import { lit, casts, U } from './shared.js';
-import { Geo, V, at } from './geo.js';
+import { clamp, lerp, smooth, rng, TAU, noise1 } from './util.js';
+import { sfPoint, groundY } from './layout.js';
+import { pose } from './camera.js';
 
 // ---------------------------------------------------------------------------
-// Flight: bees in the air.  Closed-form paths (no per-frame simulation) so every
-// frame is a pure function of t.  Three populations:
-//  - hive front traffic (arriving / departing / orientation flights)
-//  - the return company of 9 that flies home alongside the camera
-//  - flower-field workers and two outbound crossers
+// Bees in the air. Each one is a closed-form path in film time, so every frame
+// stands alone. How a bee holds herself follows from how she moves: nose along
+// the velocity, tail hanging when she is slow, and banked so that lift balances
+// gravity plus the turn she is pulling.
 // ---------------------------------------------------------------------------
 
-const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4();
-const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _r = new THREE.Vector3(), _bank = new THREE.Vector3();
-const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _look = new THREE.Matrix4();
-const _e = new THREE.Euler();
+const G = 981, V3 = () => new THREE.Vector3();
+const _a = V3(), _b = V3(), _c = V3(), _f = V3(), _r = V3(), _u = V3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0);
 
-// ---------------------------------------------------------------------------
-// helpers
-function faceDir(dir, up, bank, outQ) {
-  // body faces -z; build a basis with forward = dir, up ~ up, then bank about forward
-  _f.copy(dir).normalize();
-  _r.crossVectors(_f, up);
-  if (_r.lengthSq() < 1e-6) _r.set(1, 0, 0);
-  _r.normalize();
-  _u.crossVectors(_r, _f).normalize();
-  _m.makeBasis(_r, _u, _f.clone().negate());
-  outQ.setFromRotationMatrix(_m);
-  if (bank !== 0) {
-    _bank.set(0, 0, 1).applyQuaternion(outQ); // local forward
-    _e.set(0, 0, bank);
-    const bq = new THREE.Quaternion().setFromEuler(_e);
-    outQ.multiply(bq);
+/** The camera's place and a calm version of where it looks (no head shake). */
+const _s = { t: NaN, p: V3(), f: V3(), r: V3(), u: V3() };
+function calm(t) {
+  if (_s.t === t) return _s;
+  _s.t = t; _s.f.set(0, 0, 0); _s.u.set(0, 0, 0);
+  for (let k = -3; k <= 3; k++) {
+    const v = pose(clamp(t + k * 0.11, 0, 45)), w = 1 - Math.abs(k) / 4.5;
+    _s.f.addScaledVector(_a.set(0, 0, -1).applyQuaternion(v.quat), w);
+    _s.u.addScaledVector(_a.set(0, 1, 0).applyQuaternion(v.quat), w);
+    if (k === 0) _s.p.copy(v.pos);
   }
-  return outQ;
+  _s.u.y += 1.5; _s.f.normalize(); _s.r.crossVectors(_s.f, _s.u).normalize(); _s.u.crossVectors(_s.r, _s.f);
+  return _s;
 }
 
-// pitch: abdomen lower when slow (-15 deg about local right), level when fast
-function pitchQuat(base, pitch, outQ) {
-  _e.set(pitch, 0, 0);
-  const pq = new THREE.Quaternion().setFromEuler(_e);
-  outQ.copy(base).multiply(pq);
-  return outQ;
+// --- one: those who fly home with her ------------------------------------------
+// ahead, right, up (cm), when she joins, from which side, when she turns off
+const COMPANY = [
+  [6.2, 2.4, 0.5, 30.95, 1, 36.3], [8.8, -3.4, 1.3, 31.35, -1, 36.0], [5.2, -2.7, -1.5, 32.3, -1, 35.2], [13, 1.2, 2.6, 31.1, 1, 36.6],
+  [16, 6.4, -2.0, 31.6, 1, 36.4], [19, -7.5, 0.4, 31.2, -1, 36.2], [24, 3.0, 5.5, 31.0, 1, 36.7], [27, -4.0, -3.2, 31.9, -1, 36.1],
+  [34, 12, 2.5, 31.3, 1, 36.5], [38, -13, 5.0, 31.5, -1, 36.4], [48, 5, -1.5, 31.0, 1, 36.6], [56, -9, 7.0, 31.4, -1, 36.8], [70, 16, 4.0, 31.2, 1, 36.7],
+].map(([ahead, side, up, join, from, leave], i) => ({ ahead, side, up, join, from, leave, i, spot: V3().set(-10.5 + (i * 7.3) % 21, 40.02, -36.5 + (i * 2.9) % 5) }));
+function company(b, t, out) {
+  const S = calm(t), n = (k, w) => noise1(t * w + b.i * 7.7, 60 + b.i * 3 + k);
+  const come = 1 - smooth(b.join - 1.0, b.join + 0.5, t), size = Math.min(1, b.ahead / 16);
+  out.copy(S.p)
+    .addScaledVector(S.f, b.ahead * (1 + 0.30 * n(0, 0.55)) - come * 0.6 * b.ahead)
+    .addScaledVector(S.r, b.side + (1.1 + 2.4 * size) * n(1, 0.75) + b.from * come * (22 + b.ahead))
+    .addScaledVector(S.u, b.up + (0.8 + 1.6 * size) * n(2, 0.9) + come * 9 + 0.10 * Math.sin(t * 11 + b.i));
+  // home: each to her own landing place on the board
+  const land = smooth(b.leave - 0.1, b.leave + 1.5, t);
+  if (land > 0) { _c.copy(b.spot); _c.y += 7 * (1 - land) * land * 4; _c.z -= 10 * (1 - land); out.lerp(_c, land); }
+  return land > 0.985 ? 0 : 1;
 }
 
-// ---------------------------------------------------------------------------
-// 1) Hive-front traffic: a set of closed-form loops around the hive front.
-// Each bee has a seed; its path is a small arc / hover / landing blend.
-const HIVE_FRONT = { count: 26, seed: 4242 };
-const hiveBees = [];
-function initHiveBees() {
-  const r = rng(HIVE_FRONT.seed);
-  for (let i = 0; i < HIVE_FRONT.count; i++) {
-    const kind = r.pick(['arrive', 'depart', 'hover', 'land']);
-    hiveBees.push({
-      kind,
-      phase: r.range(0, TAU),
-      speed: r.range(0.5, 1.1),
-      radius: r.range(6, 26),
-      height: r.range(38, 60),
-      cx: r.range(-14, 14),
-      cz: r.range(-46, -30),
-      arc: r.range(0.6, 1.8),
-      seed: r(),
-      landT: r.range(0, 1),
-      size: r.range(0.9, 1.08),
+// --- two: the traffic at the door ------------------------------------------------
+const TRAFFIC = (() => {
+  const r = rng(4242), list = [];
+  for (let i = 0; i < 40; i++) {
+    const a = r.range(-0.95, 0.95), far = r.range(110, 300);
+    list.push({
+      out: i % 5 < 2, T: r.range(5.5, 9), o: r(), seed: r(), size: r.range(0.92, 1.06),
+      far: V3().set(Math.sin(a) * far, r.range(75, 170), -30 - Math.cos(a) * far),
+      gate: V3().set(r.range(-12, 12), r.range(43.5, 54), r.range(-58, -44)), spot: V3().set(r.range(-11, 11), 40.02, r.range(-38, -31)),
     });
   }
+  return list;
+})();
+const bez = (o, a, b, c, d, t) => { const s = 1 - t; return o.set(0, 0, 0).addScaledVector(a, s * s * s).addScaledVector(b, 3 * s * s * t).addScaledVector(c, 3 * s * t * t).addScaledVector(d, t * t * t); };
+function traffic(b, t, out) {
+  let c = (t / b.T + b.o) % 1;
+  if (b.out) c = 1 - c;                                   // the same way, flown outwards
+  const fly = clamp(c / 0.78), s = b.out ? 1 - Math.pow(1 - fly, 0.62) : 1 - Math.pow(1 - fly, 1.7);
+  _b.copy(b.gate).lerp(b.far, 0.35); _b.y += 12;
+  bez(out, b.far, _b, b.gate, b.spot, s);
+  const hang = smooth(0.55, 0.8, fly) * (1 - smooth(0.88, 1, fly));
+  out.x += 1.6 * hang * Math.sin(t * 3.1 + b.seed * 40); out.y += 0.9 * hang * Math.sin(t * 4.3 + b.seed * 70);
+  if (c > 0.78) out.z += (c - 0.78) / 0.22 * (-26.5 - b.spot.z);              // on foot, in through the slot
+  return 1 - smooth(0.965, 1, fly);
 }
 
-// evaluate one hive-front bee at time t -> position, quaternion, fly, wing
-function evalHive(b, t, outP, outQ) {
-  const tt = t * b.speed + b.phase;
-  let fly = 1, wing = 1;
-  if (b.kind === 'hover') {
-    // small sweeping arc in front of the board, facing the hive
-    const a = tt * 0.7;
-    outP.set(b.cx + Math.cos(a) * b.radius * 0.4, b.height + Math.sin(a * 1.3) * 1.5, b.cz + Math.sin(a) * b.radius * 0.4);
-    _v.set(0, b.height, -30).sub(outP).normalize(); // face the hive
-    faceDir(_v, _u.set(0, 1, 0), Math.sin(a) * 0.2, outQ);
-    fly = 1; wing = 1;
-  } else if (b.kind === 'arrive') {
-    // come from the meadow toward the board, then land
-    const cyc = (tt * 0.12 + b.landT) % 1;
-    const approach = smooth(0, 0.7, cyc);
-    const land = smooth(0.7, 0.95, cyc);
-    const start = _v.set(b.cx + 60, b.height + 20, b.cz - 90);
-    const end = _v2.set(b.cx, 40.2, b.cz + 4);
-    outP.lerpVectors(start, end, approach);
-    outP.y += Math.sin(approach * Math.PI) * 6;
-    // direction of travel
-    const dir = _v2.clone().sub(start).normalize();
-    faceDir(dir, _u.set(0, 1, 0), Math.sin(tt) * 0.15, outQ);
-    fly = 1 - land; wing = 1 - land * 0.9;
-    if (land > 0.9) { outP.y = 40.05; }
-  } else if (b.kind === 'depart') {
-    const cyc = (tt * 0.12 + b.landT) % 1;
-    const takeoff = smooth(0, 0.3, cyc);
-    const out = _v.set(b.cx, 40.2, b.cz + 4);
-    const away = _v2.set(b.cx + 50, b.height + 24, b.cz - 80);
-    outP.lerpVectors(out, away, takeoff);
-    outP.y += Math.sin(takeoff * Math.PI) * 4;
-    const dir = away.clone().sub(out).normalize();
-    faceDir(dir, _u.set(0, 1, 0), Math.sin(tt * 1.3) * 0.2, outQ);
-    fly = takeoff; wing = takeoff;
-  } else { // land
-    const cyc = (tt * 0.1 + b.landT) % 1;
-    const a = cyc * TAU;
-    outP.set(b.cx + Math.cos(a) * b.radius * 0.3, b.height + Math.sin(a * 2) * 2, b.cz + Math.sin(a) * b.radius * 0.3);
-    const dir = _v.set(-Math.sin(a), 0, Math.cos(a)).normalize();
-    faceDir(dir, _u.set(0, 1, 0), 0.1 * Math.sin(a * 2), outQ);
-    fly = 1; wing = 1;
+// --- three: workers in the flower field, hanging before one bloom after another ----
+const FIELD = (() => {
+  const r = rng(31337), list = [];
+  for (let i = 0; i < 30; i++) {
+    const t0 = r.range(15.5, 26.5), v = pose(t0), f = V3().set(0, 0, -1).applyQuaternion(v.quat).setY(0).normalize(), s = V3().set(-f.z, 0, f.x);
+    const c = v.pos.clone().addScaledVector(f, r.range(22, 150)).addScaledVector(s, (r() < 0.5 ? -1 : 1) * r.range(9, 80));
+    c.y = Math.max(groundY(c.x, c.z) + 30, v.pos.y + r.range(-26, 9));
+    if (i === 0) c.copy(sfPoint(-5.0, 2.6, 7));
+    if (i === 1) c.copy(sfPoint(6.0, 4.0, 11));
+    list.push({ c, seed: r(), size: r.range(0.92, 1.06), reach: i < 2 ? 3 : r.range(5, 16) });
   }
-  return { fly, wing };
+  return list;
+})();
+function field(b, t, out) {
+  // rest at a flower, dart to the next, rest again
+  const T = 1.5 + b.seed, k = t / T + b.seed * 9, i = Math.floor(k), e = smooth(0.62, 1, k - i), at = (j, c) => noise1(j * 1.37 + 0.5, 200 + c + Math.floor(b.seed * 900)) * b.reach * 1.6;
+  out.set(lerp(at(i, 0), at(i + 1, 0), e), 0.35 * lerp(at(i, 1), at(i + 1, 1), e), lerp(at(i, 2), at(i + 1, 2), e)).add(b.c);
+  out.y += 0.35 * Math.sin(t * 5.1 + b.seed * 50); out.x += 0.3 * Math.sin(t * 3.7 + b.seed * 80);
+  return 1;
 }
 
-// ---------------------------------------------------------------------------
-// 2) Return company: 9 bees following pose(t+dt) with offsets, thinning out
-// before the landing.  Two ride close (rides:true).
-const COMPANY = { count: 9, seed: 777 };
-const company = [];
-function initCompany() {
-  const r = rng(COMPANY.seed);
-  for (let i = 0; i < COMPANY.count; i++) {
-    company.push({
-      ahead: r.range(12, 70),
-      side: r.range(6, 40) * (r() < 0.5 ? -1 : 1),
-      vert: r.range(3, 18) * (r() < 0.5 ? -1 : 1),
-      rhythm: r.range(0.3, 0.9),
-      phase: r.range(0, TAU),
-      wander: r.range(0.5, 1.5),
-      close: i < 2,
-      size: r.range(0.9, 1.08),
-      seed: r(),
-      landSpot: r.range(0, 1),
-    });
-  }
+// --- four: the ones who shoot past in the open ----------------------------------------
+// when, how far ahead, right, up, and which way across (right, up, forward) in cm/s
+const PASSERS = [[9.0, 13, 1.5, 1.2, 105, 12, 60], [9.85, 9, -2.2, 0.8, -120, 10, -20], [11.7, 15, 3.0, 2.2, 90, 6, -60], [14.75, 8.5, 2.0, 1.4, 80, 14, 150], [16.7, 11, -2.0, 1.0, -130, 0, 40], [18.5, 16, 3.0, 2.5, 95, -8, -10], [27.6, 14, 2.5, 1.0, 110, 10, 40], [28.55, 12, -3.0, 1.8, -90, 8, 60]].map((p, i) => {
+  const S = calm(p[0]);
+  return { i, t0: p[0], p: S.p.clone().addScaledVector(S.f, p[1]).addScaledVector(S.r, p[2]).addScaledVector(S.u, p[3]), v: V3().addScaledVector(S.r, p[4]).addScaledVector(S.u, p[5]).addScaledVector(S.f, p[6]) };
+});
+function passer(b, t, out) {
+  const d = t - b.t0;
+  out.copy(b.p).addScaledVector(b.v, d * (0.72 + 0.28 * Math.min(1, Math.abs(d) * 2)));
+  out.y += 1.3 * Math.sin(d * 5 + b.i) + 9 * d * d; out.x += 1.6 * Math.sin(d * 3.3 + b.i * 2);
+  return 1;
 }
 
-const _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _cf = new THREE.Vector3(), _cr = new THREE.Vector3(), _cu = new THREE.Vector3();
-function evalCompany(b, t, outP, outQ) {
-  // follow the camera's own path a little ahead
-  const tt = clamp(t + b.ahead / 120, 0, 45);
-  const view = pose(tt);
-  _cp.copy(view.pos); _cq.copy(view.quat);
-  _cf.set(0, 0, -1).applyQuaternion(_cq);
-  _cr.set(1, 0, 0).applyQuaternion(_cq);
-  _cu.set(0, 1, 0).applyQuaternion(_cq);
-  // slow relative wandering
-  const w = t * b.rhythm + b.phase;
-  const wx = noise1(w, b.seed * 91) * b.wander;
-  const wy = noise1(w * 1.2, b.seed * 57) * b.wander * 0.6;
-  const wz = noise1(w * 0.8, b.seed * 33) * b.wander;
-  outP.copy(_cp)
-    .addScaledVector(_cf, b.ahead + wx * 6)
-    .addScaledVector(_cr, b.side + wz * 5)
-    .addScaledVector(_cu, b.vert + wy * 4);
-  // thin out before landing (t>36): spread toward the board
-  const thin = smooth(36, 37.4, t);
-  if (thin > 0) {
-    const bx = -12 + b.landSpot * 24;
-    outP.lerp(_v.set(bx, 40.3, -34 - b.landSpot * 4), thin);
-  }
-  // orientation: face travel direction (camera forward), bank with wandering
-  const dir = _cf.clone().addScaledVector(_cr, wx * 0.3).normalize();
-  const bank = clamp(wx * 0.4 + wz * 0.2, -0.6, 0.6);
-  faceDir(dir, _cu, bank, outQ);
-  const speed = 1;
-  pitchQuat(outQ, lerp(-15 * DEG, 0, clamp(speed / 3, 0, 1)), outQ);
-  return { fly: 1, wing: 1 };
-}
-
-// ---------------------------------------------------------------------------
-// 3) Flower-field workers: ~14 bees working flowers 1-5 m away, crossing now
-// and then 25-60 cm in front of the camera.
-const FIELD = { count: 14, seed: 31337 };
-const fieldBees = [];
-function initField() {
-  const r = rng(FIELD.seed);
-  for (let i = 0; i < FIELD.count; i++) {
-    // pick a flower near the field
-    const fx = r.range(40, 460), fz = r.range(-1330, -880);
-    fieldBees.push({
-      fx, fz, fy: groundY(fx, fz) + r.range(8, 30),
-      radius: r.range(4, 16),
-      speed: r.range(0.4, 1.0),
-      phase: r.range(0, TAU),
-      cross: r() < 0.4,
-      crossPhase: r.range(0, TAU),
-      size: r.range(0.9, 1.08),
-      seed: r(),
-    });
-  }
-}
-
-function evalField(b, t, outP, outQ) {
-  const tt = t * b.speed + b.phase;
-  if (b.cross) {
-    // cross in front of the camera: a straight line through a point 25-60 cm ahead
-    const view = pose(t);
-    _cp.copy(view.pos); _cq.copy(view.quat);
-    _cf.set(0, 0, -1).applyQuaternion(_cq);
-    _cr.set(1, 0, 0).applyQuaternion(_cq);
-    const ahead = 25 + (b.seed * 35);
-    const centre = _v.copy(_cp).addScaledVector(_cf, ahead);
-    const a = (t * 0.5 + b.crossPhase) % TAU;
-    const off = Math.cos(a) * 40;
-    outP.copy(centre).addScaledVector(_cr, off).addScaledVector(_cu.set(0, 1, 0), Math.sin(a * 1.3) * 6);
-    const dir = _cr.clone().multiplyScalar(-Math.sin(a)).add(_cu.set(0, 1, 0).multiplyScalar(Math.cos(a * 1.3) * 0.3)).normalize();
-    faceDir(dir, _cu.set(0, 1, 0), Math.sin(a) * 0.3, outQ);
-    return { fly: 1, wing: 1 };
-  }
-  // orbit a flower
-  const a = tt * 0.8;
-  outP.set(b.fx + Math.cos(a) * b.radius, b.fy + Math.sin(a * 1.7) * 3, b.fz + Math.sin(a) * b.radius);
-  const dir = _v.set(-Math.sin(a), Math.cos(a * 1.7) * 0.3, Math.cos(a)).normalize();
-  faceDir(dir, _u.set(0, 1, 0), Math.sin(a) * 0.25, outQ);
-  return { fly: 1, wing: 1 };
-}
-
-// ---------------------------------------------------------------------------
-// 4) Two outbound crossers at ~11.8 and ~14.6, passing with 20 cm to spare
-const CROSSERS = [
-  { t0: 11.8, seed: 11 },
-  { t0: 14.6, seed: 22 },
-];
-function evalCrosser(c, t, outP, outQ) {
-  const dt = t - c.t0;
-  const view = pose(c.t0);
-  _cp.copy(view.pos); _cq.copy(view.quat);
-  _cf.set(0, 0, -1).applyQuaternion(_cq);
-  _cr.set(1, 0, 0).applyQuaternion(_cq);
-  _cu.set(0, 1, 0).applyQuaternion(_cq);
-  // approach from the side, pass 20 cm to the right, leave
-  const span = 3.0; // seconds around the crossing
-  const k = clamp(dt / span + 0.5, 0, 1);
-  const side = 20;
-  const along = lerp(-60, 60, k);
-  const across = side + Math.sin(k * Math.PI) * 4;
-  outP.copy(_cp)
-    .addScaledVector(_cf, along)
-    .addScaledVector(_cr, across)
-    .addScaledVector(_cu, Math.sin(k * Math.PI) * 3);
-  const dir = _cf.clone().multiplyScalar(1).addScaledVector(_cr, 0.2).normalize();
-  faceDir(dir, _cu, Math.sin(k * Math.PI) * 0.3, outQ);
-  return { fly: 1, wing: 1 };
-}
-
-// ---------------------------------------------------------------------------
-// main builder
-export async function buildFlight(ctx) {
-  const { breathe } = ctx;
-  initHiveBees(); initCompany(); initField();
+export async function buildFlight({ breathe = async () => {} } = {}) {
+  const NEAR = 20, FAR = 80;
+  const mates = new Bees({ count: COMPANY.length, detail: 'near', rides: true }), near = new Bees({ count: NEAR, detail: 'near' }), far = new Bees({ count: FAR, detail: 'far' });
+  const group = new THREE.Group(), over = new THREE.Group();
+  for (const b of [mates, near, far]) { group.add(b.group); over.add(b.over); }
   await breathe();
 
-  const nearBees = new Bees({ count: 10, detail: 'near', rides: true });
-  const farBees = new Bees({ count: 60, detail: 'far', rides: true });
-  const group = new THREE.Group(); group.add(nearBees.group); group.add(farBees.group);
-  const over = new THREE.Group(); over.add(nearBees.over); over.add(farBees.over);
-
-  const _pos = new THREE.Vector3(), _quat = new THREE.Quaternion();
-  const _cp = new THREE.Vector3();
+  const p = V3(), p0 = V3(), p1 = V3(), v = V3(), acc = V3(), eye = V3(), H = 1 / 60;
+  const fr = new THREE.Frustum(), pv = new THREE.Matrix4(), ball = new THREE.Sphere(V3(), 1.5);
+  let list = [];
+  function add(kind, b, t, seed, size, mate) {
+    const wing = kind(b, t, p); kind(b, t - H, p0); kind(b, t + H, p1);
+    const d = p.distanceTo(eye);
+    ball.center.copy(p);
+    if (d > 1200 || !fr.intersectsSphere(ball)) return;
+    v.subVectors(p1, p0).multiplyScalar(0.5 / H); acc.copy(p1).add(p0).addScaledVector(p, -2).multiplyScalar(1 / (H * H));
+    const speed = v.length(), slow = 1 - smooth(12, 95, speed);
+    if (acc.length() > 1400) acc.setLength(1400);
+    // lift points against gravity and into the turn
+    _u.set(0, G, 0).addScaledVector(acc, 0.75).normalize();
+    _f.copy(v); _f.y *= 0.55;
+    if (speed < 14) _f.lerp(_a.set(Math.sin(seed * 40 + t * 0.35), 0, Math.cos(seed * 40 + t * 0.35)).multiplyScalar(14), 1 - speed / 14);
+    if (wing < 0.02) { _u.set(0, 1, 0); _f.set(0.25 * Math.sin(seed * 60), 0, b.out ? -1 : 1); }
+    _f.normalize(); _r.crossVectors(_f, _u).normalize(); _u.crossVectors(_r, _f).normalize();
+    _q.setFromRotationMatrix(_m.makeBasis(_r, _u, _f.negate())).multiply(new THREE.Quaternion().setFromAxisAngle(X, wing * (0.10 + 0.52 * slow)));
+    // nobody flies through her head
+    if (d < 2.4) p.addScaledVector(_a.subVectors(p, eye).normalize(), 2.4 - d);
+    list.push({ d, mate, p: p.clone(), q: _q.clone(), wing, seed, size, walk: wing < 0.02 ? clamp(speed / 3) : 0 });
+  }
+  const put = (bees, i, b, t) => bees.put(i, b.p, b.q, {
+    size: b.size, gait: t * 14 + b.seed * 9, walk: b.walk, fly: b.wing, wing: (t * 23.7 + b.seed * 5) % 1, head: [0.25 * noise1(t * 1.3 + b.seed * 90, 7), 0.10 * noise1(t * 1.1 + b.seed * 70, 8)],
+    probe: 0, ant: [t * 2.1 + b.seed * 9, t * 2.5 + b.seed * 4], breathe: t * 3 + b.seed * 10, pollen: b.seed > 0.35 ? 0.9 : 0, seed: b.seed,
+  });
 
   function update(t, camera, view) {
-    const vis = t >= 5 && t <= 39.6;
-    group.visible = vis; over.visible = vis;
-    if (!vis) return;
-    _cp.copy(view.pos);
-
-    let nearCount = 0, farCount = 0;
-    const nearList = [];
-
-    function consider(p, q, fly, wing, size, seed, rides, gait) {
-      const d = p.distanceTo(_cp);
-      if (d > 900) return; // skip beyond 9 m
-      if (d < 45 && nearCount < 10) { nearList.push([d, p.clone(), q.clone(), fly, wing, size, seed, rides, gait]); }
-      else if (farCount < 60) {
-        farBees.put(farCount, p, q, { size, gait: gait || 0, walk: 0, fly, wing, head: [0, 0], probe: 0, ant: [0, 0], breathe: t * 2 + seed * 10, pollen: 0, seed });
-        farCount++;
-      }
+    eye.copy(camera.position); list = [];
+    camera.updateMatrixWorld();
+    fr.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    if (t > 29.6 && t < 38.2) for (const b of COMPANY) if (t > b.join - 1) add(company, b, t, (b.i * 0.381 + 0.17) % 1, 0.94 + 0.02 * (b.i % 6), true);
+    if (t < 12 || t > 32) for (const b of TRAFFIC) add(traffic, b, t, b.seed, b.size);
+    if (t > 14.5 && t < 28.5) for (const b of FIELD) add(field, b, t, b.seed, b.size);
+    for (const b of PASSERS) if (Math.abs(t - b.t0) < 1.7) add(passer, b, t, (b.i * 0.29 + 0.4) % 1, 1);
+    list.sort((a, b) => a.d - b.d);
+    let m = 0, n = 0, k = 0;
+    for (const b of list) {
+      if (b.mate) put(mates, m++, b, t);
+      else if (n < NEAR && b.d < 45) put(near, n++, b, t);
+      else if (k < FAR) put(far, k++, b, t);
     }
-
-    // hive front traffic (t 5..12 and 32..39.6)
-    if ((t >= 5 && t <= 12) || (t >= 32 && t <= 39.6)) {
-      for (let i = 0; i < hiveBees.length; i++) {
-        const b = hiveBees[i];
-        const r = evalHive(b, t, _pos, _quat);
-        consider(_pos, _quat, r.fly, r.wing, b.size, b.seed, false, 0);
-      }
-    }
-    // return company (31.2..36.8)
-    if (t >= 31.2 && t <= 36.8) {
-      for (let i = 0; i < company.length; i++) {
-        const b = company[i];
-        const r = evalCompany(b, t, _pos, _quat);
-        consider(_pos, _quat, r.fly, r.wing, b.size, b.seed, b.close, 0);
-      }
-    }
-    // flower field (16..27)
-    if (t >= 16 && t <= 27) {
-      for (let i = 0; i < fieldBees.length; i++) {
-        const b = fieldBees[i];
-        const r = evalField(b, t, _pos, _quat);
-        consider(_pos, _quat, r.fly, r.wing, b.size, b.seed, false, 0);
-      }
-    }
-    // crossers
-    for (let i = 0; i < CROSSERS.length; i++) {
-      const c = CROSSERS[i];
-      if (Math.abs(t - c.t0) < 1.6) {
-        const r = evalCrosser(c, t, _pos, _quat);
-        consider(_pos, _quat, r.fly, r.wing, 1.0, c.seed, false, 0);
-      }
-    }
-
-    // near pool: nearest first
-    nearList.sort((a, b) => a[0] - b[0]);
-    for (let k = 0; k < nearList.length && nearCount < 10; k++) {
-      const [d, p, q, fly, wing, size, seed, rides, gait] = nearList[k];
-      nearBees.put(nearCount, p, q, { size, gait, walk: 0, fly, wing, head: [0, 0], probe: 0, ant: [0, 0], breathe: t * 2 + seed * 10, pollen: 0, seed });
-      nearCount++;
-    }
-    nearBees.setCount(nearCount); nearBees.commit();
-    farBees.setCount(farCount); farBees.commit();
+    mates.setCount(m); near.setCount(n); far.setCount(k);
+    mates.commit(); near.commit(); far.commit();
   }
-
   return { group, over, from: 5, to: 39.6, update };
 }

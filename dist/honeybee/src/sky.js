@@ -55,7 +55,7 @@ void main() {
     vec2 cp = d.xz / (el + 0.18);
     float cir = fbm(cp * vec2(0.55, 1.9) + vec2(3.1, 8.7));
     cir = smoothstep(0.52, 0.86, cir) * smoothstep(0.02, 0.22, el);
-    vec3 cirCol = mix(vec3(0.30, 0.26, 0.34), vec3(1.15, 0.72, 0.55), pow(sd, 3.0));
+    vec3 cirCol = mix(vec3(0.92, 0.66, 0.66), vec3(1.6, 0.95, 0.60), pow(sd, 3.0));
     col = mix(col, cirCol, cir * 0.35);
   }
 
@@ -72,8 +72,8 @@ void main() {
     float lit = fbm(sp * 0.5 + vec2(11.3, 4.9)) * 0.72 + fbm(sp * 1.7 + vec2(31.7, 17.2)) * 0.28;
     float thick = clamp((dens - lit) * 6.0 + 0.45, 0.0, 1.0);
     float rim = pow(sd, 5.0) * (1.0 - thick);
-    vec3 shadowCol = mix(vec3(0.34, 0.28, 0.38), vec3(0.55, 0.38, 0.42), pow(sd, 2.0));
-    vec3 litCol = mix(vec3(0.95, 0.80, 0.72), vec3(1.35, 0.85, 0.55), pow(sd, 3.0));
+    vec3 shadowCol = mix(vec3(0.46, 0.42, 0.58), vec3(0.75, 0.48, 0.48), pow(sd, 2.0));
+    vec3 litCol = mix(vec3(1.30, 0.98, 0.86), vec3(1.9, 1.15, 0.70), pow(sd, 3.0));
     vec3 cloud = mix(shadowCol, litCol, 1.0 - thick);
     cloud += vec3(1.3, 0.65, 0.35) * rim * 0.9;
     // Fade the deck out at the horizon into the haze.

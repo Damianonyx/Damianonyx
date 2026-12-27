@@ -156,7 +156,7 @@ const BODY = /* glsl */`
     float near = smoothstep(4., 1.2, dist);
     s.alb = mix(vec3(.020, .012, .008), vec3(.050, .026, .014), g1);
     s.n = normalize(s.n + near*.22*vec3(0., c.x, c.y));
-    s.rough = .16; s.coat = 1.; s.spec = .05;
+    s.rough = .30; s.coat = .55; s.spec = .05;
   } else if (id < 4.5) { s.alb = vec3(.02, .012, .008); s.rough = .08; s.coat = 1.; }
   else if (id < 5.5) { s.alb = vec3(.085, .040, .018); s.rough = .3; s.coat = .4; }
   else if (id < 6.5) { s.alb = mix(vec3(.20, .085, .035), vec3(.34, .15, .06), vPart.w); s.rough = .35; s.coat = .3; s.trans = .4; s.transCol = vec3(1.4, .7, .35); }

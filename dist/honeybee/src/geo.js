@@ -144,7 +144,8 @@ export class Geo {
         A.set(b[0] - p[0], b[1] - p[1], b[2] - p[2]);
         B.set(a[0] - p[0], a[1] - p[1], a[2] - p[2]);
         A.cross(B);
-        P[0] = p[0]; P[1] = p[1]; P[2] = p[2];
+        const at = u > uu || v > vv ? fn(u, v) : p;             // closed shapes meet exactly
+        P[0] = at[0]; P[1] = at[1]; P[2] = at[2];
         const d = typeof side === 'function' ? side(P) : side;
         if (A.lengthSq() < 1e-22) A.set(...(d ?? [0, 1, 0]));
         A.normalize();

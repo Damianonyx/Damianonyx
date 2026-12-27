@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp, lerp, smooth, rng, TAU } from './util.js';
-import { SF, discHeight, groundY } from './layout.js';
+import { SF, TASTE, discHeight, groundY } from './layout.js';
 import { Geo, V, instances } from './geo.js';
 import { lit, casts } from './shared.js';
 import { CUES } from './camera.js';
@@ -38,7 +38,7 @@ function sheet(g, cols, rows, fn, col) {
     const p = fn(uu, vv), a = fn(uu + e, vv), b = fn(uu, vv + e);
     const n = V(b[0] - p[0], b[1] - p[1], b[2] - p[2]).cross(V(a[0] - p[0], a[1] - p[1], a[2] - p[2]));
     if (n.lengthSq() < 1e-20) n.set(0, 1, 0);
-    g.vert(p, n.normalize(), u, v, col(u, v));
+    g.vert(u > uu || v > vv ? fn(u, v) : p, n.normalize(), u, v, col(u, v));             // closed shapes meet exactly
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const a = base + j * (cols + 1) + i, c = a + cols + 1;
@@ -222,11 +222,14 @@ export async function buildSunflower({ breathe = async () => {} } = {}) {
   const well = all[drink.i], nect = new Geo();
   sheet(nect, 24, 6, (u, v) => { const a = u * TAU, R = 0.088 * v; return [Math.cos(a) * R, 0.012 * v * v, Math.sin(a) * R]; }, () => [0.8, 0.5, 0.12, 1]);
   const uLevel = { value: 0.15 };
+  TASTE.nectar.set(0, 0.125, 0).applyMatrix4(well.m);
   add(instances(nect, lit({
     side: THREE.DoubleSide, uniforms: { uLevel }, vertHead: 'uniform float uLevel;',
     vert: 'w = M*vec4(position + vec3(0., uLevel + .0016*sin(length(position.xz)*160. - uTime*38.), 0.), 1.); n = normalize(mat3(M)*vec3(0., 1., 0.));',
-    frag: `s.alb = vec3(.52, .24, .035); s.rough = .05; s.coat = 1.; s.spec = .05; s.trans = .8; s.transCol = vec3(1.3, .9, .35);
-      s.n = normalize(s.n + (vec3(tex(vUv*2. + uTime*.2).r, 0., tex(vUv*2.3 - uTime*.17).g) - .5)*.10);`,
+    frag: `float edge = length(vUv.y*vec2(1., 0.));
+      s.n = normalize(s.n + .34*edge*edge*vec3(sin(vUv.x*6.283), .2, cos(vUv.x*6.283)) + (vec3(tex(vUv*2. + uTime*.2).r, 0., tex(vUv*2.3 - uTime*.17).g) - .5)*.12);
+      s.alb = mix(vec3(.40, .17, .015), vec3(.70, .36, .03), edge); s.rough = .30; s.spec = .010; s.coat = .03; s.trans = .5; s.transCol = vec3(1.3, .8, .2);
+      s.emit = vec3(.34, .15, .015)*(.6 + edge);`,
   }), [{ m: well.m, seed: well.seed }]), false);
 
   // --- the cushion under the florets, and the green back of the head --------------

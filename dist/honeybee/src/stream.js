@@ -132,63 +132,66 @@ varying vec2 vSD;
 `;
 
 const WATER_FRAG_MAIN = /* glsl */`
-vec2 sd = vSD;
-float t = uTime;
-vec3 n1 = waterN(sd, t);
-vec3 n2 = waterN(sd * 3.1 + 11.0, t * 1.7);
-vec3 n = normalize(vec3(n1.x + n2.x * 0.45, 1.0, n1.z + n2.z * 0.45));
-s.n = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.85));
-s.alb = vec3(0.0);
-s.rough = 0.08;
-s.spec = 0.0;
-s.coat = 0.0;
-
-vec3 Vv = V;
-vec3 R = reflect(-Vv, s.n);
-R.y = abs(R.y) * 0.6 + 0.02;
-R = normalize(R);
-
-// refraction: bend the view ray into the water, intersect the bed analytically
-float depth = depthAt(sd.y);
-vec3 rr = refract(-Vv, s.n, 0.75);
-float bedDist = depth / max(0.08, -rr.y);
-vec2 bedP = sd + rr.xz * bedDist;
-vec3 bed = bedAlb(bedP, t);
-vec3 trans = exp(-vec3(0.42, 0.16, 0.20) * depth * 0.55);
-vec3 refr = bed * trans + vec3(0.012, 0.045, 0.030) * (1.0 - trans);
-
-// reflection: sky, darkened/greened by the banks
-vec3 skyR = sky(R, 1.5);
-vec3 bank = bankRefl(R, sd);
-float bankMix = clamp(bank.g * 40.0, 0.0, 1.0);
-vec3 refl = mix(skyR, bank, bankMix);
-float fres = 0.02 + 0.98 * pow(1.0 - max(0.0, dot(Vv, s.n)), 5.0);
-
-// sun glitter: two sharp GGX lobes, HDR sparkles only in small highlights
-vec3 H = normalize(uSun + Vv);
-float nh = max(0.0, dot(s.n, H));
-float g1 = pow(nh, 900.0) * 22.0;
-float g2 = pow(nh, 160.0) * 2.2;
-float sparkle = (g1 + g2) * (0.35 + 0.65 * tex(sd * 0.9 + vec2(0.0, t * 0.7)).a);
-vec3 sunCol = vec3(1.0, 0.62, 0.30) * 3.0;
-
-// foam threads and bubbles downstream of rocks
-float foam = 0.0;
+vec2 sd = vSD; float t = uTime;
+vec3 along = normalize(vec3(vC.r * 2.0 - 1.0, 0.0, vC.g * 2.0 - 1.0)), across = vec3(-along.z, 0.0, along.x);
+float foot = dist * 0.0011 / max(V.y, 0.06);              // how much water one pixel covers
+float mid = 1.0 - smooth(20.0, 62.0, abs(sd.y));
+vec2 warp = (tex(sd * 0.0085 + vec2(t * 0.09, 0.0)).rg - 0.5) * 9.0;
+vec2 p = sd + warp + vec2(t * 21.0, 0.0);
+vec2 g = vec2(0.0); float lost = 0.0;
+// wave trains, long to short; what a pixel cannot hold goes into the glitter
+for (int i = 0; i < 9; i++) {
+  float fi = float(i), k = 0.13 * pow(1.50, fi), an = 1.1 * sin(fi * 2.4 + 0.6);
+  vec2 d = vec2(cos(an), sin(an));
+  float keep = 1.0 / (1.0 + pow(foot * k * 0.75, 2.0)), a = 0.060 * pow(0.86, fi) * (0.45 + 0.55 * mid);
+  a *= 0.45 + 1.1 * tex(sd * (0.006 + 0.002 * fi) + vec2(t * 0.045, fi * 0.137)).g;
+  g += d * a * keep * cos(dot(d, p) * k + t * (0.9 + 0.8 * fi) + fi * 1.9);
+  lost += a * a * (1.0 - keep) * 0.5;
+}
+// wakes spreading from the stones
 for (int i = 0; i < 26; i++) {
-  vec4 rk = uRocks[i];
-  float ds = sd.x - rk.x, dd = sd.y - rk.y;
-  float behind = -ds;
-  if (behind > 0.0 && behind < 90.0 && abs(dd) < rk.z * 1.6 + behind * 0.12) {
-    float w = exp(-behind * 0.035) * (1.0 - abs(dd) / (rk.z * 1.6 + behind * 0.12));
-    foam += w * rk.w;
+  vec2 q = sd - uRocks[i].xy; float rr = uRocks[i].z, l = length(q);
+  if (l < rr * 1.2 + 40.0) {
+    float e = l - rr, x = -q.x, wake = smooth(-4.0, 6.0, x);
+    g += q / max(l, 1.0) * (0.20 * exp(-max(e, 0.0) * 0.09) * cos(e * 0.95 - t * 7.0) + 0.16 * wake * exp(-max(e, 0.0) * 0.05) * cos(abs(q.y) * 0.8 + x * 0.35 + t * 5.0));
   }
 }
-foam *= smooth(0.45, 0.75, tex(sd * vec2(0.35, 0.9) + vec2(0.0, t * 0.9)).b);
-foam += smooth(0.72, 0.9, tex(sd * 1.7 + vec2(0.0, t * 1.3)).a) * 0.25 * (1.0 - smooth(0.0, 10.0, abs(sd.y)));
+vec3 n = normalize(across * (-g.y) + along * (-g.x) + vec3(0.0, 1.0, 0.0));
+if (dot(n, V) < 0.02) n = normalize(n + V * (0.03 - dot(n, V)));
+s.n = n; s.alb = vec3(0.0); s.spec = 0.0; s.coat = 0.0; s.rough = 0.2;
 
-vec3 col = mix(refr, refl, fres) + sunCol * sparkle + vec3(0.55, 0.60, 0.58) * foam * 0.5;
+vec3 R = reflect(-V, n); R.y = abs(R.y) + 0.004;
+float nv = max(dot(n, V), 0.0), fres = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+fres *= 1.0 - 0.45 * smooth(0.0, 0.03, lost) * smooth(0.25, 0.02, V.y);
+// what stands on the far bank, mirrored: a dark ragged band under the sky
+float az = atan(R.x, R.z), top = 0.10 + 0.16 * tex(vec2(az * 0.55, 0.21)).r + 0.05 * tex(vec2(az * 3.1, 0.7)).g;
+vec3 hz = sky(normalize(vec3(R.x, 0.04, R.z)), 3.0);
+vec3 veg = mix(vec3(0.022, 0.026, 0.010), vec3(0.070, 0.074, 0.026), tex(vec2(az * 2.0, R.y * 1.5)).b) + hz * 0.13;
+vec3 refl = mix(veg, sky(R, 1.0 + 40.0 * min(lost, 0.05)), smooth(top - 0.05 - lost * 2.0, top + 0.04 + lost * 2.0, R.y));
+
+// down through the water to the pebbles, with the sun's net playing on them
+float depth = max(depthAt(sd.y), 0.5);
+vec3 rr = refract(-V, n, 0.7519); float run = depth / max(0.25, -rr.y);
+vec2 bp = sd + vec2(dot(rr, along), dot(rr, across)) * run;
+vec3 bed = bedAlb(bp, t) * (uSunCol * 0.20 + vec3(0.4, 0.5, 0.5));
+vec3 thru = exp(-vec3(0.075, 0.050, 0.062) * (run + depth));
+vec3 deep = vec3(0.026, 0.040, 0.026);
+vec3 col = mix(mix(deep, bed, thru), refl, fres);
+
+// the sun's road
+vec3 H = normalize(uSun + V); float hn = max(dot(H, n), 0.02), tn = (1.0 - hn * hn) / (hn * hn), s2 = 0.0009 + lost * 1.6;
+float sunF = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+col += uSunCol * min(exp(-tn / (2.0 * s2)) * sunF / (8.0 * s2 * max(nv, 0.12)) * 0.16, 9.0);
+
+// broken water about the stones, and flecks riding the current
+float foam = 0.0;
+for (int i = 0; i < 26; i++) {
+  vec2 q = sd - uRocks[i].xy; float rad = uRocks[i].z, x = -q.x, l = length(q);
+  foam += 0.8 * exp(-abs(l - rad * 0.96) * 0.75) + (x > 0.0 && x < 70.0 ? exp(-x * 0.05) * smooth(rad * 0.75, 0.0, abs(q.y)) * 0.5 : 0.0);
+}
+foam = min(foam, 1.0) * smooth(0.50, 0.68, tex(sd * vec2(0.055, 0.12) + vec2(t * 0.7, 0.0)).b * 0.6 + tex(sd * 0.22 + vec2(t * 1.1, 0.0)).g * 0.45);
+col = mix(col, vec3(0.85, 0.88, 0.90) + uSunCol * 0.10, foam * 0.6);
 s.emit = col;
-s.alb = vec3(0.0);
 `;
 
 // --- build ------------------------------------------------------------------
@@ -222,7 +225,7 @@ export async function buildStream(ctx) {
   const dVals = new Float32Array(ND + 1);
   for (let j = 0; j <= ND; j++) {
     const u = j / ND;
-    dVals[j] = (u < 0.5 ? -1 : 1) * HALF * Math.pow(Math.abs(u * 2 - 1), 0.8);
+    dVals[j] = (u < 0.5 ? -1 : 1) * (HALF + 9) * Math.pow(Math.abs(u * 2 - 1), 0.8);
   }
   const g = new Geo();
   for (let i = 0; i <= NS; i++) {
@@ -230,7 +233,8 @@ export async function buildStream(ctx) {
       const s = sVals[i], d = dVals[j];
       const [x, z] = streamPoint(s, d);
       const y = waterH(s, d, 0);
-      g.vert([x, y, z], [0, 1, 0], [s * 0.02, d * 0.02], [1, 1, 1, 1]);
+      const [ax, az] = streamPoint(s - 3, 0), [bx, bz] = streamPoint(s + 3, 0), l = Math.hypot(bx - ax, bz - az) || 1;
+      g.vert([x, y, z], [0, 1, 0], s, d, [(bx - ax) / l * 0.5 + 0.5, (bz - az) / l * 0.5 + 0.5, 1, 1]);
     }
   }
   for (let i = 0; i < NS; i++) for (let j = 0; j < ND; j++) {
@@ -248,7 +252,7 @@ export async function buildStream(ctx) {
     uniforms: waterUniforms,
     vertHead: WATER_VERT,
     vert: /* glsl */`
-      vSD = vec2(dot(w.xyz - uO, uT), dot(w.xyz - uO, uN));
+      vSD = uv;                                              // along and across the stream, bends and all
     `,
     fragHead: WATER_FRAG,
     frag: WATER_FRAG_MAIN,
@@ -340,33 +344,31 @@ export async function buildStream(ctx) {
 
   // ---------------- rocks ---------------------------------------------------
   {
-    const rg = new Geo();
-    // icosphere template
-    const ico = new THREE.IcosahedronGeometry(1, 2);
-    const pos = ico.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      _v.fromBufferAttribute(pos, i).normalize();
-      const disp = 1 + 0.35 * (vnoise(_v.x * 2.3 + 5, _v.y * 2.3 + _v.z * 1.7) - 0.5) * 2;
-      pos.setXYZ(i, _v.x * disp, _v.y * disp, _v.z * disp);
-    }
-    ico.computeVertexNormals();
-    const tmp = new Geo().from(ico);
+    const tmp = new Geo(), lump = (x, y, z) => 1 + 0.30 * (vnoise(x * 1.9 + 5, y * 1.9 + z * 1.4) - 0.5) + 0.22 * (vnoise(x * 3.7 + z * 2.1 + 9, y * 3.9 - z * 2.6) - 0.5) + 0.07 * (vnoise(x * 9 + z * 5, y * 9 - z * 7 + 3) - 0.5);
+    tmp.sheet(44, 26, (u, v) => {
+      const th = u * Math.PI * 2, ph = v * Math.PI, x = Math.sin(ph) * Math.cos(th), y = Math.cos(ph), z = Math.sin(ph) * Math.sin(th), k = lump(x, y, z);
+      // worn flat facets, rounded where they meet
+      const c = Math.max(Math.abs(x + 0.4 * y) * 1.02, Math.abs(z - 0.3 * x) * 1.04, Math.abs(y + 0.25 * z) * 1.1), q = k * lerp(1, 0.80 / Math.max(c, 0.62), 0.55);
+      return [x * q, y * q, z * q];
+    }, [1, 1, 1, 1], (p) => p);
     const rockGeo = tmp.build();
     const rockMat = lit({
       uniforms: {},
       vertHead: '', vert: '',
       fragHead: '',
       frag: /* glsl */`
-        float m = tex(vW.xz * 0.6 + vW.y * 0.1).g;
-        float wet = 1.0 - smooth(-5.0, -2.0, vW.y);
-        vec3 dry = mix(vec3(0.09, 0.085, 0.075), vec3(0.13, 0.12, 0.10), m);
-        vec3 moss = vec3(0.035, 0.075, 0.025) * (0.6 + 0.8 * tex(vW.xz * 1.3).r);
-        float top = smooth(0.2, 0.7, vN.y);
-        s.alb = mix(dry, moss, top * 0.8);
-        s.alb *= 1.0 - wet * 0.55;
-        s.rough = mix(0.85, 0.25, wet);
-        s.coat = wet * 0.6;
-        s.n = normalize(vN + vec3(tex(vW.xz * 2.0).r - 0.5, 0.0, tex(vW.xz * 2.0).b - 0.5) * 0.5);
+        vec3 q = vW * 0.05; vec3 an = abs(vN); an = pow(an, vec3(4.0)); an /= an.x + an.y + an.z;
+        float big = tex(q.zy).r * an.x + tex(q.xz).r * an.y + tex(q.xy).r * an.z;
+        vec3 p = vW * 0.31; float fine = tex(p.zy).g * an.x + tex(p.xz).g * an.y + tex(p.xy).g * an.z;
+        float line = vW.y + 4.0 + 1.6 * (big - 0.5), wet = 1.0 - smooth(-0.6, 1.8, line);
+        s.alb = mix(vec3(0.085, 0.078, 0.066), vec3(0.27, 0.25, 0.21), big * 0.6 + fine * 0.5);
+        s.alb = mix(s.alb, vec3(0.32, 0.34, 0.24), smooth(0.60, 0.72, tex(p.xz * 0.6 + 0.3).b) * 0.6 * smooth(0.0, 0.4, vN.y));
+        float moss = smooth(0.42, 0.62, big * 0.5 + fine * 0.25 + vN.y * 0.42) * smooth(1.0, 4.0, line);
+        s.alb = mix(s.alb, mix(vec3(0.045, 0.075, 0.012), vec3(0.15, 0.19, 0.035), fine), moss);
+        s.alb *= 1.0 - wet * 0.62;
+        s.rough = mix(0.85, 0.16, wet); s.coat = wet * 0.7;
+        s.n = bump(vN, vW, fine * mix(0.35, 0.8, moss) + big * 0.8, 1.0);
+        s.ao = 0.55 + 0.45 * smooth(-1.0, 6.0, line);
       `,
       cutHead: '', cut: '',
       side: THREE.FrontSide,
@@ -640,13 +642,14 @@ export async function buildStream(ctx) {
         [b.x + side.x * lean * 10, b.y + 80, b.z + side.z * lean * 10],
         [b.x + side.x * lean * 16, b.y + 110, b.z + side.z * lean * 16],
       ];
-      rg.tube(pts, u => 0.5 * (1 - u * 0.6), 10, [0.06, 0.11, 0.035, 1]);
-      // a few leaves
-      for (let k = 0; k < 4; k++) {
-        const u = 0.2 + k * 0.2;
-        const p = pts[Math.min(3, Math.floor(u * 3))];
-        const a = k * 1.7 + i;
-        rg.tube([p, [p[0] + Math.cos(a) * 8, p[1] + 6, p[2] + Math.sin(a) * 8], [p[0] + Math.cos(a) * 16, p[1] + 4, p[2] + Math.sin(a) * 16]], 0.4, 5, [0.05, 0.10, 0.03, 1]);
+      const C = new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)));
+      rg.tube(C.getPoints(44), u => (0.42 - 0.26 * u) * (1 + 0.22 * Math.exp(-Math.pow(((u * 7) % 1) - 0.5, 2) * 260)), 12, u => ((u * 7) % 1 > 0.47 && (u * 7) % 1 < 0.53 ? [0.20, 0.16, 0.06, 1] : [0.10, 0.15, 0.035, 1]));
+      for (let k = 0; k < 6; k++) {
+        const o = C.getPoint((k + 0.5) / 7), a = k * 2.5 + i * 1.3 + 0.6, ca = Math.cos(a), sa = Math.sin(a), L = 24 + 9 * Math.sin(k * 1.7), W = 1.05;
+        rg.sheet(4, 20, (u, v) => {
+          const s = (u - 0.5) * 2, w = W * Math.pow(Math.max(0, 1 - v), 0.6) * smooth(-0.12, 0.12, v), out = L * (0.10 * v + 0.62 * Math.pow(v, 1.5)), up = L * (0.95 * v - 0.62 * v * v * v);
+          return [o.x + ca * out - sa * s * w, o.y + up + 0.22 * w * s * s, o.z + sa * out + ca * s * w];
+        }, (u, v) => [lerp(0.10, 0.17, v), lerp(0.165, 0.19, v), 0.04, 1], [-ca * 0.5, 1, -sa * 0.5]);
       }
     }
     const reedGeo = rg.build();

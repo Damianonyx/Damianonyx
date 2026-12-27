@@ -58,7 +58,12 @@ function filling(seg, rows, height, soft, ap = A - .004) {
   return new Geo().sheet(seg, rows, (u, v) => {
     const phi = u * TAU + TAU / 12, rr = Math.max(v, 1e-3);
     return put(height(rr, phi), wall(phi, ap, soft * (1 - rr * .4)) * rr, phi);
-  }, (u, v) => [1, 1, 1, v], [1, 0, 0]);
+  }, (u, v) => {
+    const phi = u * TAU + TAU / 12, r = wall(phi, 1, soft * (1 - v * .4)) * v;
+    let sum = 0;
+    for (let k = 0; k < 6; k++) sum += Math.pow(Math.max(0, r * Math.cos(phi - k * TAU / 6)), 7);
+    return [1, 1, 1, Math.min(1, Math.pow(sum, 1 / 7) / 1.02)];
+  }, [1, 0, 0]);
 }
 const lumps = (seed, n, amp) => {
   const r = rng(seed), L = [];
@@ -94,6 +99,14 @@ vec3 dent(vec3 n, vec2 q, float f, float k){
   vec2 g = vec2(tex((q + vec2(e, 0.))*f).g - h, tex((q + vec2(0., e))*f).g - h)/e;
   return normalize(n - vec3(0., g)*k*smoothstep(60., 8., length(cameraPosition - vW)*f));
 }
+// the two bright things in the dark, the entrance and the crack in the lid,
+// mirrored in whatever is wet
+vec3 lamps(vec3 w, vec3 R, float nv){
+  vec3 slot = normalize(vec3(clamp(w.x + R.x*20., -9., 9.), 41.6, -25.5) - w);
+  vec2 lid = normalize(vec2(-w.x, 90. - w.y)), r = R.xy/max(length(R.xy), .02);
+  float a = smoothstep(.93, .992, dot(R, slot)), b = smoothstep(.955, .997, dot(r, lid))*smoothstep(.15, .45, length(R.xy));
+  return (vec3(1., .86, .62)*a*5. + vec3(1., .72, .38)*b*3.5)*(.05 + .95*pow(1. - nv, 4.));
+}
 float glow(float nv){ return pow(1. - nv, 2.); }
 vec3 waxTone(vec3 w){
   float zone = tex(w.yz*.045).r, spot = tex(w.yz*.37 + .2).g;
@@ -109,7 +122,7 @@ function waxMaterial() {
     vertHead: WARP_GLSL, vert: WARP_VERT, fragHead: COMB_HEAD,
     frag: `
 {
-  float deep = vC.a, lip = vC.r;
+  float deep = clamp(vC.a, 0., 1.), lip = clamp(vC.r, 0., 1.);
   vec3 c = waxTone(vW)*(.86 + .28*vS.y);
   vec2 along = vec2(vUv.x*1.62, vW.x);
   s.n = dent(s.n, along, 1.3, 0.0108);
@@ -130,7 +143,7 @@ function waxMaterial() {
 const FRAGS = {
   honey: `
   vec2 hp = vW.yz*6.; s.n = normalize(s.n + .035*vec3(0., sin(hp.x*1.3 + hp.y*.7 + vS.x*9.) + .5*sin(hp.y*3.1 + vS.y*7.), sin(hp.y*1.1 - hp.x*.9 + vS.z*8.) + .5*sin(hp.x*2.7 + vS.w*9.)));
-  float edge = vC.a; ${EYE}
+  float edge = clamp(vC.a, 0., 1.); ${EYE}
   // the deeper one looks into it the darker the amber; thin at the rim it glows
   float thick = mix(1., .25, pow(edge, 5.))*mix(.75, 1.15, vS.w);
   vec3 through = exp(-vec3(.35, 1.25, 4.6)*thick*(.55 + .75*nv));
@@ -140,10 +153,11 @@ const FRAGS = {
   s.rough = .045; s.coat = 1.; s.spec = .05;
   s.trans = .9; s.transCol = vec3(1.3, .75, .16);
   s.emit = through*vec3(1.05, .84, .60)*I*(.16 + .30*cloud + .35*pow(edge, 4.));
-  s.emit += vec3(1., .72, .30)*I*.35*smoothstep(.80, .86, bub)*(1. - edge);`,
+  s.emit += vec3(1., .72, .30)*I*.35*smoothstep(.80, .86, bub)*(1. - edge);
+  s.emit += lamps(vW, reflect(-E, s.n), nv);`,
   cappedHoney: `
   vec3 c = mix(waxTone(vW)*1.12, vec3(.93, .78, .47), .55 + .3*(vS.y - .5));
-  float edge = vC.a, wet = smoothstep(.50, .78, tex(vW.yz*.55 + vS.xy*.15).r);
+  float edge = clamp(vC.a, 0., 1.), wet = smoothstep(.50, .78, tex(vW.yz*.55 + vS.xy*.15).r);
   s.n = dent(s.n, vW.yz + vS.xy, .75, 0.018);
   s.n = dent(s.n, vW.yz*vec2(1., 1.6) + vS.zw, 2.6, 0.005);
   float fleck = tex(vW.yz*3.1 + vS.xy).r;
@@ -153,9 +167,9 @@ const FRAGS = {
   s.alb = c; s.rough = mix(.44, .26, wet); s.coat = .18 + .3*wet; s.spec = .045;
   s.trans = .55; s.transCol = vec3(1.2, .76, .26);
   ${EYE}
-  s.emit = c*vec3(1.1, .62, .20)*I*(.05 + .10*glow(nv));`,
+  s.emit = c*vec3(1.1, .62, .20)*I*(.05 + .10*glow(nv)) + lamps(vW, reflect(-E, s.n), nv)*wet*.5;`,
   cappedBrood: `
-  float edge = vC.a, felt = tex(vW.yz*4.3 + vS.xy).r, pore = tex(vW.yz*7.7 + vS.zw).g;
+  float edge = clamp(vC.a, 0., 1.), felt = tex(vW.yz*4.3 + vS.xy).r, pore = tex(vW.yz*7.7 + vS.zw).g;
   vec3 c = mix(vec3(.74, .45, .16), vec3(.84, .58, .26), vS.y);
   s.n = dent(s.n, vW.yz + vS.xy, 1.4, 0.0108);
   s.n = dent(s.n, vW.yz + vS.zw, 4.1, 0.0043);
@@ -165,7 +179,7 @@ const FRAGS = {
   s.trans = .3; s.transCol = vec3(1.1, .7, .3);
   s.emit = c*vec3(1.1, .62, .22)*hiveIrr(vW)*.07;`,
   larva: `
-  float fold = vC.a; ${EYE}
+  float fold = clamp(vC.a, 0., 1.); ${EYE}
   float pore = tex(vUv*vec2(9., 2.) + vS.xy).g, gut = smoothstep(.55, .0, abs(vUv.y - .25)*2.6)*smoothstep(.1, .35, vUv.x)*smoothstep(.95, .7, vUv.x);
   vec3 c = mix(vec3(.60, .54, .40), vec3(.88, .85, .73), smoothstep(.15, .75, fold));
   c = mix(c, vec3(.80, .66, .36), gut*.38);
@@ -193,7 +207,8 @@ const MOVE = {
   honey: 'w.x -= sign(-M[3].x)*vS.x*.13;',
   cappedHoney: 'w.x += sign(-M[3].x)*(vS.x - .55)*.055*(1. - uv.y*uv.y)*(1. + .4*sin(uv.x*12.566 + vS.z*6.28)*uv.y);',
   cappedBrood: 'w.x += sign(-M[3].x)*(vS.x - .5)*.022*(1. - uv.y*uv.y);',
-  larva: 'w.xyz += n*.0035*sin(uTime*2.4 + vS.z*6.28 - uv.x*9.);',
+  jelly: 'w.x += sign(-M[3].x)*(.27*sqrt(vS.x) - .02);',
+  larva: 'w.xyz += (w.xyz - M[3].xyz)*vec3(0., 1., 1.)*(vS.x*.16 - .10); w.x += sign(-M[3].x)*.27*sqrt(vS.x); w.xyz += n*.0035*sin(uTime*2.4 + vS.z*6.28 - uv.x*9.);',
   pollen: 'w.x -= sign(-M[3].x)*vS.x*.10;',
 };
 const contentMaterial = (kind) => lit({ vertHead: WARP_GLSL, vert: WARP_VERT + (MOVE[kind] ?? ''), fragHead: COMB_HEAD, frag: `{${FRAGS[kind]}\n}` });
@@ -203,14 +218,15 @@ function kind(side, y, z, r) {
   // side -1 = comb L, +1 = comb R
   if (side < 0) {
     if (z < -5 && y < 56) return r() < 0.30 ? 'cappedHoney' : 'honey';
-    if (y < 62.3 && z > 5) {
-      const t = r();
-      if (t < 0.5) return 'larva';
-      if (t < 0.62) return 'egg';
-      if (t < 0.86) return 'cappedBrood';
-      return 'empty';
+    const t0 = r();
+    if (z > 1 && y > 57 && y < 66 + Math.sin(z * .6) && y > 60.4 - (z - 2) * .55) {   // the nursery she crosses
+      if (t0 < 0.60) return 'larva';
+      if (t0 < 0.66) return 'egg';
+      if (t0 < 0.80) return 'cappedBrood';
+      return t0 < 0.90 ? 'pollen' : 'honey';
     }
-    if (y >= 62.3 && y < 63.4 && z > 5) return 'pollen';
+    if (y < 62.3 && z > 5) return t0 < 0.45 ? 'cappedBrood' : t0 < 0.8 ? 'larva' : 'empty';
+    if (y > 65 && y < 68 && z > 0) return t0 < 0.6 ? 'pollen' : 'honey';
     if (y > 70) return r() < 0.75 ? 'cappedHoney' : 'honey';
     const t = r();
     if (t < 0.82) return 'honey';
@@ -230,16 +246,13 @@ function kind(side, y, z, r) {
   return r() < 0.85 ? 'honey' : 'cappedHoney';
 }
 
+// the free lower edge of the comb; at one place it hangs down to the floor and
+// makes the bridge she climbs
+const edgeY = (z) => 42.1 + .5 * Math.sin(z * .7) + .55 * noise1(z * .9, 17) - 2.3 * Math.exp(-(((z + 18.0) / 1.9) ** 2)) + 2.6 * Math.max(0, Math.abs(z) - 20.1);
 function margin(col, row, y, z) {
-  const e = 0.9;
-  const n1 = noise1(z * 0.35 + 11, 5) * 0.8;
-  const n2 = noise1(y * 0.4 + 3, 9) * 0.8;
-  if (y < Y0 + 0.6 + n1) return false;
-  if (y > Y1 - 0.6 + n2) return false;
+  if (y > Y1 - 0.6 + noise1(y * 0.4 + 3, 9) * 0.8) return false;
   if (Math.abs(z) > ZM - 0.5 + noise1(y * 0.5, 13) * 0.7) return false;
-  // scalloped lower edge
-  if (y < Y0 + 1.6 + Math.sin(z * 0.7) * 0.5 + noise1(z * 0.9, 17) * 0.6) return false;
-  return true;
+  return y > edgeY(z);
 }
 
 // ---------------------------------------------------------------- builder
@@ -375,11 +388,22 @@ float hexEdge(vec2 q){
   // L and R: the body behind the cells, and wax rims round the edge of the sheet
   const woodG = new Geo();
   for (const sx of [-1, 1]) {
-    furn.box(1.2, 47.1, 42, at(sx * 4.42, 64.45, 0), [1, 1, 1, 1]);
+    furn.box(1.2, 44.6, 42, at(sx * 4.42, 65.7, 0), [1, 1, 1, 1]);
     for (const z of [-21.2, 21.2]) furn.box(2.4, 47.1, 0.5, at(sx * 3.8, 64.45, z), [1, 1, 1, 1]);
-    furn.box(2.4, 0.6, 42, at(sx * 3.8, 40.6, 0), [1, 1, 1, 1]);
     furn.box(2.4, 0.6, 42, at(sx * 3.8, 88.3, 0), [1, 1, 1, 1]);
   }
+  // the rounded, unfinished edge the bees are still building on
+  const hem = new Geo();
+  for (const sx of [-1, 1]) {
+    const base = hem.count;
+    hem.sheet(230, 10, (u, v) => {
+      const z = (u - .5) * 41.2, a = v * Math.PI, y0 = edgeY(z), lump = .10 * noise1(z * 1.7 + v * 2, 41) + .06 * noise1(z * 4.1 - v * 5, 43);
+      return [sx * (2.63 + 1.25 * (1 - Math.cos(a)) + lump * Math.sin(a)), Math.max(39.98, y0 + .14 + (v > .5 ? (v - .5) * 2.4 : 0) - Math.sin(a) * (.62 + .22 * noise1(z * .8, 47) + lump)), z];
+    }, [0, 0, 0, 0], (p) => [-sx * (3.9 - Math.abs(p[0])), p[1] - 44, 0]);
+    for (let k = base; k < hem.count; k++) { hem.uv[k * 2] *= 26; }
+  }
+  const hemMesh = new THREE.Mesh(hem.build(), waxMat);
+  hemMesh.frustumCulled = false; casts(hemMesh); group.add(hemMesh);
   // wooden frames
   for (const x of [-18.2, -14.6, -11.0, -7.4, -3.8, 3.8, 7.4, 11.0, 14.6, 18.2]) {
     woodG.box(2.6, 1.6, 43, at(x, 88.9, 0), [1, 1, 1, 1]);
@@ -391,8 +415,8 @@ float hexEdge(vec2 q){
   for (let i = 0; i < 14; i++) {
     const x = rb.range(-20, 20), z = rb.range(-20, 20);
     const y = 41.2 + rb.range(0, 1.5);
+    if (Math.abs(x) < 6) continue;
     furn.ellipsoid(x, y, z, rb.range(0.3, 0.9), rb.range(0.2, 0.5), rb.range(0.3, 0.8), 8, 6, [1, 1, 1, 1]);
-    if (rb() < 0.5) furn.ellipsoid(x + rb.range(-0.5, 0.5), y - rb.range(0.4, 1.2), z, 0.15, rb.range(0.3, 0.8), 0.15, 6, 5, [1, 1, 1, 1]);
   }
   const furnMesh = new THREE.Mesh(furn.build(), waxPlain);
   casts(furnMesh);

@@ -11,13 +11,13 @@ export const U = {
   uTime: f(0),
   // the sun: low sunrise, warm
   uSunDir: { value: new THREE.Vector3(...SUN).normalize() },
-  uSunCol: c(4.6, 3.35, 2.0),
-  uSkyAmb: c(0.62, 0.69, 0.84),
-  uGndAmb: c(0.36, 0.35, 0.18),
+  uSunCol: c(8.4, 5.5, 2.75),
+  uSkyAmb: c(0.60, 0.70, 0.92),
+  uGndAmb: c(0.40, 0.36, 0.17),
   // sky
   uSkyTex: f(null),
   // air
-  uFog: f(0.00016), uFogHeight: f(500),
+  uFog: f(0.00013), uFogHeight: f(500),
   // wind
   uCam: { value: new THREE.Vector3() },
   uWindT: f(0), uWind: f(1), uWindDir: { value: new THREE.Vector2(...WIND).normalize() },
@@ -55,15 +55,15 @@ vec3 skyBase(vec3 d){
   d = normalize(d);
   float y = max(d.y, 0.);
   float sd = max(dot(d, uSunDir), 0.);
-  vec3 zen = vec3(.18, .30, .55);
-  vec3 horSun = vec3(1.25, .72, .36);
-  vec3 horAway = vec3(.46, .44, .56);
+  vec3 zen = vec3(.17, .36, .78);
+  vec3 horSun = vec3(1.75, .98, .42);
+  vec3 horAway = vec3(.80, .60, .60);
   float sunward = pow(sd, 2.0);
   vec3 hor = mix(horAway, horSun, sunward);
-  vec3 c = mix(hor, zen, 1. - exp(-y*3.6 - y*y*2.));
+  vec3 c = mix(hor, zen, 1. - exp(-y*3.0 - y*y*2.));
   // warm glow around the sun, tight core plus broad halo
   c += vec3(1.0, .62, .30)*(.30*pow(sd, 6.) + .9*pow(sd, 48.));
-  c += uSunCol*.5*pow(sd, 900.);
+  c += uSunCol*.28*pow(sd, 900.);
   // below the horizon fade to a dim warm ground haze
   c = mix(c, hor*.55, smoothstep(0., -.25, d.y));
   return c;
@@ -275,7 +275,7 @@ vec3 shade(Surf s, vec3 w){
   if (k > .0005) {
     vec3 fd = normalize(vec3(d.x, max(d.y, 0.) + .015, d.z));
     vec3 fc = skyBase(fd)*1.05;
-    fc += uSunCol*.06*pow(max(dot(fd, uSunDir), 0.), 8.);
+    fc += uSunCol*.030*pow(max(dot(fd, uSunDir), 0.), 8.);
     col = mix(col, fc, k);
   }
   return col + s.emit;
@@ -344,9 +344,10 @@ vec3 bump(vec3 n, vec3 w, float h, float k){
   vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
   float det = dot(dpdx, r1);
   vec3 g = (r1*dhdx + r2*dhdy) / max(abs(det), 1e-7) * sign(det);
-  float gl = length(g);
-  float kmax = 0.9/max(gl, 1e-6);
-  return normalize(n - min(k, kmax)*g);
+  // relief finer than a pixel would only sparkle in 2x2 blocks: let it go
+  float gl = length(g), fp = max(length(dpdx), length(dpdy))*20.;
+  k /= 1. + fp*fp;
+  return normalize(n - g*k/(1. + k*gl*.9));
 }
 vec4 tex(vec2 p){ return texture(uNoise, p); }
 vec4 tex(vec3 p){ return tex(p.xz + p.y*vec2(.71, .37)); }
@@ -357,7 +358,7 @@ void main(){
   Surf s = Surf(vC.rgb, 1., normalize(vN)*(gl_FrontFacing ? 1. : -1.), .6, 0., vec3(1.), 1., vec3(0.), .04, vec3(0.), 0.);
   ${body}
   gl_FragColor = vec4(shade(s, vW), s.a);
-  if (!(dot(abs(gl_FragColor.rgb), vec3(1.)) < 1e5)) gl_FragColor.rgb = vec3(9., 0., 9.);
+  if (!(dot(abs(gl_FragColor.rgb), vec3(1.)) < 1e5)) gl_FragColor.rgb = vec3(0.);
 }`;
 
 const DEPTH_FRAG = (extra, cut) => /* glsl */ `

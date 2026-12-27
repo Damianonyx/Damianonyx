@@ -263,7 +263,7 @@ function buildTreeLines() {
       vec2 q = vec2(atan(vW.x, vW.z + 600.)*46., vW.y*.0165) + vS.xy;
       float a = tex(q).g, b = tex(q*3.1).r, c = tex(q*.35).r;
       s.n = normalize(s.n + (vec3(a, tex(q + .31).g, b) - .5)*1.5);
-      s.alb = mix(vec3(.022, .046, .012), vec3(.062, .092, .022), vS.z*.6 + c*.5)*(.45 + .9*a*b*2.);
+      s.alb = mix(vec3(.038, .070, .014), vec3(.130, .150, .032), vS.z*.6 + c*.5)*(.45 + .9*a*b*2.);
       s.ao = .35 + .65*smoothstep(.25, .6, a);
       s.rough = .8; s.trans = .5; s.transCol = vec3(1.2, 1.2, .4);
     `,
@@ -309,9 +309,15 @@ export async function buildTerrain(ctx) {
       s.alb = mix(s.alb, vec3(0.04, 0.10, 0.02), clover * 0.5);
       // short turf hides the soil, more of it the flatter we look across it
       float turf = smooth(.30, .62, n1*.55 + tex(p*.045).r*.6) * vC.a;
-      vec3 grassy = mix(vec3(.030, .062, .012), vec3(.070, .098, .024), n2) * (.6 + .7*n3);
+      float broad = tex(p*.0021 + .3).r, fl = tex(p*.021).g;
+      vec3 grassy = mix(vec3(.048, .100, .014), vec3(.130, .165, .030), n2*.6 + (broad - .3)*.8) * (.6 + .7*n3);
+      // from afar the flowers melt into drifts of colour
+      vec3 drift = mix(vec3(.34, .27, .03), vec3(.42, .40, .36), smooth(.42, .56, tex(p*.0037 + .7).g));
+      grassy = mix(grassy, drift, smooth(.55, .72, fl*.5 + broad*.55)*smooth(200., 900., dist)*.35);
+      // grass stands up: seen across, it is the blades that face the sun, not the ground
+      s.n = normalize(s.n + uSun*1.1*turf*smooth(30., 200., dist));
       s.alb = mix(s.alb, grassy, turf*mix(.70, .95, smooth(40., 260., dist)));
-      s.trans = .35*turf; s.transCol = vec3(1.2, 1.3, .4);
+      s.trans = .6*turf; s.transCol = vec3(1.2, 1.3, .4);
       // wet sheen near water: lower roughness, add a clear coat
       float wet = 1.0 - vC.a;
       s.rough = mix(0.9, 0.25, wet);
@@ -339,7 +345,8 @@ export async function buildTerrain(ctx) {
       float f = tex(vW.xz * 0.004).r;
       float hedge = smooth(0.48, 0.52, f) * (1.0 - smooth(0.52, 0.56, f));
       s.alb *= 0.8 + 0.4 * tex(vW.xz * 0.02).g;
-      s.alb = mix(s.alb, vec3(0.03, 0.06, 0.02), hedge * 0.7);
+      s.alb = mix(s.alb, vec3(0.05, 0.085, 0.02), hedge * 0.7);
+      s.n = normalize(s.n + uSun*.9);
       s.rough = 0.9;
     `,
   });

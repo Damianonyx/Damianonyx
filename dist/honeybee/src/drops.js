@@ -4,40 +4,19 @@ import { DRIP, SUN, groundY, streamDist, streamS } from './layout.js';
 import { Geo, at, V, instances, Culler } from './geo.js';
 import { U, lit, casts } from './shared.js';
 import { pose } from './camera.js';
+import { DROPLET } from './droplet.js';
+import { buildWillow } from './willow.js';
 
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _s = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
-/* ---------- drop material: lens refraction, fresnel, sun glint, dark rim ---------- */
+/* ---------- drop material: a ball lens, trembling as it falls ---------- */
 function dropMaterial() {
   return lit({
-    side: THREE.FrontSide,
-    vertHead: /* glsl */`
-      varying vec3 vLocal;`,
-    vert: /* glsl */`
-      vLocal = position;`,
-    fragHead: /* glsl */`
-      varying vec3 vLocal;`,
+    fragHead: DROPLET,
     frag: /* glsl */`
-      vec3 N = normalize(vN);
-      float F = 0.02 + 0.98*pow(1.0 - max(dot(N,V),0.0), 5.0);
-      vec3 R = reflect(-V, N);
-      // two refractions through the sphere: approximate by flipping the view ray
-      vec3 refr = refract(-V, N, 0.75);
-      vec3 refr2 = refract(refr, -N, 1.33);
-      vec3 inside = refract(-V, N, 0.75);
-      // picture inside is upside down: sample sky with flipped direction
-      vec3 bg;
-      if (inside.y > 0.0) bg = sky(-inside, 1.0);
-      else bg = mix(vec3(0.04,0.08,0.03), vec3(0.12,0.13,0.06), clamp(-inside.y*1.5,0.0,1.0));
-      vec3 col = mix(bg, sky(R,1.0), F);
-      float glint = pow(max(dot(R, uSun),0.0), 1200.0);
-      col += vec3(1.0,0.96,0.88) * glint * 60.0;
-      float rim = pow(1.0 - max(dot(N,V),0.0), 4.0);
-      col += vec3(0.6,0.75,0.9) * rim * 0.5;
-      // dark rim line
-      col *= 1.0 - 0.4*smooth(0.7,1.0,rim);
-      s.alb = col; s.emit = col; s.rough = 0.03; s.spec = 1.0; s.coat = 1.0;`,
+      s.alb = vec3(0.0); s.spec = 0.0; s.rough = 0.4;
+      s.emit = droplet(normalize(vN), V);`,
   });
 }
 
@@ -65,8 +44,8 @@ export async function buildDrops(ctx) {
   const r = rng(777);
 
   /* ----- mossy willow limb ----- */
-  const limb = buildLimb(r);
-  group.add(limb);
+  const limb = buildWillow();
+  group.add(limb.group);
   await breathe();
 
   /* ----- falling drops: closed-form periodic fall ----- */
@@ -82,13 +61,13 @@ export async function buildDrops(ctx) {
   for (let t = 29.5; t <= 31.5; t += 0.05) camPath.push({ t, p: pose(t).pos });
 
   let attempts = 0;
-  while (columns.length < 260 && attempts < 5000) {
+  while (columns.length < 1500 && attempts < 9000) {
     attempts++;
     const x = r.range(-260, -90);
-    const z = r.range(-1345, -1310);
+    const z = camPath[Math.floor(clamp((-90 - x) / 170) * (camPath.length - 1))].p.z + r.gauss() * 10;
     const period = fallT * r.range(1.0, 2.5);
     const phase = r.range(0, period);
-    const rad = r.range(0.12, 0.34);
+    const rad = 0.13 + 0.27 * Math.pow(r(), 2.2);
     // check clearance: for each camera sample, compute drop position at that time
     let ok = true;
     let nearCount = 0;
@@ -99,7 +78,7 @@ export async function buildDrops(ctx) {
       if (y < yBot) continue;
       const dx = x - cp.p.x, dy = y - cp.p.y, dz = z - cp.p.z;
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d < 2.6) { ok = false; break; }
+      if (d < 1.9 + rad) { ok = false; break; }
       if (d < 7) nearCount++;
     }
     if (!ok) continue;
@@ -117,8 +96,8 @@ export async function buildDrops(ctx) {
   }
 
   // build instanced drop geometry: near 320 tris (sphere 16x10), far 80 (sphere 8x5)
-  const dropGeoNear = new THREE.SphereGeometry(1, 16, 10);
-  const dropGeoFar = new THREE.SphereGeometry(1, 8, 5);
+  const dropGeoNear = new THREE.IcosahedronGeometry(1, 4);
+  const dropGeoFar = new THREE.IcosahedronGeometry(1, 1);
   const dropMat = dropMaterial();
 
   // We need per-frame instance matrices (drops move). Use a custom update that writes matrices.
@@ -131,7 +110,7 @@ export async function buildDrops(ctx) {
   dropFar.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   // aSeed not needed for drops (no instancing attributes used in shader)
   group.add(dropNear); group.add(dropFar);
-  casts(dropNear);
+  
 
 
   /* ----- splashes: crown + ripples at water surface y=-4.9 ----- */
@@ -140,7 +119,7 @@ export async function buildDrops(ctx) {
   // each column that reaches water creates a splash cycle
   const splashes = [];
   for (const c of columns) {
-    if (c.z < -1310 && c.x < -100) { // near stream
+    if (splashes.length < 260 && r() < 0.35) { // near stream
       splashes.push({ x: c.x, z: c.z, period: c.period, phase: c.phase });
     }
   }
@@ -162,7 +141,7 @@ export async function buildDrops(ctx) {
   over.add(ripples);
 
   // crown droplets: 7 per splash, ballistic arcs, tiny spheres
-  const crownGeo = new THREE.SphereGeometry(1, 6, 4);
+  const crownGeo = new THREE.IcosahedronGeometry(1, 1);
   const crownMat = dropMaterial();
   const crownCount = splashes.length * 7;
   const crowns = new THREE.InstancedMesh(crownGeo, crownMat, crownCount);
@@ -214,7 +193,7 @@ export async function buildDrops(ctx) {
       _qq.identity();
       _m.compose(_p, _qq, _sc);
       if (scale <= 0) continue;
-      if (_p.distanceToSquared(eye) < 6400) dropNear.setMatrixAt(nn++, _m);
+      if (_p.distanceToSquared(eye) < 1600) dropNear.setMatrixAt(nn++, _m);
       else dropFar.setMatrixAt(nf++, _m);
     }
     dropNear.count = nn;
@@ -268,113 +247,5 @@ export async function buildDrops(ctx) {
   }
 
   return { group, over, from: 28, to: 32.6, update };
-}
-
-/* ---------- mossy willow limb ---------- */
-function buildLimb(r) {
-  const g = new THREE.Group();
-  // path: (-150,70,-1440) -> (-180,98,-1370) -> (-195,100,-1320) -> (-215,90,-1265)
-  const pts = [
-    new THREE.Vector3(-150, 70, -1440),
-    new THREE.Vector3(-180, 98, -1370),
-    new THREE.Vector3(-195, 100, -1320),
-    new THREE.Vector3(-215, 90, -1265),
-  ];
-  const curve = new THREE.CatmullRomCurve3(pts);
-  const geo = new Geo();
-  // tube along curve, radius 5 (10 cm thick)
-  const segs = 40;
-  const rad = 5;
-  const frames = curve.computeFrenetFrames(segs, false);
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const p = curve.getPoint(t);
-    const N = frames.normals[Math.min(i, segs - 1)];
-    const B = frames.binormals[Math.min(i, segs - 1)];
-    const rr = rad * (1 + 0.2 * noise1(t * 5, 1));
-    for (let j = 0; j <= 12; j++) {
-      const a = j / 12 * TAU;
-      const n = N.clone().multiplyScalar(Math.cos(a)).addScaledVector(B, Math.sin(a));
-      const pos = p.clone().addScaledVector(n, rr);
-      const col = [0.12, 0.08, 0.04, 1]; // wet bark
-      geo.vert(pos, n, j / 12, t, col);
-    }
-  }
-  for (let i = 0; i < segs; i++) {
-    for (let j = 0; j < 12; j++) {
-      const a = i * 13 + j, b = a + 13;
-      geo.quad(a, a + 1, b + 1, b);
-    }
-  }
-  const barkMat = lit({
-    vertHead: /* glsl */`
-      varying float vT;`,
-    vert: /* glsl */`
-      vT = vUv.y;`,
-    frag: /* glsl */`
-      float n = tex(vUv*vec2(8.0,3.0)).r;
-      s.alb = mix(vec3(0.10,0.07,0.04), vec3(0.18,0.13,0.07), n);
-      s.rough = 0.35; s.spec = 0.5; s.coat = 0.6; // wet
-      // moss on top
-      float moss = smooth(0.3,0.8, tex(vUv*vec2(4.0,2.0)+5.0).g) * smooth(0.0,0.5,vUv.y);
-      s.alb = mix(s.alb, vec3(0.08,0.15,0.04), moss*0.7);`,
-  });
-  const limbMesh = new THREE.Mesh(geo.build(), barkMat);
-  g.add(limbMesh);
-  casts(limbMesh);
-
-  // moss curtains hanging from underside
-  const mossGeo = new Geo();
-  for (let i = 0; i < 60; i++) {
-    const t = r.range(0.1, 0.9);
-    const p = curve.getPoint(t);
-    const len = r.range(3, 12);
-    const w = r.range(0.5, 1.5);
-    const segs2 = 5;
-    for (let k = 0; k <= segs2; k++) {
-      const tt = k / segs2;
-      const y = p.y - tt * len;
-      const sway = Math.sin(tt * 3 + i) * 0.5 * tt;
-      const x = p.x + sway, z = p.z + sway * 0.5;
-      const col = [0.06, 0.12, 0.03, 1];
-      mossGeo.vert(new THREE.Vector3(x - w, y, z), new THREE.Vector3(0, 0, 1), 0, tt, col);
-      mossGeo.vert(new THREE.Vector3(x + w, y, z), new THREE.Vector3(0, 0, 1), 1, tt, col);
-    }
-    for (let k = 0; k < segs2; k++) {
-      const a = i * (segs2 + 1) * 2 + k * 2;
-      mossGeo.quad(a, a + 1, a + 3, a + 2);
-    }
-  }
-  const mossMat = lit({
-    side: THREE.DoubleSide,
-    frag: /* glsl */`
-      float n = tex(vUv*vec2(6.0,10.0)).g;
-      s.alb = mix(vec3(0.05,0.10,0.02), vec3(0.10,0.20,0.05), n);
-      s.rough = 0.7; s.trans = 0.3; s.transCol = vec3(0.5,0.8,0.3);
-      s.a = 0.9;`,
-  });
-  const mossMesh = new THREE.Mesh(mossGeo.build(), mossMat);
-  g.add(mossMesh);
-
-  // ferns on top
-  const fernGeo = new Geo();
-  for (let i = 0; i < 20; i++) {
-    const t = r.range(0.2, 0.8);
-    const p = curve.getPoint(t);
-    p.y += rad * 0.8;
-    const fr = r.range(0.7, 1.3);
-    for (let k = 0; k < 8; k++) {
-      const a = k / 8 * TAU;
-      const len = r.range(2, 4) * fr;
-      const dir = new THREE.Vector3(Math.cos(a), 0.5, Math.sin(a)).normalize();
-      const tip = p.clone().addScaledVector(dir, len);
-      fernGeo.tube([p.clone(), tip], 0.05, 4, [0.08, 0.18, 0.04, 1]);
-    }
-  }
-  const fernMat = lit({ frag: `s.alb = vec3(0.06,0.14,0.03); s.rough=0.6; s.trans=0.4; s.transCol=vec3(0.4,0.7,0.2);` });
-  const fernMesh = new THREE.Mesh(fernGeo.build(), fernMat);
-  g.add(fernMesh);
-
-  return g;
 }
 

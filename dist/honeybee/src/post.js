@@ -107,7 +107,7 @@ void main() {
       float h = max(p.y, 0.0);
       float hf = 0.30 + 0.70 * exp(-h / 22.0);
       float n = haze(p * 0.0035 + vec3(uT * 0.006, uT * 0.002, uT * 0.004));
-      float dens = hf * (0.45 + 0.9 * n) * 0.0016 * uShafts;
+      float dens = hf * (0.45 + 0.9 * n) * 0.0011 * uShafts;
       float od = dens * dt;
       float tr = exp(-od);
       float sh = shadowAt(p, -rd);

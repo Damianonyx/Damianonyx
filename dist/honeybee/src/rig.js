@@ -3,6 +3,7 @@ import { clamp, lerp, smooth, pulse, noise1 } from './util.js';
 import { Geo, at, V } from './geo.js';
 import { lit, U } from './shared.js';
 import { CUES } from './camera.js';
+import { TASTE } from './layout.js';
 
 // ---------------------------------------------------------------------------
 // Our own body, seen from our own eyes. Everything here rides with the camera
@@ -42,7 +43,7 @@ attribute vec4 aBone;   // w = bone: 0 turns with the base joint, 1 with the elb
 attribute float aPart;  // 0 antenna L, 1 antenna R, 2 foreleg L, 3 foreleg R, 4 proboscis, 5 face
 uniform vec4 uQ0[4], uQ1[4];  // base and elbow turns, quaternions
 uniform vec3 uP0[4], uP1[4];  // the joints they turn about, at rest
-uniform vec4 uProb;           // proboscis root, extension
+uniform vec4 uProb, uProbQ;   // proboscis root and extension, and its turn
 vec3 turn(vec4 q, vec3 v){ return v + 2.*cross(q.xyz, cross(q.xyz, v) + q.w*v); }
 `;
 
@@ -52,7 +53,7 @@ const RIDE_VERT = /* glsl */`
   int pi = int(aPart + 0.5);
   vec3 q = position, m = normal;
   vPos = position;
-  if (pi == 4) q = uProb.xyz + (q - uProb.xyz) * vec3(min(1., .6 + uProb.w), min(1., .6 + uProb.w), 1.) * uProb.w;
+  if (pi == 4) { q = uProb.xyz + turn(uProbQ, (q - uProb.xyz)*vec3(vec2(min(1., uProb.w*3.)), uProb.w)); m = turn(uProbQ, m); }
   else if (pi < 4 && aBone.w > -0.5) {
     if (aBone.w > 0.5) { q = uP1[pi] + turn(uQ1[pi], q - uP1[pi]); m = turn(uQ1[pi], m); }
     q = uP0[pi] + turn(uQ0[pi], q - uP0[pi]); m = turn(uQ0[pi], m);
@@ -222,6 +223,12 @@ function hair(g, root, dir, len, bend, rad, c0, c1, bone, piv, part, seed) {
 // Antenna: scape + pedicel + 10 flagellum segments, ~6k triangles, ~500 bristles
 // ---------------------------------------------------------------------------
 
+/** A place on the skin of a tube: a share of the way along, anywhere round. */
+function cling(pts, v, rad, r) {
+  const k = v * (pts.length - 1), i = Math.min(Math.floor(k), pts.length - 2), t = k - i, a = pts[i], b = pts[i + 1], q = r() * Math.PI * 2;
+  return [lerp(a[0], b[0], t) + Math.cos(q) * rad, lerp(a[1], b[1], t) + Math.sin(q) * rad, lerp(a[2], b[2], t) + 0.3 * Math.sin(q * 2) * rad];
+}
+
 function buildAntenna(side) {
   // side = -1 left, +1 right. Rest pose in rig space.
   const s = side;
@@ -319,7 +326,7 @@ function buildAntenna(side) {
     hair(g, root, dir, 0.010 + 0.008 * h[2], 0.5, 0.0005, HAIR_D, HAIR, 0, base, part, 5000 + k + part * 50);
   }
 
-  return { geo: g, base, elbow, tip, part, side };
+  return { scape, flag,  geo: g, base, elbow, tip, part, side };
 }
 
 // ---------------------------------------------------------------------------
@@ -515,6 +522,8 @@ function buildWingShimmer() {
 // buildRig
 // ---------------------------------------------------------------------------
 
+const _reach = new THREE.Vector3(), _root = new THREE.Vector3(), _fold = new THREE.Vector3(), _rest = new THREE.Vector3();
+
 export async function buildRig(ctx) {
   const group = new THREE.Group();
   group.name = 'rig';
@@ -543,7 +552,7 @@ export async function buildRig(ctx) {
   const boneU = {
     uQ0: four(() => new THREE.Quaternion()), uQ1: four(() => new THREE.Quaternion()),
     uP0: four(() => new THREE.Vector3()), uP1: four(() => new THREE.Vector3()),
-    uProb: { value: new THREE.Vector4() },
+    uProb: { value: new THREE.Vector4() }, uProbQ: { value: new THREE.Quaternion() },
   };
   for (const mat of [chitinMat, hairMat]) for (const m of [mat, mat.userData.depth]) Object.assign(m.uniforms, boneU);
 
@@ -625,12 +634,11 @@ export async function buildRig(ctx) {
         // sample along scape/flagellum
         if (u < 0.3) {
           const v = u / 0.3;
-          root = [lerp(A.base[0], A.elbow[0], v), lerp(A.base[1], A.elbow[1], v), lerp(A.base[2], A.elbow[2], v)];
+          root = cling(A.scape, v, 0.0058, r);
           piv = A.base; bone = 0;
         } else {
           const v = (u - 0.3) / 0.7;
-          const dx = A.tip[0] - A.elbow[0], dy = A.tip[1] - A.elbow[1], dz = A.tip[2] - A.elbow[2];
-          root = [A.elbow[0] + dx * v, A.elbow[1] + dy * v, A.elbow[2] + dz * v];
+          root = cling(A.flag, v, 0.0054 - 0.0014 * v, r);
           piv = A.elbow; bone = 1;
         }
         size = 0.0016 + 0.0014 * r();
@@ -837,10 +845,17 @@ export async function buildRig(ctx) {
       boneU.uP0.value[2 + i].fromArray(l.coxa);
       boneU.uQ0.value[2 + i].setFromEuler(_eu.set(st.ang + st.pitch * 0.4, -l.side * 0.12 * st.ang, 0, 'YXZ'));
     });
-    // proboscis: slides out of its fold, lapping at 5 Hz while she drinks
-    const sipping = t > CUES.SIP0 - 0.35 && t < CUES.SIP1 + 0.2;
-    const lap = sipping ? 0.05 * Math.sin(t * Math.PI * 2 * 5) : 0;
-    boneU.uProb.value.set(...prob.root, state.prob * (1 + lap));
+    // proboscis: swings down out of its fold and reaches for what she tastes,
+    // lapping at 5 Hz while she drinks
+    const target = t < 33 ? TASTE.nectar : TASTE.mouth, ext = state.prob;
+    if (target.lengthSq() > 0) _reach.copy(target).applyMatrix4(camera.matrixWorldInverse); else _reach.set(0, -0.12, -0.45);
+    _reach.sub(_root.fromArray(prob.root));
+    if (_reach.length() > 0.62) _reach.setLength(0.62);
+    _fold.set(0, -0.30, -0.10);
+    _reach.multiplyScalar(1 + 0.055 * Math.sin(t * Math.PI * 10) * smooth(0.9, 1, ext)).lerp(_fold, 1 - smooth(0, 1, ext));
+    const reach = _reach.length() / 0.342 * smooth(0, 0.35, ext);
+    boneU.uProb.value.set(...prob.root, reach);
+    boneU.uProbQ.value.setFromUnitVectors(_rest.set(0, prob.tip[1] - prob.root[1], (prob.tip[2] - prob.root[2]) * Math.max(reach, 0.01)).normalize(), _reach.normalize());
 
     // --- pollen grains: place each instance in rig space, then the mesh rides
     //     with the camera. Grains on articulated parts follow the same bone

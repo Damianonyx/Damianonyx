@@ -191,7 +191,7 @@ export async function createFilm(canvas, { samples = 4, only = null } = {}) {
     const inside = insideHive(x, y, z);
     Object.assign(look, {
       t, fade: override ? 1 : curtain(t), focus: view.focus, aperture: view.aperture, exposure: view.exposure,
-      bloom: 0.06, sat: 1.08, contrast: 0.25, warmth: 0.5, blur: 1,
+      bloom: 0.06, sat: 1.16, contrast: 0.42, warmth: 0.5, blur: 1,
       shafts: 1, dust: 1, inside, sun: sunOnScreen(camera),
     });
     post.finish(camera, look, back);

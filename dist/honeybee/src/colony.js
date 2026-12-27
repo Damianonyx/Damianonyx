@@ -3,6 +3,7 @@ import { Bees } from './beemodel.js';
 import { clamp, lerp, smooth, rng, TAU, DEG } from './util.js';
 import { SF, discHeight, sfPoint, HIVE, insideHive } from './layout.js';
 import { pose } from './camera.js';
+import { TASTE } from './layout.js';
 import { lit, casts, U } from './shared.js';
 import { Geo, V, at } from './geo.js';
 
@@ -287,6 +288,17 @@ function step(t, dt) {
       u += Math.cos(hdg) * spd * dt;
       v += Math.sin(hdg) * spd * dt;
     }
+    // whatever she is doing, nobody stands in the walker's way: step aside at a walk
+    if (CAM.active && CAM.p === p) {
+      const rx = u - CAM.u, ry = v - CAM.v, cl = clamp(rx * CAM.hu + ry * CAM.hv, -0.4, 2.3);
+      const dx = rx - CAM.hu * cl, dy = ry - CAM.hv * cl, d = Math.hypot(dx, dy) || 1e-3, clear = 1.12;
+      if (d < clear) {
+        const go = Math.min(4.2, (clear - d) * 9);
+        u += dx / d * go * dt; v += dy / d * go * dt;
+        if (st !== WALK) { st = WALK; tm = 0; dur = 1.6; }
+        spd = Math.max(spd, Math.min(go, 2.2));
+      }
+    }
     // bounds: soft turn back inside
     const m = 0.35;
     u = clamp(u, m, P.w - m); v = clamp(v, m * (p === 2 || p === 4 ? 0 : 1), p === 4 ? P.h : P.h - m);
@@ -413,7 +425,9 @@ function buildPartner(ctx) {
   const dropMat = lit({
     uniforms: { uSw: { value: 0 } },
     frag: `
-      s.alb = vec3(0.55,0.30,0.06); s.rough = 0.05; s.coat = 1.0; s.trans = 0.55; s.transCol = vec3(1.0,0.7,0.3); s.spec = 0.6;
+      vec3 E = normalize(cameraPosition - vW); float nv = clamp(dot(s.n, E), 0., 1.);
+      s.alb = vec3(.34, .13, .012); s.rough = .07; s.coat = .8; s.trans = .8; s.transCol = vec3(1.3, .75, .2); s.spec = .04;
+      s.emit = mix(vec3(.95, .42, .05), vec3(.42, .13, .008), nv*nv)*hiveIrr(vW)*.42;
       s.a = 1.0;`,
     fragHead: '', vertHead: '', vert: '', cutHead: '', cut: '', side: THREE.FrontSide, blend: false, rides: false, defines: {},
   });
@@ -421,7 +435,7 @@ function buildPartner(ctx) {
   drop.frustumCulled = false;
   over.add(drop);
 
-  const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _f = new THREE.Vector3(), _u = new THREE.Vector3(), _r = new THREE.Vector3();
+  const HOME = meeting(), _q = new THREE.Quaternion(), _u = new THREE.Vector3();
   const _pp = new THREE.Vector3(), _pq = new THREE.Quaternion();
   const _dropP = new THREE.Vector3(), _dropS = new THREE.Vector3();
 
@@ -429,71 +443,35 @@ function buildPartner(ctx) {
     const on = t >= 39.5 && t <= 45;
     group.visible = on; over.visible = on;
     if (!on) return;
-    // camera stop pose
-    const stop = pose(43.6);
-    _p.copy(stop.pos); _q.copy(stop.quat);
-    _f.set(0, 0, -1).applyQuaternion(_q); // camera forward
-    _u.set(0, 1, 0).applyQuaternion(_q);  // camera up
-    _r.set(1, 0, 0).applyQuaternion(_q);  // camera right
-    // partner stands on comb L (x=-2.6, up +x), face .78 in front of camera eyes
-    // her body is behind her face on the wax; she looks back at the camera
-    const faceDist = 0.78;
-    const side = Math.sin(12 * DEG) * 0.78;
-    // position of her face point
-    const fx = _p.x + _f.x * faceDist + _r.x * side;
-    const fy = _p.y + _f.y * faceDist + _r.y * side - 0.02;
-    const fz = _p.z + _f.z * faceDist + _r.z * side;
-    // her body centre: on the comb, behind the face along her own -forward
-    // she faces roughly -cameraForward (looking back), 12 deg off
-    const look = _f.clone().negate().applyAxisAngle(_u, 12 * DEG).normalize();
-    // body sits on wax: x = -2.6 + body radius; place body so face is at (fx,fy,fz)
-    const bodyX = -2.6 + 0.21;
-    // project face onto comb plane along look to find body
-    const tBody = (bodyX - fx) / (look.x || 1e-5);
-    const bx = bodyX, by = fy + look.y * tBody, bz = fz + look.z * tBody;
-    // walk in from .8 cm farther away 40.6-41.4
-    const walkIn = smooth(40.6, 41.4, t);
-    const back = (1 - walkIn) * 0.8;
-    let px = bx, py = by - look.y * back, pz = bz - look.z * back;
-    // orientation: up = +x, forward = look
-    _up.set(1, 0, 0);
-    _fwd.copy(look);
-    _right.crossVectors(_fwd, _up).normalize();
-    _up.crossVectors(_right, _fwd).normalize();
-    _m.makeBasis(_right, _up, _fwd.clone().negate());
-    _pq.setFromRotationMatrix(_m);
-    // step back and turn aside 43.0-43.8, walk off to camera right
-    const leave = smooth(43.0, 43.8, t);
-    if (leave > 0) {
-      const off = leave * 2.2;
-      px += _r.x * off; py += _r.y * off; pz += _r.z * off;
-      // turn aside
-      _fwd.applyAxisAngle(_u, leave * 0.9);
-      _right.crossVectors(_fwd, _up).normalize(); _up.crossVectors(_right, _fwd).normalize();
-      _m.makeBasis(_right, _up, _fwd.clone().negate()); _pq.setFromRotationMatrix(_m);
-    }
-    // antennae fencing 3-5 Hz
-    const antA = Math.sin(t * TAU * 3.4) * 0.5 + 0.5;
-    const antB = Math.sin(t * TAU * 4.1 + 1.7) * 0.5 + 0.5;
-    // proboscis 0->1 41.45..41.8, pump till 42.9, fold
-    let probe = smooth(41.45, 41.8, t);
-    if (t > 42.9) probe = 1 - smooth(42.9, 43.2, t);
-    const pump = 1 + Math.sin(t * TAU * 2.2) * 0.06 * probe;
-    bees.put(0, _pp.set(px, py, pz), _pq, {
-      size: 1.0, gait: t * 6, walk: leave > 0 ? 0.6 : 0, fly: 0, wing: 0,
-      head: [0, -0.12], probe: probe * pump, ant: [antA, antB], breathe: t * 1.5, pollen: 0.3, seed: 0.5,
+    // she comes to meet us, feeds, steps back and walks off to our right
+    const come = smooth(40.4, 41.42, t), go = smooth(42.95, 44.2, t), nod = Math.sin(t * 7.3) * 0.02;
+    _pp.copy(HOME.at).addScaledVector(HOME.f, (1 - come) * 2.3 + 1.0 * smooth(0, 0.5, go)).addScaledVector(HOME.r, 3.4 * go * go + 0.15 * (1 - come));
+    const turn = 1.45 * smooth(0.02, 0.45, go) + 0.10 * noise1(t * 1.1, 5) * (1 - come + go);
+    _pq.copy(HOME.q).multiply(_q.setFromAxisAngle(_u.set(0, 1, 0), turn));
+    const step = ((1 - come) * 2.3 + 3.4 * go * go) / 0.55 * TAU, moving = Math.min(1, 4 * come * (1 - come) + 4 * go * (1 - go));
+    const lick = smooth(41.38, 41.68, t) * (1 - smooth(42.9, 43.15, t));
+    bees.put(0, _pp, _pq, {
+      size: 1, gait: step, walk: moving, fly: 0, wing: 0, head: [0.05 * noise1(t * 1.7, 3) * (1 - lick), 0.02 + 0.28 * smooth(41.0, 41.5, t) * (1 - go) + nod * lick],
+      probe: lick * (1 + 0.03 * Math.sin(t * TAU * 5)), ant: [t * 3.1, t * 3.7 + 1.7], breathe: t * 1.5, pollen: 0.25, seed: 0.5,
     });
     bees.setCount(1); bees.commit();
-    // nectar drop at camera + forward*.40 - up*.13
-    _dropP.copy(_p).addScaledVector(_f, 0.40).addScaledVector(_u, -0.13);
-    const swell = smooth(41.5, 42.0, t) * (1 - smooth(42.7, 43.1, t));
-    const ds = 0.05 * swell;
-    _dropS.set(ds * 1.4, ds * 0.8, ds * 1.4);
-    drop.position.copy(_dropP); drop.scale.copy(_dropS);
+    // the drop between the two tongues
+    const swell = smooth(41.6, 42.0, t) * (1 - smooth(42.6, 42.98, t)), ds = 0.030 * swell * (1 + 0.06 * Math.sin(t * TAU * 5));
+    drop.position.copy(TASTE.mouth); drop.scale.set(ds * 0.95, ds * 1.15, ds);
     drop.visible = swell > 0.01;
     dropMat.uniforms.uSw.value = swell;
   }
   return { group, over, update };
+}
+
+/** Where the other worker stands during the exchange, from where we stop. */
+function meeting() {
+  const stop = pose(42.3), f = new THREE.Vector3(0, 0, -1).applyQuaternion(stop.quat), r = new THREE.Vector3(), up = new THREE.Vector3(1, 0, 0);
+  f.x = 0; f.normalize(); r.crossVectors(f, up).normalize();
+  const at = new THREE.Vector3(-2.585, stop.pos.y, stop.pos.z).addScaledVector(f, 1.25).addScaledVector(r, 0.05), back = f.clone().applyAxisAngle(up, 0.10);
+  const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(up, back), up, back));
+  TASTE.mouth.set(0, 0.225, -0.885).applyQuaternion(q).add(at);
+  return { at, q, f, r };
 }
 
 // ---------------------------------------------------------------------------
