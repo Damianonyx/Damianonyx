@@ -93,6 +93,7 @@ npm run check
 | `dist/aeroplane/` | “How an aeroplane stays in the air”, an interactive Three.js flight simulation served at `/aeroplane`; see `scripts/aeroplane/README.md` |
 | `dist/midnight/` | “Midnight rain”, a 45-second Three.js film served at `/midnight`; see `scripts/midnight/README.md` |
 | `dist/extraction/` | “Last Extraction”, a third-person Three.js zombie survival game served at `/extraction`; see `scripts/extraction/README.md` |
+| `dist/ant/` | “The Worker”, a 60-second first-person Three.js simulation of an ant's life served at `/ant`; see `scripts/ant/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |
 | `vite.config.js` | Development server configuration |

@@ -10,3 +10,4 @@ node_modules/
 /aeroplane-walkthrough*.json
 *.parts/
 __pycache__/
+/dist/ant/assets/*.wav

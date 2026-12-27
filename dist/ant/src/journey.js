@@ -195,6 +195,8 @@ function antenna(t, s, eye, fwd, up, right, out, speed) {
 }
 
 const _f = [0, 0, 0], _u = [0, 0, 0], _r = [0, 0, 0];
+// the head goes up where our jaws would otherwise run into bark or a rim: time, half width, lift in mm, degrees
+const REAR = [[18.24, 0.32, 0.6, 7], [23.60, 0.46, 1.45, 17], [50.80, 0.62, 0.75, 10], [53.22, 0.36, 0.6, 8]];
 export function at(t) {
   if (!ready) initJourney();
   t = clamp(t, 0, DUR); const x = Math.min(t * RATE, N - 1.001), i = Math.floor(x), fr = x - i;
@@ -215,6 +217,7 @@ export function at(t) {
   for (; a < footfalls.length && footfalls[a].t <= t; a++) { const q = t - footfalls[a].t, s = Math.exp(-q / 0.045) * Math.sin(TAU * 17 * q); lift -= 0.035 * s; roll += (footfalls[a].leg % 2 ? 1 : -1) * 0.12 * D2R * s; pitch += 0.08 * D2R * s; }
   const yaw = lookYaw(t) * D2R + 1.6 * D2R * noise2(t * 0.45, 3.1) + 0.5 * D2R * env * Math.sin(TAU * 9 * t + 1);
   pitch += lookPitch(t) * D2R + 1.1 * D2R * noise2(t * 0.55, 7.7); roll += 0.8 * D2R * noise2(t * 0.35, 11.3);
+  for (const [c, w, l, g] of REAR) { const x = Math.abs(t - c) / w; if (x < 1) { const b = Math.cos(x * Math.PI / 2) ** 2; lift += l * b; pitch += g * D2R * b; } }
   F.head.yaw = yaw; F.head.pitch = pitch; F.head.roll = roll;
   const up0 = lowerK(t) + lift, side = 0.05 * k * Math.sin(ph) + 0.05 * shiver;
   for (let c = 0; c < 3; c++) { eye[c] += _f[c] * lunge + _u[c] * up0 + _r[c] * side; fwd[c] = _f[c]; up[c] = _u[c]; right[c] = _r[c]; }
