@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 // ---------------------------------------------------------------------------
@@ -10,7 +10,7 @@ import path from 'node:path';
 // ---------------------------------------------------------------------------
 
 // --- tiny resolver: camera.js / layout.js import 'three' ---------------------
-const HERE = path.dirname(pathToFileURL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const THREE_URL = pathToFileURL(path.resolve(HERE, '../../dist/universe/vendor/three.module.min.js')).href;
 try {
   registerHooks({
@@ -118,6 +118,9 @@ const INSIDE = new Float32Array(N);
   }
   INSIDE.set(tmp);
 }
+// how strongly the colony is heard: all round her inside, a murmur at the door
+const HEAR = new Float32Array(N);
+for (let i = 0; i < N; i++) { const o = i * 3; HEAR[i] = Math.max(INSIDE[i], 0.42 * Math.exp(-Math.hypot(P[o] * 0.6, P[o + 1] - 41.6, P[o + 2] + 27) / 38)); }
 function insideAt(t) { let i = Math.floor(t * SR); i = ((i % N) + N) % N; return INSIDE[i]; }
 
 // --- periodic envelopes: every modulator glides back to its t=0 value --------
@@ -169,7 +172,7 @@ let L, R;
 const ITD = new Float32Array(2048);
 for (let i = 0; i < 2048; i++) ITD[i] = i / 2048;
 function place(start, len, wx, wy, wz, gain, opts = {}) {
-  const i0 = Math.floor(start * SR); if (i0 + len < 0 || i0 >= N) return;
+  const i0 = start | 0; if (i0 + len < 0 || i0 >= N) return;   // start is in samples
   const i = ((i0 % N) + N) % N, o = i * 3;
   const dx = wx - P[o], dy = wy - P[o + 1], dz = wz - P[o + 2];
   const d = Math.hypot(dx, dy, dz);
@@ -190,7 +193,7 @@ function place(start, len, wx, wy, wz, gain, opts = {}) {
   const dm = d / 100;
   const air = Math.exp(-dm * (0.012 + (opts.hf || 0) * 0.05));
   const g = gain * att * air * (opts.noShadow ? 1 : shadow);
-  if (g < 1e-5) return;
+  if (g < 1e-8) return;
   const pan = clamp(0.5 + side * 0.5, 0, 1);
   const gl = g * Math.cos(pan * PI * 0.5), gr = g * Math.sin(pan * PI * 0.5);
   // wrap the event start; the delay shifts the right ear
@@ -278,7 +281,7 @@ for (let k = 1; k <= WING_H; k++) wingRot.push({ x: 1, y: 0, c: 0, s: 0, a: 0 })
 const wingSide = [];
 for (let s = 0; s < 2; s++) {
   const arr = [];
-  for (let k = 1; k <= WING_H; k++) arr.push({ x: 1, y: 0, c: 0, s: 0, a: 0 });
+  for (let k = 1; k <= WING_H; k++) { const p = k * k * 0.7 + s; arr.push({ x: Math.cos(p), y: Math.sin(p), c: 0, s: 0, a: 0 }); }
   wingSide.push(arr);
 }
 function renderWings() {
@@ -295,22 +298,25 @@ function renderWings() {
   const norm = 1 / Math.sqrt(sum);
   // per-side detune: left wing slightly slower, right slightly faster
   const det = [0.997, 1.004];
+  let effort = 0;
   for (let i = 0; i < N; i++) {
-    const t = i / SR, o = i * 3;
+    const t = i / SR;
     const w = wing(t);
     const power = w.power || 0;
     if (power < 0.002) continue;
     const freq = w.freq || 230;
     const phase = w.phase || 0;
-    const acc = ACC[i], bank = Math.abs(BANK[i]);
-    const bright = clamp(0.55 + acc * 0.05 + bank * 0.5, 0, 1.6);
-    const amp = power * (0.75 + 0.25 * Math.sin(TAU * 0.7 * t + 1.3)) * (1 + 0.35 * clamp(acc * 0.04, 0, 1));
+    effort += (clamp(ACC[i] / 1500, 0, 1) - effort) * 0.0004;             // she labours a moment after she turns
+    const acc = effort, bank = Math.abs(BANK[i]);
+    const lilt = 1 + 0.018 * Math.sin(2.1 * t + 0.6) + 0.013 * Math.sin(5.3 * t + 2.0) + 0.008 * Math.sin(12.7 * t) + 0.004 * Math.sin(31 * t) + 0.075 * acc;
+    const bright = clamp(0.45 + acc * 1.0 + bank * 0.3, 0, 1.7);
+    const amp = power * (0.75 + 0.25 * Math.sin(TAU * 0.7 * t + 1.3)) * (0.85 + 0.55 * acc);
     // amplitude flutter at twice the wingbeat (breath)
     const flutter = 0.82 + 0.18 * Math.sin(phase * 2 + 0.7) * Math.sin(phase * 0.5);
     let vL = 0, vR = 0;
     for (let s = 0; s < 2; s++) {
       const arr = wingSide[s];
-      const f = freq * det[s];
+      const f = freq * det[s] * lilt;
       let v = 0;
       for (let k = 1; k <= WING_H; k++) {
         const r = arr[k - 1];
@@ -339,10 +345,10 @@ function renderWings() {
     }
     const lp = biquadCoeffs('lp', 700, 0.7); const st = [0, 0, 0, 0];
     biquad(evM, len, lp[0], lp[1], lp[2], lp[3], lp[4], st);
-    addOwn(s0, len, 0.5, 0.5);
+    addOwn(s0, len, 0.5, 0.14);
   }
   // quick stop at landings: a short downward pitch-drop chirp of the wing motor
-  for (const tt of [8.0, 21.6, 37.45]) {
+  for (const tt of [CUES.LAND1, CUES.LAND2]) {
     const s0 = Math.floor(tt * SR), len = Math.floor(0.18 * SR);
     let ph = 0;
     for (let i = 0; i < len; i++) {
@@ -350,7 +356,7 @@ function renderWings() {
       ph += TAU * f / SR;
       evM[i] = Math.sin(ph) * Math.exp(-4 * u) * 0.6 + (rnd() * 2 - 1) * 0.05 * Math.exp(-8 * u);
     }
-    addOwn(s0, len, 0.5, 0.35);
+    addOwn(s0, len, 0.5, 0.07);
   }
   normalizeWindows([[5.5, 7.5], [9, 20], [26.5, 37]], -20);
 }
@@ -384,28 +390,32 @@ function renderColony() {
     for (let k = 1; k <= b.h; k++) arr.push({ x: 1, y: 0, c: Math.cos(TAU * b.f * k / SR), s: Math.sin(TAU * b.f * k / SR), a: 1 / k });
     rot.push(arr);
   }
-  for (let i = 0; i < N; i++) {
-    const t = i / SR;
-    const ins = INSIDE[i];
+  for (const arr of rot) for (const h of arr) { const p = rnd() * TAU; h.x = Math.cos(p); h.y = Math.sin(p); }
+  const BL = 64;
+  for (let i0 = 0; i0 < N; i0 += BL) {
+    const t = i0 / SR, ins = HEAR[i0], o = i0 * 3, n = Math.min(BL, N - i0);
     if (ins < 0.002) continue;
-    let v = 0;
     for (let b = 0; b < NB; b++) {
       const B = bees[b], arr = rot[b];
-      const am = 0.55 + 0.45 * Math.sin(TAU * B.amf * t + B.ph);
-      const pm = 1 + 0.012 * Math.sin(TAU * B.pmf * t + B.ph * 2.3);
-      let s = 0;
+      const am = 0.55 + 0.45 * Math.sin(TAU * B.amf * t + B.ph), pm = 1 + 0.012 * Math.sin(TAU * B.pmf * t + B.ph * 2.3);
+      const dx = B.x - P[o], dy = B.y - P[o + 1], dz = B.z - P[o + 2], d = Math.hypot(dx, dy, dz) + 1e-3;
+      const side = (dx * RT[o] + dy * RT[o + 1] + dz * RT[o + 2]) / d, near = 14 / (d + 8), g = 0.012 * ins * am * B.am * near;
+      const g1L = g * Math.sqrt(0.5 - 0.42 * side), g1R = g * Math.sqrt(0.5 + 0.42 * side), g0L = B.gL ?? g1L, g0R = B.gR ?? g1R;
+      B.gL = g1L; B.gR = g1R;
       for (let k = 0; k < arr.length; k++) {
-        const r = arr[k];
-        const ww = TAU * B.f * pm * (k + 1) / SR;
-        r.c = Math.cos(ww); r.s = Math.sin(ww);
-        const nx = r.x * r.c - r.y * r.s; r.y = r.x * r.s + r.y * r.c; r.x = nx;
-        s += r.x * r.a;
+        const h = arr[k], ww = TAU * B.f * pm * (k + 1) / SR, c = Math.cos(ww), q = Math.sin(ww);
+        let x = h.x, y = h.y;
+        for (let i = 0; i < n; i++) {
+          const nx = x * c - y * q; y = x * q + y * c; x = nx;
+          const u = i / n, v = x * h.a;
+          L[i0 + i] += v * (g0L + (g1L - g0L) * u); R[i0 + i] += v * (g0R + (g1R - g0R) * u);
+        }
+        const l = 1 / Math.hypot(x, y); h.x = x * l; h.y = y * l;
       }
-      v += s * am * B.am;
     }
-    v *= 0.012 * ins;
-    L[i] += v; R[i] += v * 0.97;
   }
+  // the breath of the crowd: soft noise under the hum
+  addBed(140, 900, 0.7, (t) => HEAR[Math.min(N - 1, Math.floor(t * SR))] * (0.8 + 0.2 * Math.sin(t * 1.7)), 0.5, 0.030);
   // rustle of thousands of feet: dense soft filtered ticks
   let t = 0; const rate = 900;
   while (t < DUR) {
@@ -445,24 +455,15 @@ function renderColony() {
   }
   // soft wooden box resonance: modes ~120, 210, 340 Hz, excited by the hum
   for (const [f, a] of [[120, 0.5], [210, 0.32], [340, 0.18]]) {
-    const s0 = 0, len = N;
-    let x = 1, y = 0; const w0 = TAU * f / SR, c = Math.cos(w0), s = Math.sin(w0);
-    for (let i = 0; i < len; i++) {
-      const nx = x * c - y * s; y = x * s + y * c; x = nx;
-      const ins = INSIDE[i];
-      evM[i] = x * ins * (0.6 + 0.4 * Math.sin(TAU * 0.4 * i / SR + f));
+    const box = new Float32Array(N); let x = 1, y = 0; const w0 = TAU * f / SR, c = Math.cos(w0), q = Math.sin(w0);
+    for (let i = 0; i < N; i++) {
+      const nx = x * c - y * q; y = x * q + y * c; x = nx;
+      box[i] = x * INSIDE[i] * (0.6 + 0.4 * Math.sin(TAU * 0.4 * i / SR + f)) * a * 0.012;
     }
-    const lp = biquadCoeffs('lp', f * 2.2, 1.2); const st = [0, 0, 0, 0];
-    biquad(evM, len, lp[0], lp[1], lp[2], lp[3], lp[4], st);
-    addOwn(0, len, 0.5, a * 0.05);
+    for (let i = 0; i < N; i++) { L[i] += box[i]; R[i] += box[i]; }
   }
   // level: -16 dBFS inside, heard faintly outside near the slot
-  normalizeWindows([[0.5, 7.4], [38.5, 44.5]], -16);
-  for (let i = 0; i < N; i++) {
-    const ins = INSIDE[i];
-    const g = 0.06 + 0.94 * ins;
-    L[i] *= g; R[i] *= g;
-  }
+  normalizeWindows([[0.5, 7.4], [39.5, 44.5]], -19);
 }
 
 // =============================================================================
@@ -470,19 +471,12 @@ function renderColony() {
 // =============================================================================
 function renderFeet() {
   // gait(t) gives phase and contact; step events are derived from its phase
-  let lastPhase = 0, lastT = 0;
   const stepTimes = [];
-  for (let i = 0; i < N; i++) {
-    const t = i / SR;
-    let g;
-    try { g = gait(t); } catch (e) { g = null; }
-    if (!g) continue;
-    const ph = g.phase !== undefined ? g.phase : (g.p !== undefined ? g.p : 0);
-    const contact = g.contact !== undefined ? g.contact : (g.c !== undefined ? g.c : 1);
-    if (contact < 0.5) { lastPhase = ph; lastT = t; continue; }
-    // a step happens when the phase wraps
-    if (ph < lastPhase - 0.5 && t - lastT > 0.05) stepTimes.push(t);
-    lastPhase = ph; lastT = t;
+  let last = null;
+  for (let i = 0; i < N; i += 24) {
+    const t = i / SR, g = gait(t), k = Math.floor(g.phase / (TAU / 2));
+    if (last !== null && k !== last && g.power > 0.25) for (let j = 0; j < 3; j++) stepTimes.push(t + j * 0.006 + rnd() * 0.012);   // three feet, not quite together
+    last = k;
   }
   // surface character: waxy comb inside, woody board/floor, papery sunflower
   for (const t of stepTimes) {
@@ -511,7 +505,7 @@ function renderFeet() {
       addOwn(start, len, pan, 0.13);
     }
   }
-  normalizeWindows([[0.5, 7.4], [21.6, 26], [37.5, 44.5]], -30);
+  normalizeWindows([[0.5, 4.8], [22, 23.6], [38, 41]], -34);
 }
 
 // =============================================================================
@@ -565,7 +559,7 @@ function renderOutdoors() {
       addOwn(start, len, rnd(), 0.07);
     }
   }
-  normalizeWindows([[9, 13], [13, 16], [26, 38]], -22);
+  normalizeWindows([[9, 16], [26, 37]], -25);
   for (let i = 0; i < N; i++) { const g = 1 - INSIDE[i]; L[i] *= g; R[i] *= g; }
 }
 
@@ -670,7 +664,7 @@ function renderBirds() {
     const d = 800 + rnd() * 1500;
     place(start, len, lis.px + lis.rx * d * (rnd() - 0.5) * 2, lis.py + 20, lis.pz + lis.fz * d * 0.5, 0.02 * env(t), { hf: 0.6 });
   }
-  normalizeWindows([[8, 38]], -26);
+  normalizeWindows([[8, 38]], -31);
   for (let i = 0; i < N; i++) { const g = 1 - INSIDE[i]; L[i] *= g; R[i] *= g; }
 }
 
@@ -717,7 +711,7 @@ function renderInsects() {
     const t0 = 31.2 + k * 1.3 + rnd() * 0.4;
     insect(t0, 1.8 + rnd() * 1.2, 220 + rnd() * 40, 0.2 + rnd() * 0.6, 0.2 + rnd() * 0.6, 0.035 * env(t0), 2 + rnd() * 2, 'bee');
   }
-  normalizeWindows([[11, 19], [31, 37]], -24);
+  normalizeWindows([[11, 19], [31, 37]], -28);
   for (let i = 0; i < N; i++) { const g = 1 - INSIDE[i]; L[i] *= g; R[i] *= g; }
 }
 
@@ -736,7 +730,7 @@ function renderSunflower() {
     }
     const lp = biquadCoeffs('lp', 900, 0.7); const st = [0, 0, 0, 0];
     biquad(evM, len, lp[0], lp[1], lp[2], lp[3], lp[4], st);
-    addOwn(start, len, 0.5, 0.35);
+    addOwn(start, len, 0.5, 0.09);
   }
   // pollen crackle very fine 21.6-26
   {
@@ -764,7 +758,7 @@ function renderSunflower() {
   }
   // air calm, bees humming in the distance: a faint bed
   addBed(200, 900, 0.7, t => smooth(21.6, 22.5, t) * (1 - smooth(25.5, 26.5, t)) * 0.5, 0.5, 0.03);
-  normalizeWindows([[21.6, 26]], -24);
+  normalizeWindows([[21.8, 25.9]], -33);
 }
 
 // =============================================================================
@@ -838,9 +832,9 @@ function renderStream() {
       ph += TAU * f / SR;
       evM[i] = Math.sin(ph) * Math.sin(PI * u) * 0.3 * (0.5 + 0.5 * Math.sin(TAU * 14 * u));
     }
-    addOwn(start, len, 0.5, 0.05);
+    addOwn(start, len, 0.5, 0.012);
   }
-  normalizeWindows([[27, 33]], -20);
+  normalizeWindows([[27.5, 32]], -22);
   for (let i = 0; i < N; i++) { const g = 1 - INSIDE[i]; L[i] *= g; R[i] *= g; }
 }
 
@@ -859,7 +853,7 @@ function renderHome() {
     }
     const lp = biquadCoeffs('lp', 1200, 0.7); const st = [0, 0, 0, 0];
     biquad(evM, len, lp[0], lp[1], lp[2], lp[3], lp[4], st);
-    addOwn(start, len, 0.5, 0.3);
+    addOwn(start, len, 0.5, 0.10);
   }
   // mouth-to-mouth 41.55-42.95: close soft wet ticks, antennae brushing
   {
@@ -883,7 +877,7 @@ function renderHome() {
       addOwn(start, len, 0.5, 0.03);
     }
   }
-  normalizeWindows([[37.4, 43.5]], -22);
+  normalizeWindows([[41.5, 43.0]], -31);
 }
 
 // =============================================================================
@@ -924,7 +918,7 @@ function fdnStepBoth(t, o, sL, sR) {
   }
   let sumO = 0;
   for (let i = 0; i < 8; i++) {
-    const w = o.idx[i], d = o.buf[i][w];const w = o.idx[i], d = o.buf[i][w];
+    const w = o.idx[i], d = o.buf[i][w];
     o.lp[i] += o.damp * (d - o.lp[i]);
     o.damped[i] = o.lp[i] * o.g[i];
     sumO += o.damped[i];
@@ -997,7 +991,7 @@ function finalize(outPath, masterL, masterR) {
     masterR[i] = Math.tanh(masterR[i] * DRIVE) / DRIVE;
   }
   // K-weighted loudness estimate: high-shelf + high-pass, then mean square.
-  // Gain to -17 LUFS integrated, then true-peak limit to -1.2 dBFS.
+  // Gain to about -16 LUFS integrated, then true-peak limit to -1.2 dBFS.
   let sum = 0;
   {
     const shelf = biquadCoeffs('lp', 1500, 0.707);   // rough K high-shelf tilt
@@ -1013,7 +1007,7 @@ function finalize(outPath, masterL, masterR) {
     for (let i = 0; i < N; i++) sum += aL[i] * aL[i] + aR[i] * aR[i];
   }
   const loud = Math.sqrt(sum / (N * 2));
-  const target = Math.pow(10, -17 / 20);
+  const target = Math.pow(10, -20.3 / 20);
   let gain = target / (loud + 1e-12);
   // true-peak estimate: 4x oversampled peak via simple interpolation
   let peak = 0;

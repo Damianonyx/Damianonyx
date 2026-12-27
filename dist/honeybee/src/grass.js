@@ -19,14 +19,14 @@ function bladeGeometry(seed, segs, wide) {
   const g = new Geo();
   const W = r.range(0.010, 0.017);   // width against a height of 1
   const bend = r.range(0.12, 0.75);  // how far the tip leans over
-  const kink = r() < 0.25 ? r.range(0.5, 1.3) : 0, kinkAt = r.range(0.5, 0.8);
+  const kink = r() < 0.13 ? r.range(0.4, 1.0) : 0, kinkAt = r.range(0.5, 0.8);
   const twist = r.range(-0.9, 0.9), dry = r() < 0.3 ? r.range(0.4, 1) : r() * 0.25, fold = wide ? 0.45 : 0;
   // walk up the midrib: the lean grows with height, a kink breaks it over
   let y = 0, z = 0, lean = r.range(0, 0.12);
   const rows = [];
   for (let j = 0; j <= segs; j++) {
     const t = j / segs, ds = 1 / segs;
-    const a = lean + bend * t * t * 1.6 + kink * smooth(kinkAt - 0.06, kinkAt + 0.06, t);
+    const a = lean + bend * t * t * 1.6 + kink * smooth(kinkAt - 0.17, kinkAt + 0.17, t);
     if (j) (y += Math.cos(a) * ds), (z += Math.sin(a) * ds);
     // narrow sheath, widest at a third, long taper to a fine point
     const w = W * (0.55 + 0.45 * smooth(0, 0.3, t)) * Math.pow(Math.max(0, 1 - Math.pow(t, 2.6)), 0.8) + 0.0004;

@@ -37,7 +37,11 @@ function sheet(g, cols, rows, fn, col) {
     const u = i / cols, v = j / rows, uu = Math.min(u, 1 - e), vv = clamp(v, 0, 1 - e);
     const p = fn(uu, vv), a = fn(uu + e, vv), b = fn(uu, vv + e);
     const n = V(b[0] - p[0], b[1] - p[1], b[2] - p[2]).cross(V(a[0] - p[0], a[1] - p[1], a[2] - p[2]));
-    if (n.lengthSq() < 1e-20) n.set(0, 1, 0);
+    if (n.lengthSq() < 1e-16) {                                                          // a pole: ask a little way in
+      const w = v > 0.5 ? 0.985 : 0.015, P = fn(uu, w), A = fn(uu + e, w), B = fn(uu, w + e);
+      n.set(B[0] - P[0], B[1] - P[1], B[2] - P[2]).cross(V(A[0] - P[0], A[1] - P[1], A[2] - P[2]));
+      if (n.lengthSq() < 1e-20) n.set(0, 1, 0);
+    }
     g.vert(u > uu || v > vv ? fn(u, v) : p, n.normalize(), u, v, col(u, v));             // closed shapes meet exactly
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
@@ -225,11 +229,13 @@ export async function buildSunflower({ breathe = async () => {} } = {}) {
   TASTE.nectar.set(0, 0.125, 0).applyMatrix4(well.m);
   add(instances(nect, lit({
     side: THREE.DoubleSide, uniforms: { uLevel }, vertHead: 'uniform float uLevel;',
-    vert: 'w = M*vec4(position + vec3(0., uLevel + .0016*sin(length(position.xz)*160. - uTime*38.), 0.), 1.); n = normalize(mat3(M)*vec3(0., 1., 0.));',
+    vert: 'w = M*vec4(position*vec3(1., 1., 1.)*mix(.52, .98, clamp((uLevel - .075)/.075, 0., 1.)) + vec3(0., uLevel + .0016*sin(length(position.xz)*160. - uTime*38.), 0.), 1.); n = normalize(mat3(M)*vec3(0., 1., 0.));',
     frag: `float edge = length(vUv.y*vec2(1., 0.));
       s.n = normalize(s.n + .34*edge*edge*vec3(sin(vUv.x*6.283), .2, cos(vUv.x*6.283)) + (vec3(tex(vUv*2. + uTime*.2).r, 0., tex(vUv*2.3 - uTime*.17).g) - .5)*.12);
-      s.alb = mix(vec3(.40, .17, .015), vec3(.70, .36, .03), edge); s.rough = .30; s.spec = .010; s.coat = .03; s.trans = .5; s.transCol = vec3(1.3, .8, .2);
-      s.emit = vec3(.34, .15, .015)*(.6 + edge);`,
+      // amber, seen into rather than off: the sky's mirror is left out, only the sun's glint kept
+      s.alb = mix(vec3(.34, .13, .006), vec3(.62, .30, .020), edge); s.rough = 1.; s.spec = 0.; s.trans = .4; s.transCol = vec3(1.3, .8, .1);
+      vec3 rf = reflect(-V, s.n);
+      s.emit = vec3(.20, .080, .003)*(.4 + 1.2*edge*edge) + vec3(1., .72, .34)*(.55*pow(max(dot(rf, normalize(vec3(-.5, .75, -.3))), 0.), 30.)) + uSunCol*.5*pow(max(dot(rf, uSun), 0.), 90.);`,
   }), [{ m: well.m, seed: well.seed }]), false);
 
   // --- the cushion under the florets, and the green back of the head --------------

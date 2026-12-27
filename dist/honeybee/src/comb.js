@@ -397,7 +397,7 @@ float hexEdge(vec2 q){
   for (const sx of [-1, 1]) {
     const base = hem.count;
     hem.sheet(230, 10, (u, v) => {
-      const z = (u - .5) * 41.2, a = v * Math.PI, y0 = edgeY(z), lump = .10 * noise1(z * 1.7 + v * 2, 41) + .06 * noise1(z * 4.1 - v * 5, 43);
+      const z = (u - .5) * 41.2, a = v * Math.PI, foot = 2.3 * Math.exp(-(((z + 18.0) / 1.9) ** 2)), y0 = edgeY(z) + foot * smooth(.05, .34, v), lump = .10 * noise1(z * 1.7 + v * 2, 41) + .06 * noise1(z * 4.1 - v * 5, 43);
       return [sx * (2.63 + 1.25 * (1 - Math.cos(a)) + lump * Math.sin(a)), Math.max(39.98, y0 + .14 + (v > .5 ? (v - .5) * 2.4 : 0) - Math.sin(a) * (.62 + .22 * noise1(z * .8, 47) + lump)), z];
     }, [0, 0, 0, 0], (p) => [-sx * (3.9 - Math.abs(p[0])), p[1] - 44, 0]);
     for (let k = base; k < hem.count; k++) { hem.uv[k * 2] *= 26; }

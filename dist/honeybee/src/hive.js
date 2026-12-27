@@ -166,8 +166,8 @@ const innerFrag = /* glsl */`
   float prop = smooth(.48, .66, tex(vUv*vec2(.018, .045) + vSeed*9.).g);
   s.alb = mix(s.alb, s.alb*vec3(.55, .36, .22), prop*.8);
   s.alb *= .82 + .36*tex(vUv*.05 + 3.).b;
-  s.rough = mix(.62, .30, prop); s.coat = .10 + .30*prop; s.spec = .04;
-  s.n = grainN(s.n, vUv, vSeed, foot, h, .045);
+  s.rough = mix(.62, .30, prop); s.coat = .05 + .22*prop; s.spec = .04;
+  s.n = grainN(s.n, vUv, vSeed, foot, h, .022);
 `;
 
 // ---------------------------------------------------------------- landing board
