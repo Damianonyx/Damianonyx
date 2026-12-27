@@ -640,11 +640,11 @@ export function pose(t, out) {
   // crawling: tripod gait bob, sway, roll, pitch, scaled by smooth(0,1.2,speed)
   if (gp > 0.001) {
     const s = Math.sin(g.phase), c = Math.cos(g.phase);
-    const bob = 0.018 * gp * s;
-    const sway = 0.02 * gp * c;
+    const bob = 0.012 * gp * s;     // the neck takes up most of the body's rocking
+    const sway = 0.013 * gp * c;
     o.pos.addScaledVector(_v, bob);
     o.pos.addScaledVector(_v2, sway);
-    _e.set(0.5 * Math.PI / 180 * gp * s, 0, 0.9 * Math.PI / 180 * gp * c, 'YXZ');
+    _e.set(0.22 * Math.PI / 180 * gp * s, 0, 0.38 * Math.PI / 180 * gp * c, 'YXZ');
     _q.setFromEuler(_e);
     o.quat.multiply(_q);
   }
@@ -654,10 +654,10 @@ export function pose(t, out) {
   // head: small quick saccades while crawling and drinking
   const headAmt = Math.max(gp, smooth(23.6, 23.9, t) * (1 - smooth(25.0, 25.3, t)));
   if (headAmt > 0.001) {
-    // smooth noise shaped into holds and quick moves
-    const hy = n1(t * 3.1, 31), hp = n1(t * 2.7, 32);
-    const yaw = Math.sign(hy) * Math.pow(Math.abs(hy), 0.4) * 2.5 * Math.PI / 180 * headAmt;
-    const pit = Math.sign(hp) * Math.pow(Math.abs(hp), 0.4) * 1.2 * Math.PI / 180 * headAmt;
+    // smooth noise shaped into holds and quick, rounded moves
+    const hold = (x) => Math.tanh(2.2 * x) / Math.tanh(2.2), hy = hold(n1(t * 1.6, 31)), hp = hold(n1(t * 1.35, 32));
+    const yaw = hy * 2.4 * Math.PI / 180 * headAmt;
+    const pit = hp * 1.2 * Math.PI / 180 * headAmt;
     _e.set(pit, yaw, 0, 'YXZ');
     _q.setFromEuler(_e);
     o.quat.multiply(_q);
