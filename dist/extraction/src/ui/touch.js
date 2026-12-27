@@ -259,8 +259,8 @@ export class TouchControls {
     this._on(window, 'pointermove', this._onPointerMove, { capture: true, passive: false });
     this._on(window, 'pointerup', this._onPointerUp, { capture: true, passive: false });
     this._on(window, 'pointercancel', this._onPointerCancel, { capture: true, passive: false });
-    this._on(window, 'touchstart', this._onTouchStart, { capture: true, passive: true });
-    this._on(window, 'touchmove', this._onTouchMove, { capture: true, passive: true });
+    this._on(window, 'touchstart', this._onTouchStart, { capture: true, passive: false });
+    this._on(window, 'touchmove', this._onTouchMove, { capture: true, passive: false });
     this._on(window, 'touchend', this._onTouchEnd, { capture: true, passive: true });
     this._on(window, 'touchcancel', this._onTouchEnd, { capture: true, passive: true });
     this._on(window, 'resize', this._onResize, { passive: true });

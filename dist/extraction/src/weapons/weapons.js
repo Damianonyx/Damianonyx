@@ -356,7 +356,11 @@ export class Weapons {
   _spreadRad(def) {
     const p = this.G.player;
     const aimT = p.aiming ? 1 : 0;
-    return this._spreadDeg(def, aimT) * DEG;
+    // While the assist has a target locked the cone tightens: the player is
+    // being steered onto the enemy, so the bloom must not throw the rounds
+    // back off of him.
+    const assist = p.assistTarget ? 0.3 : 1;
+    return this._spreadDeg(def, aimT) * DEG * assist;
   }
 
   _aimDir() {
