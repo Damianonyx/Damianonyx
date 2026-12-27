@@ -133,6 +133,32 @@ export class Geo {
         this.quad(rows[j - 1][i], rows[j - 1][i + 1], rows[j][i + 1], rows[j][i]);
     return this;
   }
+  /** An open sheet: fn(u, v) places it and its own slope gives the normals.
+   *  `side` (a direction, or a function of the point) says which way is out. */
+  sheet(cols, rows, fn, col, side) {
+    const base = this.count, e = 1e-3, P = [0, 0, 0];
+    for (let j = 0; j <= rows; j++)
+      for (let i = 0; i <= cols; i++) {
+        const u = i / cols, v = j / rows, uu = Math.min(u, 1 - e), vv = Math.min(v, 1 - e);
+        const p = fn(uu, vv), a = fn(uu + e, vv), b = fn(uu, vv + e);
+        A.set(b[0] - p[0], b[1] - p[1], b[2] - p[2]);
+        B.set(a[0] - p[0], a[1] - p[1], a[2] - p[2]);
+        A.cross(B);
+        P[0] = p[0]; P[1] = p[1]; P[2] = p[2];
+        const d = typeof side === 'function' ? side(P) : side;
+        if (A.lengthSq() < 1e-22) A.set(...(d ?? [0, 1, 0]));
+        A.normalize();
+        if (d && A.x * d[0] + A.y * d[1] + A.z * d[2] < 0) A.negate();
+        this.vert(P, A, u, v, typeof col === 'function' ? col(u, v) : col);
+      }
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const a = base + j * (cols + 1) + i, c = a + cols + 1;
+        this.tri(a, c, a + 1);
+        this.tri(a + 1, c, c + 1);
+      }
+    return this;
+  }
   /** Turns every triangle to face the way its corners' normals point. */
   _wind() {
     const { p, n, i } = this;

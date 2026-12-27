@@ -285,7 +285,7 @@ vec3 shade(Surf s, vec3 w){
 // Wind in the vertex stage: a gust front travelling along uWindDir, plus a
 // quick flutter. Only the vertex stage reads aWind.
 export const WIND_GLSL = /* glsl */ `
-uniform float uWind, uWindT; uniform vec2 uWindDir;
+uniform float uWind, uWindT; uniform vec2 uWindDir; uniform vec3 uCam;
 // A gust front travelling along uWindDir, plus a quick flutter. 0..1.
 float gust(vec2 xz){
   float g = texture(uNoise, xz*.004 - uWindDir*uWindT*.055).r;
@@ -357,6 +357,7 @@ void main(){
   Surf s = Surf(vC.rgb, 1., normalize(vN)*(gl_FrontFacing ? 1. : -1.), .6, 0., vec3(1.), 1., vec3(0.), .04, vec3(0.), 0.);
   ${body}
   gl_FragColor = vec4(shade(s, vW), s.a);
+  if (!(dot(abs(gl_FragColor.rgb), vec3(1.)) < 1e5)) gl_FragColor.rgb = vec3(9., 0., 9.);
 }`;
 
 const DEPTH_FRAG = (extra, cut) => /* glsl */ `
@@ -375,7 +376,7 @@ void main(){ ${cut} gl_FragColor = vec4(1.); }`;
  */
 // Snippets may say smooth(a, b, x) as the scripts do: in GLSL that word is a
 // reserved qualifier, and smoothstep is undefined when its edges run downhill.
-const glsl = (s) => s.replace(/uniform\s+\w+\s+(uTime|uNoise|uSunDir|uSunCol|uSkyTex|uWindT|uWindDir|uWind)\s*;/g, '').replace(/\bsmooth\s*\(/g, 'sstep(').replace(/\blerp\s*\(/g, 'mix(');
+const glsl = (s) => s.replace(/uniform\s+\w+\s+(uTime|uNoise|uSunDir|uSunCol|uSkyTex|uWindT|uWindDir|uWind|uCam)\s*;/g, '').replace(/\bsmooth\s*\(/g, 'sstep(').replace(/\blerp\s*\(/g, 'mix(');
 const SSTEP = '#define TAU 6.2831853\n#define uSun uSunDir\nfloat hash11(float p){ return fract(sin(p*127.1)*43758.5453); }\nfloat hash21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)))*43758.5453); }\nfloat sstep(float a, float b, float x){ x = clamp((x-a)/(b-a), 0., 1.); return x*x*(3.-2.*x); }\n';
 
 export function lit({ uniforms = {}, vertHead = '', vert = '', fragHead = '', frag = '', cut = '', cutHead = '', side = THREE.FrontSide, blend = false, rides = false, defines = {} }) {

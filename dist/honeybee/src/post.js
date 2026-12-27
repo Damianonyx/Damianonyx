@@ -190,7 +190,9 @@ vec4 upAir(vec2 uv, float fd) {
       wsum += w;
     }
   }
-  return sum / max(wsum, 1e-4);
+  // a hair against the sky has no neighbour at its own depth: then there is
+  // hardly any air in front of it, so leave it clear
+  return mix(vec4(0.0, 0.0, 0.0, 1.0), sum / max(wsum, 1e-9), max(smoothstep(0.0, 0.05, wsum), smoothstep(60.0, 300.0, fd)));
 }
 
 void main() {

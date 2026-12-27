@@ -1,918 +1,350 @@
 import * as THREE from 'three';
-import { clamp, lerp, smooth, pulse, rng, noise1, TAU, DEG } from './util.js';
-import { SF, discHeight, sfPoint, groundY } from './layout.js';
-import { Geo, at, V, instances, Culler } from './geo.js';
-import { U, lit, casts } from './shared.js';
+import { clamp, lerp, smooth, rng, TAU } from './util.js';
+import { SF, discHeight, groundY } from './layout.js';
+import { Geo, V, instances } from './geo.js';
+import { lit, casts } from './shared.js';
+import { CUES } from './camera.js';
 
 // ---------------------------------------------------------------------------
-// Sunflower hero. Everything is built once at load in the disc frame (u along
-// SF.right, v along SF.up, h along SF.n) and baked into world space, so the
-// head never moves: the crawl from 21.6 to 25.9 stays glued. Only leaves and
-// petal tips move, and only in the vertex shader.
+// The sunflower she lands on. Everything is laid out in the frame of the head:
+// u along SF.right, v along SF.up, h along SF.n above a shallow dome. The
+// florets open from the rim inwards on a golden-angle spiral: old ones outside
+// with curled stigmas, a ring shedding pollen, tight buds in the middle.
 // ---------------------------------------------------------------------------
 
-const GA = Math.PI * (3 - Math.sqrt(5));        // golden angle
-const N_FLORET = 1150;
-const N_PETAL = 42;
-const N_DEW = 150;
-const N_POLLEN = 9000;
-const N_LOOSE = 700;
-const N_BRACT = 30;
-const N_ROW = 10;                              // bracts per row
-const RIM = 7.5;
-const CRAWLPATH = [[-1, -3.7], [-0.62, -2.9], [-0.2, -2.1], [0.2, -1.25]];
-const DRINK = [0.2, -0.62];                    // the floret the bee drinks from
-const HERO_R = 4.5, NEAR_R = 14;
+const GA = Math.PI * (3 - Math.sqrt(5)), N = 1800, RIM = 7.5;
+const CRAWL = [[-1, -3.9], [-0.6, -2.7], [0.1, -1.7], [0.2, -1.25], [-0.3, -0.8]];
+const DRINK = [0.2, -0.60];
 
-// --- small helpers ---------------------------------------------------------
-
-function frameAt(u, v) {
-  // dome normal at disc coordinate (u,v): gradient of discHeight
-  const r = Math.hypot(u, v);
-  const e = 0.02;
-  const h = discHeight(r);
-  const du = r > 1e-4 ? (discHeight(Math.hypot(u + e, v)) - discHeight(Math.hypot(u - e, v))) / (2 * e) : 0;
-  const dv = r > 1e-4 ? (discHeight(Math.hypot(u, v + e)) - discHeight(Math.hypot(u, v - e))) / (2 * e) : 0;
-  const n = V(-du, -dv, 1).normalize();
-  return { h, n };
-}
-
-function toWorld(u, v, h, out) {
-  // disc frame -> world; h is measured above the dome surface at (u,v)
-  const p = sfPoint(u, v, 0);
-  const { h: dh, n } = frameAt(u, v);
-  out.copy(p).addScaledVector(n, dh + h);
-  return out;
-}
-
-function dirWorld(u, v, du, dv, dh) {
-  // local disc direction (du,dv,dh) -> world direction
-  const p0 = sfPoint(0, 0, 0);
-  const pu = sfPoint(1, 0, 0).sub(p0);
-  const pv = sfPoint(0, 1, 0).sub(p0);
-  const pn = sfPoint(0, 0, 1).sub(p0);
-  return V(0, 0, 0).addScaledVector(pu, du).addScaledVector(pv, dv).addScaledVector(pn, dh).normalize();
-}
-
-function crawlDist(u, v) {
+const crawlDist = (u, v) => {
   let best = 1e9;
-  for (let i = 0; i < CRAWLPATH.length - 1; i++) {
-    const a = CRAWLPATH[i], b = CRAWLPATH[i + 1];
-    const abx = b[0] - a[0], aby = b[1] - a[1];
-    const t = clamp(((u - a[0]) * abx + (v - a[1]) * aby) / (abx * abx + aby * aby));
-    const dx = u - (a[0] + abx * t), dy = v - (a[1] + aby * t);
-    best = Math.min(best, Math.hypot(dx, dy));
+  for (let i = 1; i < CRAWL.length; i++) {
+    const [ax, ay] = CRAWL[i - 1], [bx, by] = CRAWL[i], dx = bx - ax, dy = by - ay;
+    const k = clamp(((u - ax) * dx + (v - ay) * dy) / (dx * dx + dy * dy));
+    best = Math.min(best, Math.hypot(u - ax - dx * k, v - ay - dy * k));
   }
   return best;
+};
+const domeN = (u, v) => {
+  const r = Math.hypot(u, v), s = r > 1e-4 ? (discHeight(r + 0.02) - discHeight(Math.max(0, r - 0.02))) / 0.04 : 0;
+  return V(r > 1e-4 ? -s * u / r : 0, r > 1e-4 ? -s * v / r : 0, 1).normalize();
+};
+
+/** An open sheet: fn(u, v) places it, normals come from its own slope. col(u, v) gives rgba. */
+function sheet(g, cols, rows, fn, col) {
+  const base = g.count, e = 1e-3;
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const u = i / cols, v = j / rows, uu = Math.min(u, 1 - e), vv = clamp(v, 0, 1 - e);
+    const p = fn(uu, vv), a = fn(uu + e, vv), b = fn(uu, vv + e);
+    const n = V(b[0] - p[0], b[1] - p[1], b[2] - p[2]).cross(V(a[0] - p[0], a[1] - p[1], a[2] - p[2]));
+    if (n.lengthSq() < 1e-20) n.set(0, 1, 0);
+    g.vert(p, n.normalize(), u, v, col(u, v));
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const a = base + j * (cols + 1) + i, c = a + cols + 1;
+    g.tri(a, c, a + 1); g.tri(a + 1, c, c + 1);
+  }
+}
+/** A stalk along points: rad and col may change along it. */
+function stalk(g, pts, rad, sides, col) {
+  const T = V(), X = V(0.93, 0.21, 0.3).normalize(), Y = V(), Z = V(), rows = [];
+  pts.forEach((p, j) => {
+    const a = pts[Math.max(0, j - 1)], b = pts[Math.min(pts.length - 1, j + 1)], t = j / (pts.length - 1);
+    T.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+    Y.crossVectors(T, X).normalize(); Z.crossVectors(Y, T);
+    const r = typeof rad === 'function' ? rad(t) : rad, c = typeof col === 'function' ? col(t) : col, row = [];
+    for (let i = 0; i <= sides; i++) {
+      const q = i / sides * TAU, n = V().addScaledVector(Y, Math.cos(q)).addScaledVector(Z, Math.sin(q));
+      row.push(g.vert([p[0] + n.x * r, p[1] + n.y * r, p[2] + n.z * r], n, i / sides, t, c));
+    }
+    rows.push(row);
+  });
+  for (let j = 1; j < rows.length; j++) for (let i = 1; i <= sides; i++) g.quad(rows[j - 1][i - 1], rows[j - 1][i], rows[j][i], rows[j][i - 1]);
 }
 
-// --- floret geometry -------------------------------------------------------
+// --- one floret, standing on y = 0, about .2 across --------------------------
+// colour alpha: how high the point stands, for shade and for the give when brushed
+const GOLD = [0.84, 0.43, 0.018], DEEP = [0.62, 0.27, 0.012], PALE = [0.90, 0.60, 0.07];
+const mixc = (a, b, t, h) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t), h];
 
-// One floret in local space: +y is the dome normal, base at y=0.
-// stage 0 = bud, 1 = open, 2 = older. lod 0 hero, 1 near, 2 far.
-function floretGeometry(stage, lod, r) {
-  const g = new Geo();
-  const seg = lod === 0 ? 10 : lod === 1 ? 6 : 4;
-  const rings = lod === 0 ? 7 : lod === 1 ? 4 : 2;
-  const size = lerp(0.28, 0.40, clamp((r - 0.9) / 6.6));   // across, cm
-  const rad = size * 0.5;
-  const open = stage >= 1;
-  const old = stage >= 2;
-
-  // corolla tube: from depth -1.0 up to the dome, widening into a bell
-  const tubeTop = open ? 0.02 : -0.05;
-  const tubeBot = open ? -1.0 : -0.55;
-  const bellR = open ? rad * (old ? 1.25 : 1.0) : rad * 0.8;
-  const baseR = rad * 0.45;
-  const corolla = old ? [0.62, 0.24, 0.03] : [0.86, 0.46, 0.05];
-  const corollaTip = old ? [0.55, 0.20, 0.04] : [0.95, 0.62, 0.08];
-  for (let j = 0; j <= rings; j++) {
-    const t = j / rings;
-    const y = lerp(tubeBot, tubeTop, t);
-    const rr = lerp(baseR, bellR, Math.pow(t, 0.7));
-    for (let i = 0; i < seg; i++) {
-      const a = (i / seg) * TAU;
-      const px = Math.cos(a) * rr, pz = Math.sin(a) * rr;
-      const n = V(px, 0.3, pz).normalize();
-      const c = corolla.map((v, k) => lerp(v, corollaTip[k], t * t));
-      g.vert([px, y, pz], n.toArray(), i / seg, t, c);
-    }
-  }
-  for (let j = 0; j < rings; j++)
-    for (let i = 0; i < seg; i++) {
-      const a = j * seg + i, b = j * seg + (i + 1) % seg;
-      const c = a + seg, d = b + seg;
-      g.tri(a, c, d); g.tri(a, d, b);
-    }
-
-  if (!open) {
-    // closed five-sided pointed bud
-    const budSeg = lod === 2 ? 5 : 5;
-    const bh = 0.34 * (size / 0.34);
-    for (let j = 0; j <= 2; j++) {
-      const t = j / 2;
-      const rr = rad * 0.95 * (1 - t * t);
-      const y = -0.05 + t * bh;
-      for (let i = 0; i < budSeg; i++) {
-        const a = (i / budSeg) * TAU;
-        const px = Math.cos(a) * rr, pz = Math.sin(a) * rr;
-        g.vert([px, y, pz], [px * 0.5, 1, pz * 0.5], i / budSeg, t,
-          lerp(0.30, 0.55, t), lerp(0.42, 0.55, t), lerp(0.06, 0.10, t));
-      }
-    }
-    for (let j = 0; j < 2; j++)
-      for (let i = 0; i < budSeg; i++) {
-        const a = j * budSeg + i, b = j * budSeg + (i + 1) % budSeg;
-        g.tri(a, a + budSeg, b + budSeg); g.tri(a, b + budSeg, b);
-      }
+function floret(stage, fine, r) {
+  const g = new Geo(), S = fine ? 20 : 10, five = (a, k) => Math.pow(0.5 + 0.5 * Math.cos(a * 5), k);
+  const spin = r() * TAU;
+  // the dark scale that stands behind every floret
+  const back = r.range(0.15, 0.21);
+  sheet(g, 2, fine ? 5 : 3, (u, v) => {
+    const s = (u - 0.5) * 2, w = 0.085 * Math.pow(Math.sin(Math.PI * Math.min(v * 0.62 + 0.36, 1)), 0.8);
+    return [s * w, v * back, -0.115 - 0.02 * v + Math.abs(s) * 0.035];
+  }, (u, v) => mixc([0.075, 0.095, 0.022], [0.050, 0.018, 0.014], smooth(0.5, 0.95, v), v * 0.6));
+  if (stage === 0) {
+    // a closed bud: five petals pressed into a point
+    const h = r.range(0.16, 0.21);
+    sheet(g, S, fine ? 9 : 5, (u, v) => {
+      const a = u * TAU, rr = 0.082 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.32 + v * 0.68)), 0.75) * (1 - 0.13 * five(a + 0.63, 0.6)) * (v > 0.98 ? 0.02 : 1);
+      return [Math.cos(a) * rr, v * h, Math.sin(a) * rr];
+    }, (u, v) => mixc([0.26, 0.30, 0.05], [0.50, 0.30, 0.035], smooth(0.2, 0.9, v), 0.2 + 0.7 * v));
     return g;
   }
-
-  // five pointed, recurved lobes with thickness (hero only)
-  const lobeLen = open ? rad * (old ? 1.5 : 1.35) : 0;
-  const lobeW = rad * 0.42;
-  const lobeTh = lod === 0 ? 0.012 : 0.02;
-  const lobeSeg = lod === 0 ? 4 : 2;
-  for (let L = 0; L < 5; L++) {
-    const a = (L / 5) * TAU + 0.3;
-    const ca = Math.cos(a), sa = Math.sin(a);
-    // lobe as a thin tapered strip curving outward and back
-    const base = g.p.length / 3;
-    for (let j = 0; j <= lobeSeg; j++) {
-      const t = j / lobeSeg;
-      const along = lobeLen * t;
-      const up = 0.06 + Math.sin(t * 2.2) * 0.10 - t * t * 0.16;  // recurve
-      const w = lobeW * (1 - t * 0.85);
-      for (let s = -1; s <= 1; s += 2) {
-        const px = ca * along - sa * w * s;
-        const pz = sa * along + ca * w * s;
-        const py = up + (s > 0 ? lobeTh : -lobeTh);
-        const n = V(ca * 0.4, 1, sa * 0.4).normalize();
-        const c = old ? [0.58, 0.22, 0.04] : [0.92, 0.58, 0.06];
-        g.vert([px, py, pz], n.toArray(), t, (s + 1) / 2, c);
-      }
+  // corolla: a slim tube swelling into a bell, then five pointed lobes bent out
+  const H = 0.155, open = stage === 1 ? 0.75 : 1;
+  sheet(g, S, fine ? 11 : 6, (u, v) => {
+    const a = u * TAU, q = a + spin, lobe = Math.pow(Math.abs(Math.cos(q * 2.5)), 0.75);
+    if (v < 0.6) {
+      const t = v / 0.6, rr = lerp(0.045, 0.082, smooth(0.15, 1, t)) * (1 - 0.05 * five(q, 1));
+      return [Math.cos(a) * rr, H * t, Math.sin(a) * rr];
     }
-    for (let j = 0; j < lobeSeg; j++) {
-      const a0 = base + j * 2, b0 = a0 + 1, c0 = a0 + 2, d0 = a0 + 3;
-      g.tri(a0, c0, d0); g.tri(a0, d0, b0);
-      g.tri(b0, d0, c0); g.tri(b0, c0, a0);
-    }
-  }
-
-  // dark purple-brown anther tube standing up out of the bell
-  const antherH = 0.22 + 0.13 * ((r * 7.3) % 1);
-  const antherR = rad * 0.16;
-  const aSeg = lod === 0 ? 8 : 5;
-  const aRings = lod === 0 ? 3 : 2;
-  const aBase = g.p.length / 3;
-  for (let j = 0; j <= aRings; j++) {
-    const t = j / aRings;
-    const y = 0.0 + t * antherH;
-    const rr = antherR * (1 - t * 0.25);
-    for (let i = 0; i < aSeg; i++) {
-      const a = (i / aSeg) * TAU;
-      const px = Math.cos(a) * rr, pz = Math.sin(a) * rr;
-      // ridges: five lobes around the tube
-      const ridge = 1 + 0.25 * Math.cos(a * 5);
-      g.vert([px * ridge, y, pz * ridge], [px, 0.4, pz], i / aSeg, t,
-        lerp(0.10, 0.16, t), lerp(0.05, 0.09, t), lerp(0.03, 0.05, t));
-    }
-  }
-  for (let j = 0; j < aRings; j++)
-    for (let i = 0; i < aSeg; i++) {
-      const a = aBase + j * aSeg + i, b = aBase + j * aSeg + (i + 1) % aSeg;
-      g.tri(a, a + aSeg, b + aSeg); g.tri(a, b + aSeg, b);
-    }
-  // pollen crowning the anther tip
-  const tipY = antherH;
-  const pSeg = lod === 0 ? 8 : 5;
-  const pBase = g.p.length / 3;
-  for (let i = 0; i < pSeg; i++) {
-    const a = (i / pSeg) * TAU;
-    const rr = antherR * 1.15;
-    g.vert([Math.cos(a) * rr, tipY + 0.02, Math.sin(a) * rr], [0, 1, 0], i / pSeg, 1, 0.80, 0.47, 0.06);
-  }
-  g.vert([0, tipY + 0.05, 0], [0, 1, 0], 0.5, 1, 0.88, 0.55, 0.10);
-  const apex = g.p.length / 3 - 1;
-  for (let i = 0; i < pSeg; i++)
-    g.tri(pBase + i, pBase + (i + 1) % pSeg, apex);
-
-  // older florets: style with two curled-back stigma branches
-  if (old) {
-    const stigH = 0.30 + 0.10 * ((r * 3.1) % 1);
-    const sSeg = lod === 0 ? 6 : 4;
-    const sRings = lod === 0 ? 4 : 2;
-    const sBase = g.p.length / 3;
-    for (let j = 0; j <= sRings; j++) {
-      const t = j / sRings;
-      const y = 0.02 + t * stigH;
-      const bend = t * t * 0.10;
-      const rr = rad * 0.07 * (1 - t * 0.3);
-      for (let i = 0; i < sSeg; i++) {
-        const a = (i / sSeg) * TAU;
-        g.vert([Math.cos(a) * rr + bend, y, Math.sin(a) * rr], [0, 1, 0], i / sSeg, t, 0.78, 0.50, 0.10);
+    const t = (v - 0.6) / 0.4, L = 0.088 * lobe * t * open, rr = 0.082 + L * 0.92;
+    return [Math.cos(a) * rr, H + 0.052 * Math.sin(Math.min(t, 1) * 2.1) * lobe - 0.075 * L * L / 0.0081, Math.sin(a) * rr];
+  }, (u, v) => mixc(v < 0.6 ? DEEP : GOLD, v < 0.6 ? GOLD : PALE, v < 0.6 ? v / 0.6 : (v - 0.6) / 0.4, 0.15 + 0.7 * v));
+  // anthers: a dark column with pollen pressed out at the top
+  const ah = stage === 1 ? r.range(0.26, 0.31) : r.range(0.20, 0.235);
+  sheet(g, fine ? 12 : 6, fine ? 8 : 4, (u, v) => {
+    const a = u * TAU, rr = 0.031 * (1 - 0.10 * five(a, 0.7)) * (v > 0.8 ? lerp(1.12, 0.35, Math.pow((v - 0.8) / 0.2, 2)) : lerp(0.8, 1.08, v / 0.8));
+    return [Math.cos(a) * rr, lerp(0.06, ah, v), Math.sin(a) * rr];
+  }, (u, v) => mixc([0.050, 0.020, 0.014], stage === 1 ? [0.86, 0.46, 0.03] : [0.11, 0.045, 0.02], smooth(0.74, 0.9, v), 0.3 + 0.6 * v));
+  if (stage === 2) {
+    // the stigma has grown through and split: two arms curling back
+    const top = ah + r.range(0.02, 0.055), n = fine ? 10 : 5;
+    stalk(g, [[0, ah - 0.02, 0], [0, top, 0]], 0.0095, fine ? 7 : 4, [0.72, 0.40, 0.05, 0.9]);
+    for (const s of [-1, 1]) {
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const q = i / n * 3.9, R = 0.040 * (1 - 0.35 * i / n), x = s * (0.040 - Math.cos(q) * R), y = top + Math.sin(q) * R;
+        pts.push([Math.cos(spin) * x, y, Math.sin(spin) * x]);
       }
-    }
-    for (let j = 0; j < sRings; j++)
-      for (let i = 0; i < sSeg; i++) {
-        const a = sBase + j * sSeg + i, b = sBase + j * sSeg + (i + 1) % sSeg;
-        g.tri(a, a + sSeg, b + sSeg); g.tri(a, b + sSeg, b);
-      }
-    // two curled stigma branches
-    for (let B = 0; B < 2; B++) {
-      const a = (B / 2) * TAU + 0.7;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const bSeg = lod === 0 ? 4 : 2;
-      const bBase = g.p.length / 3;
-      for (let j = 0; j <= bSeg; j++) {
-        const t = j / bSeg;
-        const along = 0.12 * t;
-        const curl = Math.sin(t * 2.6) * 0.06;
-        const y = 0.02 + stigH + curl - t * t * 0.05;
-        const w = 0.018 * (1 - t * 0.6);
-        for (let s = -1; s <= 1; s += 2) {
-          const px = ca * (0.10 + along) - sa * w * s;
-          const pz = sa * (0.10 + along) + ca * w * s;
-          g.vert([px, y, pz], [ca, 0.6, sa], t, (s + 1) / 2, 0.85, 0.58, 0.12);
-        }
-      }
-      for (let j = 0; j < bSeg; j++) {
-        const a0 = bBase + j * 2, b0 = a0 + 1, c0 = a0 + 2, d0 = a0 + 3;
-        g.tri(a0, c0, d0); g.tri(a0, d0, b0);
-      }
+      stalk(g, pts, (t) => 0.0105 * (1 - 0.45 * t), fine ? 7 : 4, (t) => mixc([0.74, 0.40, 0.045], [0.80, 0.33, 0.02], t, 1));
     }
   }
   return g;
 }
 
-// --- ray petal -------------------------------------------------------------
-
-function petalGeometry(seed, layer) {
-  const r = rng(seed);
-  const g = new Geo();
-  const len = r.range(7.0, 9.5);
-  const wid = r.range(2.0, 2.6);
-  const segL = 24, segW = 7;
-  const pleats = 6 + Math.floor(r.range(0, 3));
-  const twist = r.range(-0.35, 0.35);
-  const bend = r.range(0.15, 0.55);          // forward curl towards SF.n
-  const curlEdge = r.range(0.1, 0.35);
-  const notch = r.range(0.0, 0.12);
-  const nibbled = r() < 0.18 ? Math.floor(r.range(2, 5)) : -1;
-  const nibU = r.range(0.3, 0.8);
-  const base = [0.70, 0.26, 0.01], tip = [0.80, 0.42, 0.015];
-  for (let j = 0; j <= segL; j++) {
-    const t = j / segL;
-    // width profile: narrow at base, widest at 40%, pointed notched tip
-    let w = wid * Math.sin(Math.pow(t, 0.65) * Math.PI) * (1 - t * 0.15);
-    w = Math.max(w, 0.02);
-    const along = len * t;
-    const up = Math.sin(t * 1.4) * bend * 0.6 - t * t * bend * 0.25;
-    for (let i = 0; i <= segW; i++) {
-      const s = (i / segW) * 2 - 1;
-      const px = s * w * 0.5;
-      // pleats: lengthwise grooves
-      const pleat = Math.cos(s * pleats * Math.PI) * 0.035 * (0.3 + t);
-      const py = up + pleat + Math.abs(s) * curlEdge * t * 0.3;
-      // twist around the length axis
-      const tw = twist * t;
-      const rx = px * Math.cos(tw) - py * Math.sin(tw);
-      const ry = px * Math.sin(tw) + py * Math.cos(tw);
-      // notched tip
-      let tt = t;
-      if (t > 0.9 && Math.abs(s) < 0.25) tt = t - notch * (1 - Math.abs(s) / 0.25);
-      const c = base.map((v, k) => lerp(v, tip[k], Math.pow(tt, 0.7)));
-      // cell-like sparkle variation
-      const sp = 0.92 + 0.16 * noise1(i * 3.7 + j * 1.3, seed);
-      let alpha = 1;
-      if (nibbled >= 0 && Math.abs(t - nibU) < 0.05 && s > 0.55) alpha = 0;
-      g.vert([rx, ry, along], [0, 1, 0.2], i / segW, tt, [c[0] * sp, c[1] * sp, c[2] * sp, alpha]);
-    }
-  }
-  for (let j = 0; j < segL; j++)
-    for (let i = 0; i < segW; i++) {
-      const a = j * (segW + 1) + i, b = a + 1, c = a + segW + 1, d = c + 1;
-      g.tri(a, c, d); g.tri(a, d, b);
-    }
-  return g;
+// --- a ray petal, running out along +z, face up --------------------------------
+function petalShape(r) {
+  const len = r.range(7.4, 9.6), wid = r.range(1.9, 2.6), bow = r.range(-0.10, 0.75), tw = r.range(-0.55, 0.55), cup = r.range(0.10, 0.42), side = r.range(-0.7, 0.7), k = r.range(2.4, 3.6), tipBend = r.range(-0.5, 0.9);
+  return (u, v) => {
+    const s = (u - 0.5) * 2, w = wid * 0.5 * Math.pow(Math.sin(Math.PI * clamp(Math.pow(v, 0.72) * 0.93 + 0.055, 0, 1)), 0.72);
+    const x = s * w, fold = 0.055 * Math.cos(s * Math.PI * k) * smooth(0, 0.25, v) * (1 - 0.6 * v), y = cup * s * s * w * 0.6 + fold;
+    const a = tw * v * v, c = Math.cos(a), n = Math.sin(a);
+    return [x * c - y * n + side * v * v, x * n + y * c + bow * len * 0.16 * Math.sin(v * 2.2) - tipBend * v * v * v, v * len];
+  };
 }
 
-// --- bract / leaf / stem ---------------------------------------------------
-
-function bractGeometry(seed) {
-  const r = rng(seed);
-  const g = new Geo();
-  const len = r.range(2.2, 3.4);
-  const wid = r.range(0.5, 0.8);
-  const segL = 8, segW = 3;
-  for (let j = 0; j <= segL; j++) {
-    const t = j / segL;
-    const w = wid * Math.sin(Math.pow(t, 0.6) * Math.PI);
-    const along = len * t;
-    const up = -t * t * 0.5;
-    for (let i = 0; i <= segW; i++) {
-      const s = (i / segW) * 2 - 1;
-      const px = s * w * 0.5;
-      const py = up + Math.abs(s) * 0.06;
-      const dark = t > 0.8 ? 0.5 : 1;
-      g.vert([px, py, along], [0, 1, 0.3], i / segW, t,
-        0.16 * dark, 0.30 * dark, 0.05 * dark);
-    }
-  }
-  for (let j = 0; j < segL; j++)
-    for (let i = 0; i < segW; i++) {
-      const a = j * (segW + 1) + i, b = a + 1, c = a + segW + 1, d = c + 1;
-      g.tri(a, c, d); g.tri(a, d, b);
-    }
-  return g;
-}
-
-function leafGeometry(seed) {
-  const r = rng(seed);
-  const g = new Geo();
-  const len = r.range(20, 28);
-  const wid = r.range(14, 20);
-  const segL = 18, segW = 8;
-  const teeth = 9;
-  for (let j = 0; j <= segL; j++) {
-    const t = j / segL;
-    // heart-shaped: wide near base, pointed tip
-    let w = wid * Math.sin(Math.pow(t, 0.5) * Math.PI) * (1 - t * 0.2);
-    // toothed edge
-    const tooth = 1 + 0.06 * Math.cos(t * teeth * TAU);
-    w *= tooth;
-    const along = len * t;
-    const up = Math.sin(t * 1.2) * 2.5 - t * t * 3.0;
-    for (let i = 0; i <= segW; i++) {
-      const s = (i / segW) * 2 - 1;
-      const px = s * w * 0.5;
-      // midrib and veins
-      const vein = Math.exp(-Math.abs(s) * 8) * 0.25 + Math.cos(s * 6 * Math.PI) * 0.03;
-      const py = up + vein;
-      const c = [0.05, 0.13, 0.02];
-      const v = 0.85 + 0.3 * noise1(i * 2.1 + j * 0.7, seed);
-      g.vert([px, py, along], [0, 1, 0.1], i / segW, t,
-        c[0] * v, c[1] * v, c[2] * v);
-    }
-  }
-  for (let j = 0; j < segL; j++)
-    for (let i = 0; i < segW; i++) {
-      const a = j * (segW + 1) + i, b = a + 1, c = a + segW + 1, d = c + 1;
-      g.tri(a, c, d); g.tri(a, d, b);
-    }
-  return g;
-}
-
-// --- shaders ---------------------------------------------------------------
-
+const HEAD_VERT = `
+  // she brushes past: what stands near her leans away and springs back
+  vec3 d = w.xyz - uCam; float far = length(d);
+  float give = smoothstep(.75, .15, far)*color.a*color.a;
+  w.xyz += d/max(far, .05)*give*.045;
+  w.xyz += .003*color.a*vec3(sin(uTime*9. + seed.x*40.), sin(uTime*7. + seed.y*40.), cos(uTime*8. + seed.z*40.))*uWind;
+`;
+const FLORET_FRAG = `
+  float near = smoothstep(5., 1.2, dist);
+  float cell = tex(vUv*vec2(2.2, 1.1) + vS.xy*7.).g, fine = tex(vUv*vec2(7., 3.) + vS.yz*3.).r;
+  s.alb *= .72 + .42*cell + .22*(fine - .5)*near;
+  s.alb = mix(s.alb, s.alb*vec3(.92, .72, .6), vS.w*.5);
+  float yellow = smoothstep(.12, .4, vC.r);
+  s.n = normalize(s.n + (vec3(fine, cell, tex(vUv*5. + 3.7).b) - .5)*.28*near);
+  s.ao = mix(.18, 1., smoothstep(.05, .85, vC.a));
+  s.rough = .48; s.spec = .045;
+  s.trans = .62*yellow; s.transCol = vec3(1.25, .92, .25);
+  s.sheen = vec3(.30, .18, .04)*yellow*.5;
+`;
 const PETAL_VERT = `
-float petalT = uv.y;
-vec3 petalRoot = w.xyz;
-float flut = sin(uTime * 2.1 + petalRoot.x * 0.7 + petalRoot.z * 0.5) * 0.10 * petalT * petalT;
-w.xyz += n * flut;
-w.xyz += vec3(0.0, flut * 0.4, 0.0);
+  float bend = uv.y*uv.y;
+  w.xyz += n*bend*(.16*sin(uTime*2.3 + seed.x*20.) + .10*sin(uTime*5.1 + seed.y*30.))*(.4 + uWind) + sway(M[3].xyz, .5)*bend;
 `;
 const PETAL_FRAG = `
-float petalSpark = tex(vUv * 34.0).a;
-float petalVein = tex(vec2(vUv.x * 7.0, vUv.y * 2.0)).g;
-s.alb *= 0.90 + 0.20 * petalSpark;
-s.alb *= 0.92 + 0.16 * petalVein;
-s.n = bump(s.n, vW, petalSpark * 0.012 + petalVein * 0.02, 0.6);
-s.trans = 0.85;
-s.transCol = vec3(1.0, 0.72, 0.28);
-s.rough = 0.42;
-s.sheen = vec3(0.9, 0.6, 0.2) * 0.25;
-if (vC.a < 0.5) discard;
+  float ridge = tex(vec2(vUv.x*2.3 + vS.x, vUv.y*.10 + vS.y)).r, fibre = tex(vec2(vUv.x*9. + vS.x*3., vUv.y*.5)).g, spot = tex(vUv*vec2(1.1, 3.) + vS.zw).r;
+  s.alb = mix(vec3(.80, .335, .008), vec3(.92, .52, .018), smoothstep(.05, .75, vUv.y + (spot - .5)*.35));
+  s.alb *= .70 + .34*ridge + .26*fibre;
+  s.alb = mix(s.alb, vec3(.50, .16, .008), .55*smoothstep(.22, .0, vUv.y));
+  s.alb = mix(s.alb, vec3(.36, .17, .03), .6*smoothstep(.955, 1., vUv.y + (spot - .5)*.04));
+  s.n = normalize(s.n + (vec3(ridge, fibre, spot) - .5)*.30);
+  s.rough = .40; s.spec = .04; s.trans = .85; s.transCol = vec3(1.25, .98, .22);
+  s.sheen = vec3(.4, .25, .05)*.25;
 `;
-const PETAL_CUT = `
-if (vC.a < 0.5) discard;
-`;
-
-const LEAF_VERT = `
-float leafT = uv.y;
-vec3 leafRoot = w.xyz;
-w.xyz += sway(leafRoot, 0.6) * leafT;
-`;
-const LEAF_FRAG = `
-float leafCell = tex(vUv * 26.0).g;
-float leafVein = tex(vec2(vUv.x * 9.0, vUv.y * 1.5)).r;
-s.alb *= 0.85 + 0.3 * leafCell;
-s.n = bump(s.n, vW, leafCell * 0.02 + leafVein * 0.03, 0.5);
-s.trans = 0.55;
-s.transCol = vec3(0.55, 0.85, 0.30);
-s.rough = 0.5;
+const GREEN_FRAG = `
+  float net = tex(vUv*vec2(3., 5.) + vS.xy).g, vein = exp(-pow((vUv.x - .5)*26., 2.));
+  float side = smoothstep(.10, .0, abs(fract(vUv.y*7. - abs(vUv.x - .5)*3.4) - .5)*.5)*step(.5, vC.a);
+  s.alb *= .65 + .7*net;
+  s.alb = mix(s.alb, s.alb*1.6 + vec3(.02, .03, .006), clamp(vein + side*.6, 0., 1.)*.7);
+  s.n = normalize(s.n + (vec3(net, tex(vUv*9.).r, tex(vUv*vec2(4., 7.) + .3).b) - .5)*.35);
+  s.rough = .62; s.trans = .5; s.transCol = vec3(1.1, 1.35, .35); s.sheen = vec3(.10, .12, .05);
 `;
 
-const FLORET_FRAG = `
-float flGrain = tex(vUv * 40.0).a;
-s.alb *= 0.92 + 0.16 * flGrain;
-s.rough = 0.55;
-s.sheen = vec3(0.9, 0.6, 0.2) * 0.15;
-`;
+export async function buildSunflower({ breathe = async () => {} } = {}) {
+  const group = new THREE.Group(), over = new THREE.Group();
+  const B = new THREE.Matrix4().makeBasis(SF.right, SF.up, SF.n).setPosition(SF.c);
+  const q = new THREE.Quaternion(), UP = V(0, 1, 0), M = () => new THREE.Matrix4();
+  const add = (mesh, shadow = true) => { mesh.frustumCulled = false; if (shadow) casts(mesh); group.add(mesh); return mesh; };
 
-const DEW_FRAG = `
-s.alb = vec3(0.95, 0.98, 1.0);
-s.coat = 1.0;
-s.rough = 0.05;
-s.spec = 1.0;
-s.a = 0.92;
-`;
-
-const NECTAR_FRAG = `
-s.alb = vec3(0.95, 0.80, 0.45);
-s.coat = 1.0;
-s.rough = 0.03;
-s.spec = 1.0;
-s.emit = vec3(0.05, 0.035, 0.01);
-`;
-
-const POLLEN_FRAG = `
-s.alb = vec3(0.80, 0.47, 0.06) * (0.85 + 0.3 * vS.x);
-s.rough = 0.6;
-s.sheen = vec3(1.0, 0.7, 0.2) * 0.4;
-`;
-
-const LOOSE_FRAG = `
-s.alb = vec3(0.85, 0.52, 0.08);
-s.rough = 0.4;
-s.sheen = vec3(1.0, 0.8, 0.3) * 0.8;
-s.emit = vec3(0.02, 0.012, 0.002);
-`;
-
-const BUD_FRAG = `
-s.alb *= 0.9 + 0.2 * tex(vUv * 30.0).g;
-s.rough = 0.5;
-`;
-
-// --- builder ---------------------------------------------------------------
-
-export async function buildSunflower(ctx) {
-  let nectarMesh = null, nectarBase = null;
-  let pollenMesh = null;
-  let looseMesh = null, looseGeo = null;
-  const group = new THREE.Group();
-  const over = new THREE.Group();
-  const breathe = ctx.breathe || (async () => {});
-  const t0 = performance.now();
-
-  // --- floret instances ----------------------------------------------------
-  // Vogel spiral: r = c * sqrt(i), golden angle. c so that r=7.5 at i=N-1.
-  const cSpiral = RIM / Math.sqrt(N_FLORET - 1);
-  const floretLevels = [
-    { items: [], geos: {} },   // hero
-    { items: [], geos: {} },   // near
-    { items: [], geos: {} },   // far
-  ];
-  const floretPos = [];        // world positions for pollen placement
-  const floretInfo = [];       // {u,v,r,stage,antherTop,stigmaTop}
-  const m4 = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = V(0, 1, 0);
-  const scl = V(1, 1, 1);
-  const pos = V(0, 0, 0);
-
-  for (let i = 0; i < N_FLORET; i++) {
-    const r = cSpiral * Math.sqrt(i + 0.5);
-    const a = i * GA;
-    const u = Math.cos(a) * r;
-    const v = Math.sin(a) * r;
-    let stage;
-    if (r < 0.9) stage = 0;
-    else if (r < 4.6) stage = 1;
-    else stage = 2;
-    // the drinking floret is older and wide open
-    const isDrink = Math.hypot(u - DRINK[0], v - DRINK[1]) < 0.22;
-    if (isDrink) stage = 2;
-    const { h, n } = frameAt(u, v);
-    toWorld(u, v, 0, pos);
-    // orient local +y along the dome normal
-    q.setFromUnitVectors(up, n);
-    const sizeScale = lerp(0.28, 0.40, clamp((r - 0.9) / 6.6)) / 0.34;
-    scl.set(sizeScale, sizeScale, sizeScale);
-    m4.compose(pos, q, scl);
-    const seed = [rng(i * 7 + 1)(), rng(i * 7 + 2)(), rng(i * 7 + 3)(), rng(i * 7 + 4)()];
-    // level by distance from the crawl path
-    const cd = crawlDist(u, v);
-    let lvl = 2;
-    if (cd < HERO_R) lvl = 0;
-    else if (cd < NEAR_R) lvl = 1;
-    // buds are cheap, always far geometry but small
-    if (stage === 0 && lvl > 1) lvl = 2;
-    const key = stage + '_' + lvl;
-    if (!floretLevels[lvl].geos[key]) floretLevels[lvl].geos[key] = [];
-    floretLevels[lvl].geos[key].push({ m: m4.clone(), seed });
-    floretPos.push(pos.clone());
-    const antherH = stage >= 1 ? 0.22 + 0.13 * ((r * 7.3) % 1) : 0;
-    const stigmaH = stage >= 2 ? 0.30 + 0.10 * ((r * 3.1) % 1) : 0;
-    floretInfo.push({ u, v, r, stage, antherH, stigmaH, n: n.clone(), pos: pos.clone(), isDrink });
-    if (i % 200 === 0) await breathe();
+  // --- florets ---------------------------------------------------------------
+  const r = rng(2718), KINDS = 4, bins = new Map(), all = [];
+  let drink = null;
+  for (let i = 0; i < N; i++) {
+    const rr = RIM * Math.sqrt((i + 0.5) / N), a = i * GA, u = Math.cos(a) * rr + r.range(-0.015, 0.015), v = Math.sin(a) * rr + r.range(-0.015, 0.015);
+    const dd = Math.hypot(u - DRINK[0], v - DRINK[1]);
+    if (!drink || dd < drink.dd) drink = { dd, i };
+    all.push({ u, v, rr, seed: [r(), r(), r(), r()], i });
   }
-
-  // build one merged geometry per (stage,level) and instance it
-  const floretMeshes = [];
-  for (let lvl = 0; lvl < 3; lvl++) {
-    const byKey = floretLevels[lvl].geos;
-    for (const key of Object.keys(byKey)) {
-      const [stageStr] = key.split('_');
-      const stage = parseInt(stageStr);
-      const geo = floretGeometry(stage, lvl, stage === 0 ? 0.3 : stage === 1 ? 1.5 : 5.5);
-      const built = geo.build();
-      const items = byKey[key];
-      const mat = lit({
-        side: THREE.DoubleSide,
-        frag: FLORET_FRAG,
-      });
-      const mesh = instances(built, mat, items);
-      if (lvl === 0) casts(mesh);
-      group.add(mesh);
-      floretMeshes.push(mesh);
-    }
+  for (const f of all) {
+    const n = domeN(f.u, f.v), path = crawlDist(f.u, f.v), isDrink = f.i === drink.i;
+    let stage = f.rr < 0.95 + f.seed[0] * 0.25 ? 0 : f.rr < 3.1 + f.seed[1] * 0.7 ? 1 : 2;
+    if (isDrink) stage = 3;
+    const k = (stage === 0 ? lerp(0.62, 0.95, f.rr / 1.2) : 1.05) * lerp(0.94, 1.08, f.seed[2]);
+    const tall = (path < 0.42 ? 0.82 : 1.0 + 0.12 * f.seed[3]);
+    q.setFromUnitVectors(UP, n.clone().add(V(f.seed[0] - 0.5, f.seed[1] - 0.5, 0).multiplyScalar(0.22)).normalize());
+    const m = M().compose(V(f.u, f.v, discHeight(f.rr) - 0.02), q, V(k, k * tall, k)).multiply(M().makeRotationY(f.seed[3] * TAU)).premultiply(B);
+    Object.assign(f, { m, stage, path });
+    const fine = path < 2.6, key = `${stage}|${fine ? 1 : 0}|${isDrink ? 0 : f.i % KINDS}`;
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(f);
+  }
+  const floretMat = lit({ side: THREE.DoubleSide, vert: HEAD_VERT, frag: FLORET_FRAG });
+  for (const [key, items] of bins) {
+    const [stage, fine, kind] = key.split('|').map(Number);
+    let g;
+    if (stage === 3) {
+      // the floret she drinks from: wide open, its anthers bent aside
+      g = new Geo();
+      const five = (a) => Math.pow(Math.abs(Math.cos(a * 2.5)), 0.7);
+      sheet(g, 40, 16, (u, v) => {
+        const a = u * TAU, lobe = five(a);
+        if (v < 0.6) { const t = v / 0.6, R = lerp(0.05, 0.098, smooth(0.1, 1, t)); return [Math.cos(a) * R, 0.17 * t, Math.sin(a) * R]; }
+        const t = (v - 0.6) / 0.4, L = 0.115 * lobe * t, R = 0.098 + L;
+        return [Math.cos(a) * R, 0.17 + 0.05 * Math.sin(t * 2.2) * lobe - 5 * L * L, Math.sin(a) * R];
+      }, (u, v) => mixc(v < 0.6 ? DEEP : GOLD, v < 0.6 ? GOLD : PALE, v < 0.6 ? v / 0.6 : (v - 0.6) / 0.4, 0.3 + 0.6 * v));
+    } else g = floret(stage, !!fine, rng(100 + stage * 10 + kind));
+    add(instances(g, floretMat, items), !!fine);
   }
   await breathe();
 
-  // --- receptacle dome -----------------------------------------------------
-  {
-    const g = new Geo();
-    const seg = 48, rings = 16;
-    const R = 7.9;
-    for (let j = 0; j <= rings; j++) {
-      const t = j / rings;
-      const rr = R * t;
-      const y = -1.05 * (1 - t * t) - 0.15;
-      for (let i = 0; i < seg; i++) {
-        const a = (i / seg) * TAU;
-        const u = Math.cos(a) * rr, v = Math.sin(a) * rr;
-        const p = sfPoint(u, v, 0);
-        const n = V(0, 0, 1);
-        const c = [0.10 + 0.04 * t, 0.14 + 0.05 * t, 0.04];
-        g.vert(p.toArray(), n.toArray(), i / seg, t, c);
-      }
-    }
-    for (let j = 0; j < rings; j++)
-      for (let i = 0; i < seg; i++) {
-        const a = j * seg + i, b = j * seg + (i + 1) % seg;
-        g.tri(a, a + seg, b + seg); g.tri(a, b + seg, b);
-      }
-    const mesh = new THREE.Mesh(g.build(), lit({ side: THREE.DoubleSide }));
-    casts(mesh);
-    group.add(mesh);
-  }
+  // nectar in it: a bright lens that sinks as she drinks
+  const well = all[drink.i], nect = new Geo();
+  sheet(nect, 24, 6, (u, v) => { const a = u * TAU, R = 0.088 * v; return [Math.cos(a) * R, 0.012 * v * v, Math.sin(a) * R]; }, () => [0.8, 0.5, 0.12, 1]);
+  const uLevel = { value: 0.15 };
+  add(instances(nect, lit({
+    side: THREE.DoubleSide, uniforms: { uLevel }, vertHead: 'uniform float uLevel;',
+    vert: 'w = M*vec4(position + vec3(0., uLevel + .0016*sin(length(position.xz)*160. - uTime*38.), 0.), 1.); n = normalize(mat3(M)*vec3(0., 1., 0.));',
+    frag: `s.alb = vec3(.52, .24, .035); s.rough = .05; s.coat = 1.; s.spec = .05; s.trans = .8; s.transCol = vec3(1.3, .9, .35);
+      s.n = normalize(s.n + (vec3(tex(vUv*2. + uTime*.2).r, 0., tex(vUv*2.3 - uTime*.17).g) - .5)*.10);`,
+  }), [{ m: well.m, seed: well.seed }]), false);
 
-  // --- ray petals ----------------------------------------------------------
-  const petalGeos = [petalGeometry(11, 0), petalGeometry(23, 1), petalGeometry(37, 2)];
-  const petalItems = [[], [], []];
-  const petalInfo = [];
-  for (let i = 0; i < N_PETAL; i++) {
-    const layer = i % 3;
-    const a = (i / N_PETAL) * TAU + layer * 0.12 + rng(i * 3 + 5)() * 0.08;
-    const r0 = 7.3 + rng(i * 3 + 6)() * 0.3;
-    const u = Math.cos(a) * r0, v = Math.sin(a) * r0;
-    const { h, n } = frameAt(u, v);
-    toWorld(u, v, -0.15, pos);
-    // petal local +z is outward along the disc, +y is up out of the disc
-    const outward = dirWorld(u, v, Math.cos(a), Math.sin(a), 0);
-    const upDir = n.clone();
-    // spread outward and somewhat forward (towards SF.n) 10-35 deg
-    const fwd = lerp(0.18, 0.6, rng(i * 3 + 7)());
-    const dir = outward.clone().multiplyScalar(1).addScaledVector(SF.n, fwd).normalize();
-    const zAxis = dir;
-    const xAxis = V(0, 0, 0).crossVectors(upDir, zAxis).normalize();
-    const yAxis = V(0, 0, 0).crossVectors(zAxis, xAxis).normalize();
-    m4.makeBasis(xAxis, yAxis, zAxis);
-    m4.setPosition(pos);
-    const s = lerp(0.9, 1.1, rng(i * 3 + 8)());
-    m4.scale(V(s, s, s));
-    petalItems[layer].push({ m: m4.clone(), seed: [rng(i * 5)(), rng(i * 5 + 1)(), rng(i * 5 + 2)(), rng(i * 5 + 3)()] });
-    petalInfo.push({ u, v, a, layer, pos: pos.clone(), dir: dir.clone(), up: upDir.clone() });
-  }
-  for (let l = 0; l < 3; l++) {
-    const built = petalGeos[l].build();
-    const mat = lit({
-      side: THREE.DoubleSide,
-      vert: PETAL_VERT,
-      frag: PETAL_FRAG,
-      cut: 'if (vC.a < 0.5) discard;',
-    });
-    const mesh = instances(built, mat, petalItems[l]);
-    casts(mesh);
-    group.add(mesh);
-  }
+  // --- the cushion under the florets, and the green back of the head --------------
+  const under = new Geo();
+  sheet(under, 48, 14, (u, v) => { const a = u * TAU, R = 7.62 * v; return [Math.cos(a) * R, Math.sin(a) * R, discHeight(R) - 0.03]; }, (u, v) => [0.045, 0.048, 0.014, 0.1]);
+  const BACK = [[7.62, -0.05], [7.7, -0.5], [7.2, -1.35], [5.6, -2.3], [3.2, -3.0], [1.5, -3.7], [1.15, -4.6]];
+  sheet(under, 40, 18, (u, v) => {
+    const a = u * TAU, x = v * (BACK.length - 1), i = Math.min(Math.floor(x), BACK.length - 2), t = x - i, R = lerp(BACK[i][0], BACK[i + 1][0], t);
+    return [Math.cos(a) * R, Math.sin(a) * R, lerp(BACK[i][1], BACK[i + 1][1], t)];
+  }, () => [0.085, 0.140, 0.035, 0.2]);
+  const greenMat = lit({ side: THREE.DoubleSide, frag: GREEN_FRAG });
+  add(instances(under, greenMat, [{ m: B }]));
+
+  // --- ray petals: two rows, each its own bow, twist and fold ----------------------
+  const KP = 7, shapes = [], petals = [], rp = rng(31);
+  for (let k = 0; k < KP; k++) shapes.push(petalShape(rng(900 + k * 13)));
+  const petalAt = (a, R, h, lift, roll, scale) => {
+    const out = V(Math.cos(a) * Math.cos(lift), Math.sin(a) * Math.cos(lift), Math.sin(lift)), x = V(-Math.sin(a), Math.cos(a), 0), y = V().crossVectors(out, x);
+    return M().makeBasis(x, y, out).multiply(M().makeRotationZ(roll)).scale(V(scale, scale, scale)).setPosition(Math.cos(a) * R, Math.sin(a) * R, h);
+  };
+  for (const [n, h, lo, hi, s] of [[31, -0.22, 0.02, 0.34, 1.0], [25, -0.06, 0.20, 0.62, 0.88]])
+    for (let i = 0; i < n; i++) petals.push({ m: petalAt((i + rp.range(-0.35, 0.35)) / n * TAU + h, 7.42, h, rp.range(lo, hi), rp.range(-0.35, 0.35), s * rp.range(0.86, 1.08)).premultiply(B), seed: [rp(), rp(), rp(), rp()], k: Math.floor(rp() * KP) });
+  const petalMat = lit({ side: THREE.DoubleSide, vert: PETAL_VERT, frag: PETAL_FRAG });
+  const petalGeo = shapes.map((f) => { const g = new Geo(); sheet(g, 10, 26, f, () => [0.85, 0.45, 0.02, 1]); return g.build(); });
+  petalGeo.forEach((g, k) => { const it = petals.filter((p) => p.k === k); if (it.length) add(instances(g, petalMat, it)); });
+
+  // pointed green bracts between and behind them
+  const bract = new Geo();
+  sheet(bract, 4, 9, (u, v) => { const s = (u - 0.5) * 2, w = 0.55 * Math.pow(Math.sin(Math.PI * clamp(v * 0.72 + 0.27, 0, 1)), 0.9); return [s * w, -0.10 * s * s + 0.35 * v * v, v * 3.4]; }, (u, v) => [0.075, 0.135, 0.030, 0.2]);
+  const bracts = [];
+  for (let i = 0; i < 44; i++) bracts.push({ m: petalAt(i * GA, 7.35 - (i % 3) * 0.28, -0.55 - (i % 3) * 0.35, rp.range(-0.35, 0.25), rp.range(-0.3, 0.3), rp.range(0.8, 1.2)).premultiply(B), seed: [rp(), rp(), rp(), rp()] });
+  add(instances(bract, greenMat, bracts));
   await breathe();
 
-  // --- green bracts behind the head ---------------------------------------
-  const bractGeo = bractGeometry(5);
-  const bractItems = [];
-  for (let row = 0; row < 3; row++) {
-    for (let i = 0; i < N_ROW; i++) {
-      const a = (i / N_ROW) * TAU + row * 0.25;
-      const r0 = 7.0 - row * 0.5;
-      const u = Math.cos(a) * r0, v = Math.sin(a) * r0;
-      toWorld(u, v, -0.6 - row * 0.35, pos);
-      const outward = dirWorld(u, v, Math.cos(a), Math.sin(a), 0);
-      const back = SF.n.clone().multiplyScalar(-1);
-      const dir = outward.clone().multiplyScalar(0.7).addScaledVector(back, 0.7).normalize();
-      const xAxis = V(0, 0, 0).crossVectors(SF.up, dir).normalize();
-      const yAxis = V(0, 0, 0).crossVectors(dir, xAxis).normalize();
-      m4.makeBasis(xAxis, yAxis, dir);
-      m4.setPosition(pos);
-      const s = lerp(0.8, 1.2, rng(row * 10 + i)());
-      m4.scale(V(s, s, s));
-      bractItems.push({ m: m4.clone(), seed: [rng(row * 10 + i + 1)(), 0, 0, 0] });
+  // --- stem and leaves ------------------------------------------------------------
+  const leaf = new Geo();
+  sheet(leaf, 12, 18, (u, v) => {
+    const s = (u - 0.5) * 2, w = 9.5 * Math.pow(Math.sin(Math.PI * clamp(Math.pow(v, 0.55) * 0.97 + 0.02, 0, 1)), 0.85) * (1 + 0.04 * Math.sin(v * 60));
+    return [s * w, 5 * Math.sin(v * 2.4) - 6 * v * v + 1.6 * Math.abs(s) * (1 - v) + 0.5 * Math.sin(v * 16 + s * 3) * Math.abs(s), v * 23 - Math.abs(s) * 3.5 * (1 - v) * 1.2];
+  }, () => [0.042, 0.095, 0.016, 1]);
+  const leafMat = lit({ side: THREE.DoubleSide, vert: 'w.xyz += sway(M[3].xyz, 3.2)*uv.y*uv.y + vec3(0., .5, 0.)*uv.y*sin(uTime*1.9 + seed.x*20. + uv.x*2.);', frag: GREEN_FRAG });
+  const heads = [{ c: SF.c, B, s: 1 }], leaves = [], stems = new Geo(), rl = rng(77);
+  // four more of them round about, seen only out of focus
+  for (const [x, y, z, ax, az, s] of [[362, 128, -1128, -0.75, 0.5, 1.0], [336, 96, -986, -0.9, 0.1, 0.85], [420, 120, -1036, -0.7, 0.3, 1.1], [330, 108, -1210, -0.5, 0.8, 0.9]]) {
+    const n = V(ax, 0.35, az).normalize(), up = V(0, 1, 0).addScaledVector(n, -n.y).normalize(), right = V().crossVectors(up, n);
+    heads.push({ c: V(x, y, z), B: M().makeBasis(right, up, n).scale(V(s, s, s)).setPosition(x, y, z), s, n });
+  }
+  for (const H of heads) {
+    const n = H.n ?? SF.n, c = H.c, foot = V(c.x - n.x * 9, 0, c.z - n.z * 9), pts = [];
+    foot.y = groundY(foot.x, foot.z) - 2;
+    const P0 = c.clone().addScaledVector(n, -4.2 * H.s), P1 = c.clone().addScaledVector(n, -11 * H.s), P2 = foot.clone().setY(c.y - 10);
+    for (let i = 0; i <= 12; i++) { const t = i / 12, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), d = t * t; pts.push([P0.x * a + P1.x * b + P2.x * d, P0.y * a + P1.y * b + P2.y * d - 2.5 * b, P0.z * a + P1.z * b + P2.z * d]); }
+    for (let i = 1; i <= 14; i++) { const t = i / 14; pts.push([lerp(P2.x, foot.x, t) + Math.sin(t * 5 + c.x) * 1.4, lerp(P2.y, foot.y, t), lerp(P2.z, foot.z, t) + Math.cos(t * 4 + c.z) * 1.4 - 1.4]); }
+    stalk(stems, pts, (t) => lerp(1.05, 1.5, t) * H.s, 14, [0.080, 0.130, 0.032, 0.2]);
+    for (let i = 0; i < 9; i++) {
+      const p = pts[Math.min(pts.length - 1, 13 + Math.floor(i * 1.15))], a = i * 2.4 + c.x, tilt = rl.range(-0.35, 0.15), out = V(Math.cos(a) * Math.cos(tilt), Math.sin(tilt) + 0.25, Math.sin(a) * Math.cos(tilt)).normalize();
+      if (H.s === 1 && H === heads[0] && i < 2) continue;                // keep the way to the head clear
+      const x = V().crossVectors(UP, out).normalize(), y = V().crossVectors(out, x), s = rl.range(0.75, 1.15) * H.s, root = V(...p).addScaledVector(out, 5 * s);
+      stalk(stems, [p, [lerp(p[0], root.x, 0.5), lerp(p[1], root.y, 0.5) + 0.6, lerp(p[2], root.z, 0.5)], root.toArray()], 0.32 * s, 7, [0.085, 0.135, 0.035, 0.2]);
+      leaves.push({ m: M().makeBasis(x, y, out).scale(V(s, s, s)).setPosition(root), seed: [rl(), rl(), rl(), rl()] });
     }
   }
-  {
-    const built = bractGeo.build();
-    const mat = lit({ side: THREE.DoubleSide, frag: LEAF_FRAG });
-    const mesh = instances(built, mat, bractItems);
-    casts(mesh);
-    group.add(mesh);
-  }
-
-  // --- neck, stem, leaves --------------------------------------------------
-  {
-    // thick curved neck from the back of the head down to the stem
-    const g = new Geo();
-    const headBack = sfPoint(0, 0, -1.2);
-    const stemTop = V(290, 0, -1080);
-    stemTop.y = groundY(stemTop.x, stemTop.z) + 95;
-    const pts = [];
-    for (let i = 0; i <= 8; i++) {
-      const t = i / 8;
-      const p = headBack.clone().lerp(stemTop, t);
-      p.y -= Math.sin(t * Math.PI) * 6;
-      p.x += Math.sin(t * Math.PI) * 3;
-      pts.push(p);
-    }
-    g.tube(pts, (t) => lerp(1.3, 1.1, t), 24, (t) => [0.14, 0.22, 0.06], true);
-    // stem down to the ground
-    const groundP = V(290, groundY(290, -1080), -1080);
-    const stemPts = [];
-    for (let i = 0; i <= 10; i++) {
-      const t = i / 10;
-      const p = stemTop.clone().lerp(groundP, t);
-      p.x += Math.sin(t * 3) * 2;
-      p.z += Math.cos(t * 2) * 2;
-      stemPts.push(p);
-    }
-    g.tube(stemPts, (t) => lerp(1.3, 1.0, t), 20, (t) => [0.13, 0.20, 0.05], true);
-    // bristles near the top
-    for (let i = 0; i < 60; i++) {
-      const t = rng(i + 90)();
-      const idx = Math.floor(t * 4);
-      const p = stemPts[idx].clone();
-      const a = rng(i + 91)() * TAU;
-      const len = rng(i + 92)() * 0.5 + 0.2;
-      const dir = V(Math.cos(a), 0.3, Math.sin(a)).normalize();
-      const p2 = p.clone().addScaledVector(dir, len);
-      g.tube([p, p2], 0.02, 2, [0.2, 0.28, 0.08]);
-    }
-    const mesh = new THREE.Mesh(g.build(), lit({ side: THREE.DoubleSide, vert: LEAF_VERT, frag: LEAF_FRAG }));
-    casts(mesh);
-    group.add(mesh);
-  }
-  // six big leaves
-  const leafGeos = [leafGeometry(101), leafGeometry(202), leafGeometry(303)];
-  const leafItems = [[], [], []];
-  for (let i = 0; i < 6; i++) {
-    const t = 0.25 + (i / 6) * 0.6;
-    const p = V(290, 0, -1080);
-    p.y = groundY(p.x, p.z) + 95 * (1 - t) + 10;
-    p.x += Math.sin(t * 3) * 2;
-    p.z += Math.cos(t * 2) * 2;
-    const a = (i / 6) * TAU + 0.4;
-    const dir = V(Math.cos(a), -0.3, Math.sin(a)).normalize();
-    const xAxis = V(0, 1, 0).cross(dir).normalize();
-    const yAxis = V(0, 0, 0).crossVectors(dir, xAxis).normalize();
-    m4.makeBasis(xAxis, yAxis, dir);
-    m4.setPosition(p);
-    const s = lerp(0.8, 1.2, rng(i + 300)());
-    m4.scale(V(s, s, s));
-    leafItems[i % 3].push({ m: m4.clone(), seed: [rng(i + 301)(), 0, 0, 0] });
-  }
-  for (let l = 0; l < 3; l++) {
-    const built = leafGeos[l].build();
-    const mat = lit({ side: THREE.DoubleSide, vert: LEAF_VERT, frag: LEAF_FRAG });
-    const mesh = instances(built, mat, leafItems[l]);
-    casts(mesh);
-    group.add(mesh);
-  }
+  const stem = new THREE.Mesh(stems.build(), greenMat);
+  add(stem); add(instances(leaf, leafMat, leaves));
+  // the other heads: the same petals round a disc whose florets are only drawn
+  const disc = new Geo(), rest = heads.slice(1);
+  sheet(disc, 40, 12, (u, v) => { const a = u * TAU, R = 7.6 * v; return [Math.cos(a) * R, Math.sin(a) * R, discHeight(R) + 0.12]; }, () => [0.3, 0.15, 0.03, 1]);
+  add(instances(disc, lit({
+    vertHead: 'varying vec2 vQ;', vert: 'vQ = position.xy;', fragHead: 'varying vec2 vQ;',
+    frag: `float R = length(vQ), dots = tex(vQ*.33).r*tex(vQ*.71 + .4).g*2.;
+      s.alb = mix(vec3(.16, .17, .035), mix(vec3(.075, .026, .012), vec3(.55, .26, .02), smoothstep(.25, .7, dots)), smoothstep(1., 2.4, R)); s.rough = .8;`,
+  }), rest.map((H) => ({ m: H.B }))), false);
+  const more = [];
+  for (const H of rest) for (let i = 0; i < 40; i++) more.push({ m: petalAt((i + rp.range(-0.35, 0.35)) / 40 * TAU, 7.4, -0.15, rp.range(0.0, 0.55), rp.range(-0.35, 0.35), rp.range(0.8, 1.05)).premultiply(H.B), seed: [rp(), rp(), rp(), rp()], k: Math.floor(rp() * KP) });
+  const cheap = shapes.map((f) => { const g = new Geo(); sheet(g, 4, 9, f, () => [0.85, 0.45, 0.02, 1]); return g.build(); });
+  cheap.forEach((g, k) => { const it = more.filter((p) => p.k === k); if (it.length) add(instances(g, petalMat, it)); });
+  add(instances(under, greenMat, rest.map((H) => ({ m: H.B }))));
   await breathe();
 
-  // --- two smaller sunflowers ---------------------------------------------
-  const smallPositions = [[380, 92, -1180], [345, 80, -990]];
-  for (let s = 0; s < 2; s++) {
-    const [sx, sy, sz] = smallPositions[s];
-    const g = new Geo();
-    // stem
-    const gp = V(sx, groundY(sx, sz), sz);
-    g.tube([V(sx, sy - 6, sz), gp], 0.9, 8, [0.12, 0.19, 0.05], true);
-    // disc
-    const seg = 24, rings = 8;
-    for (let j = 0; j <= rings; j++) {
-      const t = j / rings;
-      const rr = 4.5 * t;
-      for (let i = 0; i < seg; i++) {
-        const a = (i / seg) * TAU;
-        g.vert([sx + Math.cos(a) * rr, sy + Math.sin(a) * rr * 0.3, sz - 0.5 * (1 - t * t)], [0, 0, 1], i / seg, t, 0.35, 0.28, 0.06);
-      }
-    }
-    for (let j = 0; j < rings; j++)
-      for (let i = 0; i < seg; i++) {
-        const a = j * seg + i, b = j * seg + (i + 1) % seg;
-        g.tri(a, a + seg, b + seg); g.tri(a, b + seg, b);
-      }
-    // a few petals
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * TAU;
-      const r0 = 4.3;
-      const px = sx + Math.cos(a) * r0, py = sy + Math.sin(a) * r0 * 0.3;
-      const dir = V(Math.cos(a), Math.sin(a) * 0.3, 0.4).normalize();
-      const xA = V(0, 0, 1).cross(dir).normalize();
-      const yA = V(0, 0, 0).crossVectors(dir, xA).normalize();
-      const pg = petalGeometry(400 + s * 20 + i, 2);
-      const pm = new THREE.Matrix4().makeBasis(xA, yA, dir);
-      pm.setPosition(px, py, sz);
-      pm.scale(V(0.6, 0.6, 0.6));
-      g.add(pg, pm, [0.8, 0.42, 0.02]);
-    }
-    const mesh = new THREE.Mesh(g.build(), lit({ side: THREE.DoubleSide, frag: PETAL_FRAG }));
-    casts(mesh);
-    group.add(mesh);
+  // --- dew on the petals, pollen on everything -------------------------------------
+  const bead = new Geo(); bead.ellipsoid(0, 0, 0, 1, 0.72, 1, 14, 9, [1, 1, 1, 1]);
+  const dew = [], p3 = V();
+  for (let i = 0; i < 170; i++) {
+    const P = petals[Math.floor(rp() * petals.length)], u = rp.range(0.2, 0.8), v = rp.range(0.25, 0.92), a = shapes[P.k](u, v), s = 0.022 + 0.055 * Math.pow(rp(), 3);
+    p3.set(a[0], a[1] + s * 0.5, a[2]).applyMatrix4(P.m);
+    q.setFromRotationMatrix(P.m);
+    dew.push({ m: M().compose(p3, q, V(s, s, s)), seed: [rp(), rp(), rp(), rp()] });
   }
+  add(instances(bead, lit({ frag: 's.alb = vec3(.50, .30, .03); s.rough = .04; s.coat = 1.; s.spec = .05; s.trans = 1.; s.transCol = vec3(1.4, 1.2, .8);' }), dew), false);
 
-  // --- nectar in the drinking floret --------------------------------------
-  {
-    const g = new Geo();
-    const info = floretInfo.find(f => f.isDrink) || floretInfo[0];
-    const { u, v } = info;
-    const seg = 16, rings = 6;
-    const R = 0.16;
-    for (let j = 0; j <= rings; j++) {
-      const t = j / rings;
-      const rr = R * t;
-      // concave surface: centre lower
-      const y = -0.12 + t * t * 0.10;
-      for (let i = 0; i < seg; i++) {
-        const a = (i / seg) * TAU;
-        const lu = u + Math.cos(a) * rr, lv = v + Math.sin(a) * rr;
-        toWorld(lu, lv, y, pos);
-        const n = frameAt(lu, lv).n;
-        g.vert(pos.toArray(), n.toArray(), i / seg, t, [0.95, 0.80, 0.45]);
-      }
-    }
-    for (let j = 0; j < rings; j++)
-      for (let i = 0; i < seg; i++) {
-        const a = j * seg + i, b = j * seg + (i + 1) % seg;
-        g.tri(a, a + seg, b + seg); g.tri(a, b + seg, b);
-      }
-    const mat = lit({ side: THREE.DoubleSide, frag: NECTAR_FRAG, blend: false });
-    const mesh = new THREE.Mesh(g.build(), mat);
-    group.add(mesh);
-    // store for the level-fall animation
-    nectarMesh = mesh;
-    nectarBase = mesh.geometry.attributes.position.array.slice();
+  const grain = new Geo().from(new THREE.IcosahedronGeometry(1, 1), [0.85, 0.47, 0.03, 1]);
+  for (let i = 0; i < grain.count; i++) for (let c = 0; c < 3; c++) grain.n[i * 3 + c] = grain.p[i * 3 + c];
+  const close = all.filter((f) => f.path < 2.0 && f.stage !== 0), dust = [];
+  for (let i = 0; i < 6500; i++) {
+    const f = close[Math.floor(rp() * close.length)], a = rp() * TAU, where = rp(), s = rp.range(0.0026, 0.0046);
+    if (where < 0.6 && f.stage < 3) { const R = 0.034 * Math.sqrt(rp()) + 0.004; p3.set(Math.cos(a) * R, (f.stage === 1 ? 0.275 : 0.215) + rp.range(-0.03, 0.028), Math.sin(a) * R); }
+    else { const R = rp.range(0.085, 0.165); p3.set(Math.cos(a) * R, 0.185 - Math.pow((R - 0.09) / 0.08, 2) * 0.03, Math.sin(a) * R); }
+    p3.applyMatrix4(f.m);
+    dust.push({ m: M().makeScale(s, s, s).setPosition(p3), seed: [rp(), rp(), rp(), rp()] });
   }
-
-  // --- dew drops -----------------------------------------------------------
-  {
-    const g = new Geo();
-    g.ellipsoid(0, 0, 0, 1, 0.7, 1, 8, 5, [0.95, 0.98, 1.0]);
-    const built = g.build();
-    const mat = lit({ side: THREE.FrontSide, frag: DEW_FRAG, blend: true });
-    const items = [];
-    const r = rng(777);
-    for (let i = 0; i < N_DEW; i++) {
-      const pi = Math.floor(r() * petalInfo.length);
-      const p = petalInfo[pi];
-      const t = r.range(0.2, 0.85);
-      const s = r.range(-0.4, 0.4);
-      const along = t * 8;
-      const off = V(0, 0, 0).addScaledVector(p.dir, along).addScaledVector(p.up, 0.15 + r() * 0.1);
-      const wp = p.pos.clone().add(off);
-      const sc = r.range(0.04, 0.10);
-      m4.compose(wp, q.identity(), V(sc, sc, sc));
-      items.push({ m: m4.clone(), seed: [r(), r(), r(), r()] });
-    }
-    const mesh = instances(built, mat, items);
-    over.add(mesh);
+  const dustFrag = 'float sp = tex(vUv*3. + vS.xy).g; s.alb = mix(vec3(.80, .38, .015), vec3(.92, .60, .07), vS.z)*(.6 + .7*sp); s.rough = .85; s.trans = .4; s.transCol = vec3(1.2, .9, .3); s.sheen = vec3(.3, .2, .04);';
+  add(instances(grain, lit({ vert: 'w.xyz += 0.;', frag: dustFrag }), dust), false);
+  // grains her feet and wings knock loose, drifting off down the wind
+  const loose = [], rq = rng(515);
+  for (let i = 0; i < 520; i++) {
+    const t = rq.range(21.5, 26.1), k = clamp((t - 21.6) / 2.0) * 3, j = Math.min(2, Math.floor(k)), u = lerp(CRAWL[j][0], CRAWL[j + 1][0], k - j) + rq.range(-0.7, 0.7), v = lerp(CRAWL[j][1], CRAWL[j + 1][1], k - j) + rq.range(-0.2, 1.1), s = rq.range(0.0026, 0.0045);
+    p3.set(u, v, discHeight(Math.hypot(u, v)) + rq.range(0.12, 0.35)).applyMatrix4(B);
+    loose.push({ m: M().makeScale(s, s, s).setPosition(p3), seed: [t, rq.range(-1, 1), rq.range(-1, 1), rq.range(-1, 1)] });
   }
+  add(instances(grain, lit({
+    vert: `float age = uTime - seed.x, on = step(0., age)*step(age, 3.);
+      vec3 o = M[3].xyz, puff = seed.yzw*vec3(.9, .7, .9) + vec3(0., .55, 0.);
+      w.xyz = o + (w.xyz - o)*on + (puff*(1. - exp(-age*2.2))*.55 + vec3(uWindDir.x, .1, uWindDir.y)*age*age*.22 + .05*sin(vec3(3., 4., 5.)*age + seed.yzw*9.))*on;`,
+    frag: dustFrag,
+  }), loose), false);
 
-  // --- pollen grains on the florets ---------------------------------------
-  {
-    const g = new Geo();
-    // tiny spiny sphere: icosahedron-ish
-    g.ellipsoid(0, 0, 0, 1, 1, 1, 5, 3, [0.80, 0.47, 0.06]);
-    const built = g.build();
-    const mat = lit({ side: THREE.FrontSide, frag: POLLEN_FRAG });
-    const items = [];
-    const r = rng(4242);
-    let placed = 0;
-    for (let i = 0; i < N_POLLEN; i++) {
-      // pick a floret near the crawl path
-      const fi = Math.floor(r() * floretInfo.length);
-      const f = floretInfo[fi];
-      if (crawlDist(f.u, f.v) > 5) { i--; if (placed++ > 20000) break; continue; }
-      const a = r() * TAU;
-      const rr = r() * 0.18;
-      const h = f.stage >= 1 ? f.antherH + 0.03 : 0.05;
-      const lu = f.u + Math.cos(a) * rr, lv = f.v + Math.sin(a) * rr;
-      toWorld(lu, lv, h + r() * 0.04, pos);
-      const sc = r.range(0.0018, 0.0035);
-      q.setFromEuler(new THREE.Euler(r() * TAU, r() * TAU, r() * TAU));
-      m4.compose(pos, q, V(sc, sc, sc));
-      items.push({ m: m4.clone(), seed: [r(), r(), r(), r()] });
-    }
-    const mesh = instances(built, mat, items);
-    group.add(mesh);
-    pollenMesh = mesh;
-  }
-
-  // --- loose pollen grains in the air -------------------------------------
-  {
-    const g = new Geo();
-    g.ellipsoid(0, 0, 0, 1, 1, 1, 4, 2, [0.85, 0.52, 0.08]);
-    const built = g.build();
-    const mat = lit({ side: THREE.FrontSide, frag: LOOSE_FRAG, blend: true });
-    const items = [];
-    const r = rng(9999);
-    for (let i = 0; i < N_LOOSE; i++) {
-      // launch near the camera crawl path between 22 and 25.8
-      const tLaunch = r.range(22, 25.8);
-      const ci = Math.floor(r() * CRAWLPATH.length);
-      const cu = CRAWLPATH[ci][0] + r.range(-0.5, 0.5);
-      const cv = CRAWLPATH[ci][1] + r.range(-0.5, 0.5);
-      toWorld(cu, cv, r.range(0.05, 0.4), pos);
-      const vel = V(r.range(-0.3, 0.3), r.range(0.1, 0.5), r.range(-0.3, 0.3));
-      const sc = r.range(0.0018, 0.0035);
-      // store launch data in the seed
-      items.push({
-        m: m4.compose(pos, q.identity(), V(sc, sc, sc)).clone(),
-        seed: [tLaunch, vel.x, vel.y, vel.z],
-      });
-    }
-    const mesh = instances(built, mat, items);
-    over.add(mesh);
-    looseMesh = mesh;
-    looseGeo = built;
-  }
-
-  // --- culler --------------------------------------------------------------
-  const culler = new Culler([
-    { near: floretMeshes[0] || null, far: floretMeshes[floretMeshes.length - 1] || null, swap: 14, max: 60 },
-  ]);
-
-  // --- update --------------------------------------------------------------
-
-  function update(t, camera, view) {
-    // nectar level falls slightly 23.8..25.0
-    if (nectarMesh) {
-      const fall = smooth(23.8, 25.0, t) * 0.06;
-      const arr = nectarMesh.geometry.attributes.position.array;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i] = nectarBase[i];
-        arr[i + 1] = nectarBase[i + 1];
-        arr[i + 2] = nectarBase[i + 2] - fall;
-      }
-      nectarMesh.geometry.attributes.position.needsUpdate = true;
-    }
-    // loose pollen: ballistic + drift, closed form in t
-    if (looseMesh) {
-      const seeds = looseMesh.geometry.attributes.aSeed;
-      const posAttr = looseMesh.geometry.attributes.position;
-      // instances are static; we move the whole mesh? No: per-instance via aSeed is read in shader.
-      // Instead we update instance matrices here (700 is cheap).
-      const inst = looseMesh;
-      const arr = inst.instanceMatrix.array;
-      const r = rng(9999);
-      for (let i = 0; i < N_LOOSE; i++) {
-        const tL = r.range(22, 25.8);
-        const ci = Math.floor(r() * CRAWLPATH.length);
-        const cu = CRAWLPATH[ci][0] + r.range(-0.5, 0.5);
-        const cv = CRAWLPATH[ci][1] + r.range(-0.5, 0.5);
-        toWorld(cu, cv, r.range(0.05, 0.4), pos);
-        const vx = r.range(-0.3, 0.3), vy = r.range(0.1, 0.5), vz = r.range(-0.3, 0.3);
-        const sc = r.range(0.0018, 0.0035);
-        const dt = t - tL;
-        let px = pos.x, py = pos.y, pz = pos.z;
-        if (dt > 0) {
-          px += vx * dt + Math.sin(dt * 2 + i) * 0.02;
-          py += vy * dt - 0.5 * 0.3 * dt * dt;
-          pz += vz * dt + Math.cos(dt * 1.7 + i) * 0.02;
-        }
-        const o = i * 16;
-        arr[o] = sc; arr[o + 1] = 0; arr[o + 2] = 0; arr[o + 3] = 0;
-        arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
-        arr[o + 8] = 0; arr[o + 9] = 0; arr[o + 10] = sc; arr[o + 11] = 0;
-        arr[o + 12] = px; arr[o + 13] = py; arr[o + 14] = pz; arr[o + 15] = 1;
-      }
-      inst.instanceMatrix.needsUpdate = true;
-    }
-  }
-
-  function cull(camera) {
-    culler.see(camera, 0.01);
-  }
-
-  return { group, over, from: 14, to: 31, update, cull };
+  return {
+    group, over, from: 14, to: 31,
+    update(t) { uLevel.value = lerp(0.150, 0.075, smooth(CUES.SIP0, CUES.SIP1, t)); },
+  };
 }
-

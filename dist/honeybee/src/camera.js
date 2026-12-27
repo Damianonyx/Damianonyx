@@ -117,9 +117,8 @@ const POS_KEYS = [
 // --- orientation keys ------------------------------------------------------
 // f: forward, u: up (world). "left/right" = turn about the up vector,
 // "down" = tilt forward away from up. path: forward from the flight path.
-const rotY = (v, a) => { const c = Math.cos(a), s = Math.sin(a); return [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]; };
-const tilt = (f, u, deg) => { const d = norm(cross(u, f)); const a = deg * Math.PI / 180; return add(mul(f, Math.cos(a)), mul(d, Math.sin(a))); };
-const turned = (f, u, deg) => rotY(f, -deg * Math.PI / 180); // +deg = to the bee's left
+const tilt = (f, u, deg) => { const k = dot(f, u), up = norm(sub(u, mul(f, k))), a = deg * Math.PI / 180; return add(mul(f, Math.cos(a)), mul(up, Math.sin(a))); };   // -deg = down
+const turned = (f, u, deg) => { const a = deg * Math.PI / 180, U = norm(u), k = dot(f, U); return add(add(mul(f, Math.cos(a)), mul(cross(U, f), Math.sin(a))), mul(U, k * (1 - Math.cos(a)))); };   // +deg = to her left
 const F = (x, y, z) => norm([x, y, z]);
 const UP = [0, 1, 0];
 const O = (t, f, u, o = {}) => ({ t, f, u, path: !!o.path, a: o.a ?? 1, b: o.b ?? 1 });

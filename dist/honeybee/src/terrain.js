@@ -18,34 +18,9 @@ const GROUND_X0 = -1500, GROUND_X1 = 1500, GROUND_Z0 = -2600, GROUND_Z1 = 900;
 // coarsening outward. Built once at load by sampling pathNear on a coarse
 // lattice of path parameters. No cracks: one shared vertex lattice.
 
-const PATH_SAMPLES = [];
-(function samplePath() {
-  // Sample the outdoor path (t 8..39) densely enough that pathNear's
-  // horizontal distance field is well approximated by these points.
-  for (let t = 8; t <= 39.001; t += 0.05) {
-    const p = pathNear(0, 0); // placeholder to keep signature warm
-  }
-})();
-
-// We cannot call pose() here without a circular import cost; pathNear(x,z)
-// already returns distance to the path, so we build the distance field by
-// brute force over a precomputed polyline of the outdoor path.
-const PATH_POLY = [];
-(function buildPathPoly() {
-  // Reconstruct the outdoor path from camera.js's pathNear by walking t and
-  // reading the pose through a tiny local import-free trick: pathNear gives
-  // us d,y,t for any (x,z), but we need the polyline itself. Instead we
-  // sample the path by scanning: for each t we need pos. camera.js exports
-  // pose; import it lazily to avoid a cycle (camera does not import terrain).
-  // Actually camera.js is imported above only for pathNear; pose is safe too.
-})();
-
-// Simpler and robust: import pose directly (camera.js has no dependency on
-// terrain.js, so no cycle).
 import { pose } from './camera.js';
 
 const PATH_PTS = [];
-for (let t = 8;0; t += 0) {} // (removed below)
 
 // Build the polyline once.
 (function () {
@@ -80,7 +55,7 @@ function buildGroundMesh() {
 
   // Collect candidate coordinates: a fine lattice near the path bounding box
   // plus a coarse lattice over the whole domain, merged and sorted.
-  const fine = 4.0, coarse = 40.0;
+  const fine = 6.0, coarse = 40.0;
 
   // Path bounding box (outdoor portion).
   let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
@@ -146,22 +121,27 @@ function buildGroundMesh() {
     }
   }
 
-  // Indices: two triangles per cell, no cracks because the lattice is shared.
-  const idx = [];
-  for (let j = 0; j < nz - 1; j++) {
-    for (let i = 0; i < nx - 1; i++) {
+  // Tiles share one lattice, so there are no cracks; what is behind us is skipped.
+  const tiles = [], NT = 40;
+  for (let tj = 0; tj < nz - 1; tj += NT) for (let ti = 0; ti < nx - 1; ti += NT) {
+    const idx = [];
+    for (let j = tj; j < Math.min(tj + NT, nz - 1); j++) for (let i = ti; i < Math.min(ti + NT, nx - 1); i++) {
       const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
       idx.push(a, c, b, b, c, d);
     }
+    const map = new Map(), pick = { position: [pos, 3], normal: [nor, 3], uv: [uv, 2], color: [col, 4] };
+    for (const k of idx) if (!map.has(k)) map.set(k, map.size);
+    const geo = new THREE.BufferGeometry();
+    for (const name in pick) {
+      const [src, n] = pick[name], out = new Float32Array(map.size * n);
+      for (const [k, to] of map) for (let c = 0; c < n; c++) out[to * n + c] = src[k * n + c];
+      geo.setAttribute(name, new THREE.BufferAttribute(out, n));
+    }
+    geo.setIndex(idx.map((k) => map.get(k)));
+    geo.computeBoundingSphere();
+    tiles.push(geo);
   }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
-  geo.setIndex(idx);
-  return geo;
+  return tiles;
 }
 
 // --- far countryside --------------------------------------------------------
@@ -227,79 +207,71 @@ function buildFarRing() {
 // --- tree lines -------------------------------------------------------------
 
 function blobGeometry(seed, detail) {
-  // A bumpy rounded crown: an icosphere displaced by noise, 2-3 variants.
-  const g = new THREE.IcosahedronGeometry(1, detail);
-  const p = g.attributes.position;
-  const r = rng(seed);
-  const ox = r() * 10, oy = r() * 10, oz = r() * 10;
+  // A crown: a ball swollen into boughs, narrower towards the ground.
+  const g = new THREE.IcosahedronGeometry(1, detail), p = g.attributes.position, nor = g.attributes.normal;
+  const r = rng(seed), o = [r() * 10, r() * 10, r() * 10], tall = r.range(0.9, 1.35);
+  const at = (x, y, z) => {
+    const n = 1 + 0.26 * Math.sin(x * 3.1 + o[0]) * Math.sin(y * 2.7 + o[1]) * Math.sin(z * 3.3 + o[2]) + 0.13 * Math.sin(x * 7 + o[1]) * Math.cos(z * 6 + o[2]) + 0.08 * Math.sin(y * 9 + o[0]);
+    const low = y < 0 ? 1 + y * 0.35 : 1;
+    return V(x * n * low, y * n * tall, z * n * low);
+  };
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const n = 1 + 0.22 * Math.sin(x * 3.1 + ox) * Math.sin(y * 2.7 + oy) * Math.sin(z * 3.3 + oz)
-      + 0.12 * Math.sin(x * 7.0 + oy) * Math.cos(z * 6.0 + oz);
-    p.setXYZ(i, x * n, y * n * 0.9, z * n);
+    const d = V(p.getX(i), p.getY(i), p.getZ(i)).normalize(), a = V(0.3, 1, 0.2).cross(d).normalize(), b = d.clone().cross(a), e = 0.02;
+    const q = at(d.x, d.y, d.z), move = (w) => { const k = d.clone().addScaledVector(w, e).normalize(); return at(k.x, k.y, k.z).sub(q); };
+    const n = move(a).cross(move(b)).normalize();
+    if (n.dot(d) < 0) n.negate();
+    p.setXYZ(i, q.x, q.y, q.z); nor.setXYZ(i, n.x, n.y, n.z);
   }
-  g.computeVertexNormals();
   return g;
 }
 
 function buildTreeLines() {
   const group = new THREE.Group();
-  const r = rng(31337);
-  // Three layers at 2200-8000 cm, denser towards the sun side (-x,-z).
+  const r = rng(31337), SECTORS = 14;
+  // Three belts, denser towards the sun side.
   const layers = [
-    { d0: 2200, d1: 3600, n: 900, size: [150, 320], col: [0.035, 0.075, 0.028] },
-    { d0: 3600, d1: 5800, n: 1100, size: [220, 420], col: [0.045, 0.085, 0.035] },
-    { d0: 5800, d1: 8000, n: 1300, size: [300, 500], col: [0.06, 0.10, 0.045] },
+    { d0: 2300, d1: 3600, n: 380, size: [130, 270] },
+    { d0: 3600, d1: 5800, n: 480, size: [200, 380] },
+    { d0: 5800, d1: 8000, n: 560, size: [280, 470] },
   ];
-  const blobs = [blobGeometry(11, 1), blobGeometry(22, 1), blobGeometry(33, 1)];
-  const items = [[], [], []];
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const e = new THREE.Euler();
-  for (let li = 0; li < layers.length; li++) {
-    const L = layers[li];
+  const blobs = [11, 22, 33].map((s) => new Geo().from(blobGeometry(s, 3), [0.05, 0.09, 0.035, 1]).build());
+  const far = [11, 22, 33].map((s) => new Geo().from(blobGeometry(s, 2), [0.05, 0.09, 0.035, 1]).build());
+  const bins = new Map(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  layers.forEach((L, li) => {
     for (let i = 0; i < L.n; i++) {
-      // Angle biased towards the sun direction (-0.78,-0.55) in xz.
       const sunA = Math.atan2(-0.55, -0.78);
       let a = r() * TAU;
-      // 60% of trees clustered near the sun azimuth ± 1.1 rad
-      if (r() < 0.6) a = sunA + (r() - 0.5) * 2.2;
-      const rad = lerp(L.d0, L.d1, Math.pow(r(), 0.8));
-      const x = Math.cos(a) * rad, z = Math.sin(a) * rad - 600;
-      const y = groundY(x, z) - 10;
-      const s = r.range(L.size[0], L.size[1]);
-      e.set(0, r() * TAU, 0);
-      q.setFromEuler(e);
-      m.compose(V(x, y + s * 0.35, z), q, V(s, s * r.range(0.8, 1.25), s));
-      const seed = [r(), r(), r(), r()];
-      const bi = i % 3;
-      items[bi].push({ m: m.clone(), seed });
+      if (r() < 0.45) a = sunA + (r() - 0.5) * 2.2;
+      const rad = lerp(L.d0, L.d1, Math.pow(r(), 0.8)), x = Math.cos(a) * rad, z = Math.sin(a) * rad - 600;
+      const s = r.range(L.size[0], L.size[1]) * (r() < 0.2 ? 0.55 : 1), sy = s * r.range(0.8, 1.2);
+      q.setFromEuler(e.set(r.range(-0.08, 0.08), r() * TAU, r.range(-0.08, 0.08)));
+      const m = new THREE.Matrix4().compose(V(x, groundY(x, z) - 10 + sy * 0.62, z), q, V(s, sy, s));
+      const key = [li, i % 3, Math.floor(((a % TAU) + TAU) % TAU / TAU * SECTORS)].join();
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push({ m, seed: [r(), r(), r(), r()] });
     }
-  }
+  });
   const mat = lit({
-    side: THREE.FrontSide,
-    vertHead: '',
-    vert: '',
-    fragHead: '',
+    // leaves against the sky: the edge of the crown is eaten away by noise
+    cut: `
+      vec3 tv = normalize(cameraPosition - vW);
+      float edge = abs(dot(normalize(vN), tv));
+      float leafy = tex(vec2(atan(vW.x, vW.z + 600.)*46., vW.y*.0165) + vS.xy).g*.6 + tex(vec2(atan(vW.x, vW.z + 600.)*150., vW.y*.05)).r*.4;
+      if (edge < .52*smoothstep(.36, .68, leafy)) discard;
+    `,
     frag: `
-      // leafy noise normals: perturb by noise texture, and darken the base
-      vec3 lp = vW * 0.05;
-      float lf = tex(lp.xz + vW.y * 0.01).g;
-      s.n = normalize(s.n + vec3(lf - 0.5, 0.0, lf - 0.5) * 0.6);
-      s.alb *= 0.75 + 0.5 * lf;
-      s.rough = 0.85;
-      s.trans = 0.15; s.transCol = vec3(0.6, 0.9, 0.4);
+      vec2 q = vec2(atan(vW.x, vW.z + 600.)*46., vW.y*.0165) + vS.xy;
+      float a = tex(q).g, b = tex(q*3.1).r, c = tex(q*.35).r;
+      s.n = normalize(s.n + (vec3(a, tex(q + .31).g, b) - .5)*1.5);
+      s.alb = mix(vec3(.022, .046, .012), vec3(.062, .092, .022), vS.z*.6 + c*.5)*(.45 + .9*a*b*2.);
+      s.ao = .35 + .65*smoothstep(.25, .6, a);
+      s.rough = .8; s.trans = .5; s.transCol = vec3(1.2, 1.2, .4);
     `,
   });
-  for (let bi = 0; bi < 3; bi++) {
-    if (!items[bi].length) continue;
-    const src = blobs[bi];
-    // Convert to our Geo layout so lit() has color/aWind attributes.
-    const g = new Geo();
-    g.from(src, [0.05, 0.09, 0.035, 1]);
-    const geo = g.build();
-    const mesh = instances(geo, mat, items[bi]);
-    mesh.frustumCulled = false;
+  for (const [key, items] of bins) {
+    const [li, bi] = key.split(',').map(Number), mesh = instances((li ? far : blobs)[bi], mat, items);
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
     group.add(mesh);
   }
   return group;
@@ -335,6 +307,11 @@ export async function buildTerrain(ctx) {
       // clover green patches
       float clover = smooth(0.55, 0.8, tex(p * 0.9 + 11.0).g);
       s.alb = mix(s.alb, vec3(0.04, 0.10, 0.02), clover * 0.5);
+      // short turf hides the soil, more of it the flatter we look across it
+      float turf = smooth(.30, .62, n1*.55 + tex(p*.045).r*.6) * vC.a;
+      vec3 grassy = mix(vec3(.030, .062, .012), vec3(.070, .098, .024), n2) * (.6 + .7*n3);
+      s.alb = mix(s.alb, grassy, turf*mix(.70, .95, smooth(40., 260., dist)));
+      s.trans = .35*turf; s.transCol = vec3(1.2, 1.3, .4);
       // wet sheen near water: lower roughness, add a clear coat
       float wet = 1.0 - vC.a;
       s.rough = mix(0.9, 0.25, wet);
@@ -346,10 +323,7 @@ export async function buildTerrain(ctx) {
       s.n = bump(s.n, vW, peb * 0.5, 1.2);
     `,
   });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.receiveShadow = true;
-  ground.frustumCulled = false;
-  group.add(ground);
+  for (const geo of groundGeo) group.add(new THREE.Mesh(geo, groundMat));
 
   await ctx.breathe();
 

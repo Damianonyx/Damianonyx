@@ -153,6 +153,7 @@ export async function createFilm(canvas, { samples = 4, only = null } = {}) {
       back.multiplyMatrices(before.projectionMatrix, before.matrixWorldInverse).multiply(camera.matrixWorld).multiply(camera.projectionMatrixInverse);
     }
     camera.getWorldDirection(fwd);
+    U.uCam.value.copy(camera.position);
 
     for (const p of parts) {
       p.group.visible = (t >= p.from && t <= p.to) || !!override?.all;

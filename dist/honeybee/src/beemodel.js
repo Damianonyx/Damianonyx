@@ -1,832 +1,491 @@
-// beemodel.js — the worker honeybee: parametric anatomy, three levels of detail,
-// all motion in the vertex shader from per-instance attributes. Faces -z, up +y,
-// feet on y=0, length 1.30 cm. 1 unit = 1 cm.
 import * as THREE from 'three';
-import { Geo, at, V } from './geo.js';
-import { lit, casts, U } from './shared.js';
-import { clamp, lerp, smooth, rng } from './util.js';
+import { Geo } from './geo.js';
+import { lit, casts } from './shared.js';
+import { lerp, clamp, smooth, rng, TAU } from './util.js';
 
-// ---------------------------------------------------------------- constants
+// ---------------------------------------------------------------------------
+// The other bees. One worker is about 1.26 cm long, faces -z, stands with her
+// feet at y = 0. Every bee of a kind is one instance; the whole skeleton (neck,
+// antennae, tongue, six legs in a tripod gait, folding wings, breathing
+// abdomen) moves in the vertex shader, from four numbers per joint group.
+// ---------------------------------------------------------------------------
+
 const DET = {
-  hero: { body: 1.0, hair: 1.0, seg: 1.0, hairs: 14000, wingBlades: 7, name: 'hero' },
-  near: { body: 0.42, hair: 0.16, seg: 0.55, hairs: 2200, wingBlades: 5, name: 'near' },
-  far:  { body: 0.16, hair: 0.0,  seg: 0.3,  hairs: 0,     wingBlades: 0, name: 'far' },
+  hero: { S: 34, R: 22, leg: 10, hairs: 17000, blades: 9 },
+  near: { S: 16, R: 10, leg: 6, hairs: 2600, blades: 7 },
+  far: { S: 8, R: 5, leg: 3, hairs: 0, blades: 3 },
 };
-const PART = { // per-vertex part ids (aPart.x) and sub-ids (aPart.y)
-  THORAX: 0, HEAD: 1, ABD: 2, EYE: 3, OCEL: 4, MAND: 5, PROB: 6,
-  LEG: 7, ANT: 8, WING: 9, HAIR: 10, CLAW: 11,
-};
-const ABD_SEGS = 6;
-// abdomen profile: [z, halfWidth, yBottom, yTop] — six overlapping tergites
-const ABD_PROF = [
-  [0.00, 0.150, 0.150, 0.400], [0.10, 0.196, 0.108, 0.436],
-  [0.20, 0.214, 0.082, 0.448], [0.30, 0.208, 0.072, 0.442],
-  [0.40, 0.186, 0.072, 0.424], [0.50, 0.152, 0.082, 0.396],
-  [0.58, 0.112, 0.104, 0.360], [0.64, 0.070, 0.132, 0.322],
-  [0.68, 0.026, 0.168, 0.272], [0.70, 0.004, 0.200, 0.240],
-];
-const LEG_DEF = [
-  // hip, coxa->knee, knee->foot, side, index, hind?
-  { hip: [0.15, 0.20, -0.30], knee: [0.30, 0.10, -0.44], foot: [0.34, 0.00, -0.60], s: 1, i: 0, hind: false },
-  { hip: [0.16, 0.18, -0.16], knee: [0.34, 0.12, -0.14], foot: [0.40, 0.00, -0.10], s: 1, i: 1, hind: false },
-  { hip: [0.15, 0.18, -0.02], knee: [0.32, 0.16, 0.16],  foot: [0.36, 0.00, 0.34],  s: 1, i: 2, hind: true },
-];
-const WING_DEF = [
-  { s: 1, hind: false, root: [0.14, 0.40, -0.10], len: 1.02, wid: 0.30, sweep: 0.30, tilt: 0.10, y: 0.415 },
-  { s: 1, hind: true,  root: [0.13, 0.38, -0.02], len: 0.74, wid: 0.20, sweep: 0.34, tilt: 0.12, y: 0.400 },
-];
-// wing vein network in wing-plane coordinates (x out along the wing, y back), cm
-const VEINS = [
-  [[0.02, 0.02], [0.30, 0.10], [0.62, 0.13], [0.92, 0.10], [1.00, 0.06]],   // costa
-  [[0.02, 0.00], [0.28, 0.02], [0.55, 0.02], [0.80, -0.02], [0.97, -0.04]], // subcosta
-  [[0.03, -0.02], [0.30, -0.06], [0.60, -0.10], [0.88, -0.12], [0.99, -0.10]], // radius
-  [[0.04, -0.05], [0.25, -0.14], [0.50, -0.20], [0.72, -0.22], [0.90, -0.20]], // media
-  [[0.05, -0.07], [0.20, -0.20], [0.40, -0.26], [0.60, -0.27]],             // cubitus
-  [[0.30, 0.10], [0.32, -0.06]], [[0.62, 0.13], [0.60, -0.10]],             // cross veins
-  [[0.55, 0.02], [0.50, -0.20]], [[0.80, -0.02], [0.72, -0.22]],
-  [[0.28, 0.02], [0.25, -0.14]], [[0.30, -0.06], [0.40, -0.26]],
-];
-const PTEROSTIGMA = [[0.86, 0.075], [0.97, 0.055], [0.97, -0.005], [0.86, 0.015]];
+const THORAX = 0, HEAD = 1, ABD = 2, EYE = 3, OCEL = 4, MAND = 5, PROB = 6, LEG = 7, ANT = 8, WING = 9, BLUR = 10, CLAW = 11, PELLET = 12;
 
-// ---------------------------------------------------------------- materials
-// One shader source for every bee part. The vertex stage reads aPart
-// (part id, sub id, side, tipness) plus pivots and performs the whole skeleton:
-// head, antennae, proboscis, abdomen pump, six legs with a tripod gait, wings.
-const BEE_VERT_HEAD = /* glsl */`
-attribute vec4 aPart;   // x part id, y sub id, z side (+1/-1), w tipness 0 root..1 tip
-attribute vec4 aP0;     // primary pivot (joint)
-attribute vec4 aP1;     // secondary pivot
-attribute vec4 aP2;     // rest direction / extra
+// hip, knee, foot for the fore, middle and hind leg of the +x side
+const LEGS = [
+  { hip: [0.10, 0.13, -0.29], knee: [0.25, 0.155, -0.43], foot: [0.31, 0.0, -0.55], r: [0.026, 0.021, 0.014] },
+  { hip: [0.12, 0.12, -0.17], knee: [0.30, 0.175, -0.16], foot: [0.42, 0.0, -0.09], r: [0.026, 0.021, 0.014] },
+  { hip: [0.11, 0.12, -0.05], knee: [0.28, 0.200, 0.10], foot: [0.38, 0.0, 0.36], r: [0.028, 0.026, 0.026] },
+];
+const NECK = [0, 0.27, -0.375], ANT0 = [0.032, 0.335, -0.548], ANT1 = [0.082, 0.425, -0.612], TONGUE = [0, 0.165, -0.55];
+const WINGS = [
+  { root: [0.125, 0.425, -0.13], len: 0.93, wid: 0.31 },
+  { root: [0.120, 0.418, -0.03], len: 0.66, wid: 0.20 },
+];
+// abdomen: z, half width, bottom, top
+const PROFILE = [
+  [0.00, 0.085, 0.175, 0.330], [0.05, 0.150, 0.128, 0.388], [0.12, 0.192, 0.096, 0.420], [0.22, 0.208, 0.078, 0.430],
+  [0.34, 0.203, 0.074, 0.420], [0.46, 0.180, 0.082, 0.394], [0.56, 0.142, 0.104, 0.352], [0.64, 0.086, 0.140, 0.298], [0.70, 0.012, 0.196, 0.226],
+];
+const RINGS = 6, ABDLEN = 0.70;
+
+const gl3 = (a) => `vec3(${a.map((x) => x.toFixed(4)).join(',')})`;
+
+// ------------------------------------------------------------------ shaders
+const VERT_HEAD = /* glsl */`
+attribute vec4 aPart;   // part, sub id, side, place along the part
 attribute vec4 aAnim;   // gait phase, walk, fly, wing phase
-attribute vec4 aHead;   // yaw, pitch, probe, breathe
-attribute vec4 aHead2;  // ant yaw, ant pitch, pollen, seed
-varying vec4 vPart;
-varying float vTip;
-uniform float uTime;
-float bhash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+attribute vec4 aHead;   // yaw, pitch, tongue, breath phase
+attribute vec4 aHead2;  // antenna phases, pollen, seed
+varying vec4 vPart; varying vec3 vRest;
 vec3 brot(vec3 p, vec3 o, vec3 ax, float a){
-  float c = cos(a), s = sin(a); ax = normalize(ax);
-  return o + ax * dot(ax, p - o) * (1.0 - c) + (p - o) * c + cross(ax, p - o) * s;
+  float c = cos(a), s = sin(a); p -= o;
+  return o + ax*dot(ax, p)*(1. - c) + p*c + cross(ax, p)*s;
 }
-float bseg(float id, float sub){ return step(abs(aPart.x - id) * 100.0 + abs(aPart.y - sub) * 0.1, 0.5); }
-// leg joint angles for one leg: returns (coxa swing, femur lift, tibia bend)
-vec3 legAngles(float idx, float side, float phase, float walk, float fly){
-  float trip = (idx < 0.5 || (idx > 1.5 && idx < 2.5)) ? 0.0 : 3.14159265;
-  float ph = phase + trip;
-  float sw = sin(ph) * 0.42 * walk;
-  float lift = max(0.0, sin(ph + 1.5707963)) * 0.55 * walk;
-  float bend = 0.35 + lift * 1.4 + walk * 0.25;
-  // flight: legs drawn up and trailing
-  sw = mix(sw, -0.55, fly);
-  lift = mix(lift, 0.9, fly);
-  bend = mix(bend, 1.5, fly);
-  return vec3(sw, lift, bend);
-}
-vec3 beeMotion(vec3 p, out float tipGlow){
-  tipGlow = 0.0;
-  float part = aPart.x, sub = aPart.y, side = aPart.z, tip = aPart.w;
-  float phase = aAnim.x, walk = aAnim.y, fly = aAnim.z, wph = aAnim.w;
-  float yaw = aHead.x, pitch = aHead.y, probe = aHead.z, breathe = aHead.w;
-  float seed = aHead2.w;
+const vec3 AX = vec3(1., 0., 0.), AY = vec3(0., 1., 0.), AZ = vec3(0., 0., 1.);
+vec3 beeMotion(vec3 p){
+  float part = aPart.x, sub = aPart.y, side = aPart.z, along = aPart.w;
+  float walk = aAnim.y, fly = aAnim.z, sd = aHead2.w*40.;
   vec3 q = p;
-  // ---- abdomen: breathing pump + slight curve, pivoting at the petiole
-  float ab = bseg(2.0, 0.0);
-  if (ab > 0.5) {
-    float z = p.z;
-    float k = smoothstep(0.0, 0.7, z);
-    float pump = 1.0 + 0.045 * breathe * (0.4 + 0.6 * k);
-    q.y = 0.26 + (q.y - 0.26) * pump;
-    q.x *= 1.0 + 0.02 * breathe * k;
-    q.z += 0.012 * breathe * k;
-    q = brot(q, vec3(0.0, 0.26, 0.02), vec3(0.0, 1.0, 0.0), 0.05 * sin(uTime * 0.7 + seed * 6.28) * k);
-  }
-  // ---- head group: neck pivot, yaw/pitch
-  float hg = bseg(1.0, 0.0) + bseg(3.0, 0.0) + bseg(4.0, 0.0) + bseg(5.0, 0.0) + bseg(6.0, 0.0);
-  if (hg > 0.5) {
-    vec3 neck = vec3(0.0, 0.30, -0.36);
-    q = brot(q, neck, vec3(0.0, 1.0, 0.0), yaw);
-    q = brot(q, neck, vec3(1.0, 0.0, 0.0), pitch);
-  }
-  // ---- antennae: base yaw/pitch + searching + elbow bend
-  float an = bseg(8.0, 0.0);
-  if (an > 0.5) {
-    vec3 base = vec3(0.055 * side, 0.40, -0.50);
-    float search = 0.22 * sin(uTime * 1.7 + seed * 40.0 + side) + aHead2.x;
-    float elb = 0.5 + 0.3 * sin(uTime * 2.3 + seed * 31.0) + aHead2.y;
-    q = brot(q, base, vec3(0.0, 1.0, 0.0), search * 0.6 + yaw * 0.5);
-    q = brot(q, base, vec3(1.0, 0.0, 0.0), -0.35 + 0.25 * sin(uTime * 1.3 + seed * 20.0) + aHead2.y * 0.5);
-    // elbow: flagellum (sub 1) bends relative to scape (sub 0)
-    if (sub > 0.5) {
-      vec3 elbow = base + vec3(0.02 * side, 0.10, -0.09);
-      q = brot(q, elbow, vec3(1.0, 0.0, 0.0), elb * 0.5 - 0.25);
+  if (part == 2.) {
+    // breathing: the rings slide in and out of each other
+    float k = smoothstep(0., .7, p.z), br = sin(aHead.w*3.);
+    q.y = .25 + (q.y - .25)*(1. + .03*br*k); q.z *= 1. + .022*br;
+    q = brot(q, vec3(0., .26, .0), AX, .05*sin(uTime*.9 + sd) - .10*fly);
+    q = brot(q, vec3(0., .26, .0), AY, .06*sin(uTime*.7 + sd*1.7)*k);
+  } else if (part == 1. || (part >= 3. && part <= 6.) || part == 8.) {
+    if (part == 8.) {
+      vec3 b = ${gl3(ANT0)}*vec3(side, 1., 1.), e = ${gl3(ANT1)}*vec3(side, 1., 1.);
+      float s1 = sin(aHead2.x + side*1.3) + .5*sin(uTime*3.1 + sd + side*2.), s2 = sin(aHead2.y*1.3 - side) + .5*sin(uTime*4.3 + sd*1.3 - side);
+      if (sub > .5) { q = brot(q, e, AX, .28*s2 - .1); q = brot(q, e, AY, -.22*side*s1); }
+      q = brot(q, b, AX, .20*s1); q = brot(q, b, AY, -side*(.10 + .16*s2));
     }
+    if (part == 6.) {
+      q = brot(q, ${gl3(TONGUE)}, AX, -(1. - aHead.z)*2.45);
+    }
+    if (part == 5.) q.x += side*.006*sin(uTime*5. + sd);
+    vec3 nk = ${gl3(NECK)};
+    q = brot(q, nk, AX, aHead.y); q = brot(q, nk, AY, aHead.x);
+  } else if (part == 7. || part == 11. || part == 12.) {
+    vec3 hip = sub < .5 ? ${gl3(LEGS[0].hip)} : sub < 1.5 ? ${gl3(LEGS[1].hip)} : ${gl3(LEGS[2].hip)};
+    vec3 knee = sub < .5 ? ${gl3(LEGS[0].knee)} : sub < 1.5 ? ${gl3(LEGS[1].knee)} : ${gl3(LEGS[2].knee)};
+    vec3 foot = sub < .5 ? ${gl3(LEGS[0].foot)} : sub < 1.5 ? ${gl3(LEGS[1].foot)} : ${gl3(LEGS[2].foot)};
+    hip.x *= side; knee.x *= side; foot.x *= side;
+    if (part == 12.) { vec3 c = mix(knee, foot, .42); q = c + (q - c)*smoothstep(.02, .5, aHead2.z); }
+    // tripod: fore and hind of one side step with the middle leg of the other
+    float ph = aAnim.x + (sub > .5 && sub < 1.5 ? PI_ : 0.) + (side > 0. ? 0. : PI_) + sub*.35;
+    float sw = sin(ph)*.36*walk, up = max(cos(ph), 0.)*.30*walk;
+    // in the air: forelegs tucked under the chin, hind legs trailing
+    sw = mix(sw, sub < .5 ? .25 : sub < 1.5 ? -.45 : -.35, fly);
+    up = mix(up, sub > 1.5 ? -.25 : -.10, fly);
+    float bend = mix(-up*.7, sub < .5 ? 1.1 : sub < 1.5 ? -1.0 : -.75, fly);
+    if (along > .5) q = brot(q, knee, AX, bend);
+    q = brot(q, hip, AZ, side*up);
+    q = brot(q, hip, AY, side*sw);
+  } else if (part == 9. || part == 10.) {
+    vec3 r = sub < .5 ? ${gl3(WINGS[0].root)} : ${gl3(WINGS[1].root)};
+    r.x *= side;
+    float open = smoothstep(.08, .5, fly);
+    if (part == 9.) {
+      // at rest the wings lie back over the abdomen, a little apart
+      float f = (sub < .5 ? 1.40 : 1.30) + .05*sin(uTime*.8 + sd) ;
+      q = brot(q, r, AZ, side*.05);
+      q = brot(q, r, AY, -side*f);
+      q = brot(q, r, AX, -.045 - .02*sin(uTime*1.1 + sd));
+      q = mix(q, r, open);
+    } else q = mix(r, q, open);
   }
-  // ---- proboscis: folded under the head -> extended forward-down
-  float pr = bseg(6.0, 0.0);
-  if (pr > 0.5) {
-    vec3 base = vec3(0.0, 0.24, -0.50);
-    // folded: rotated back under the head; extended: pointing forward and down
-    float fold = (1.0 - probe) * 2.4;
-    q = brot(q, base, vec3(1.0, 0.0, 0.0), fold);
-    q = brot(q, base, vec3(0.0, 1.0, 0.0), 0.15 * sin(uTime * 3.0 + seed * 9.0) * probe);
-  }
-  // ---- legs
-  float lg = bseg(7.0, 0.0) + bseg(11.0, 0.0);
-  if (lg > 0.5) {
-    float idx = sub;
-    vec3 hip = aP0.xyz;
-    vec3 knee = aP1.xyz;
-    vec3 foot = aP2.xyz;
-    vec3 ang = legAngles(idx, side, phase, walk, fly);
-    // coxa swing about the body's long axis at the hip
-    q = brot(q, hip, vec3(0.0, 1.0, 0.0), ang.x * side);
-    // femur lift about the lateral axis through the hip
-    q = brot(q, hip, vec3(1.0, 0.0, 0.0), -ang.y * 0.8);
-    // tibia bend about the knee
-    q = brot(q, knee, vec3(1.0, 0.0, 0.0), ang.z * 0.7);
-    // keep feet near the ground in stance: small vertical correction
-    float stance = (1.0 - fly) * walk;
-    q.y += stance * 0.02 * sin(phase + (idx < 0.5 || (idx > 1.5 && idx < 2.5) ? 0.0 : 3.14159265));
-  }
-  // ---- wings: folded flat over the abdomen when fly=0; collapse when flying
-  float wg = bseg(9.0, 0.0);
-  if (wg > 0.5) {
-    vec3 root = aP0.xyz;
-    float foldA = (1.0 - fly);
-    // folded: rotate back and down to lie over the abdomen, slightly apart
-    q = brot(q, root, vec3(0.0, 1.0, 0.0), side * (0.10 + 0.06 * sin(uTime * 0.9 + seed * 5.0)) * foldA);
-    q = brot(q, root, vec3(1.0, 0.0, 0.0), -1.35 * foldA);
-    // flying: solid wings collapse to nothing (scaled to zero at the root)
-    q = mix(q, root, fly);
-  }
+  // the body bobs a little as she steps
+  q.y += (1. - fly)*walk*.012*sin(aAnim.x*2.);
   return q;
 }
-`;
-const BEE_VERT = /* glsl */`
-  // the normal follows the same motion: move a neighbour point along with it
-  float tipGlow, tg;
-  vec3 bp = beeMotion(position, tipGlow), bq = beeMotion(position + normal*.004, tg);
+`.replace(/PI_/g, '3.14159265');
+const VERT = /* glsl */`
+  // the normal goes through the same joints: carry a neighbour point along
+  vec3 bp = beeMotion(position), bq = beeMotion(position + normal*.004);
   w = M*vec4(bp, 1.);
   vec3 bn = mat3(M)*(bq - bp);
   n = dot(bn, bn) > 1e-14 ? normalize(bn) : vec3(0., 1., 0.);
-  vPart = aPart; vTip = tipGlow;
+  vPart = aPart; vRest = position;
 `;
-const BEE_FRAG_HEAD = /* glsl */`
-varying vec4 vPart;
-varying float vTip;
-uniform float uTime;
-uniform sampler2D uNoise;
-vec3 beeAlb(vec3 base, vec4 part, vec4 seed, vec3 w, out float rough, out float trans, out float sheen, out float coat, out float spec){
-  float id = part.x, sub = part.y, side = part.z, tip = part.w;
-  float sd = seed.x;
-  rough = 0.55; trans = 0.0; sheen = 0.0; coat = 0.0; spec = 0.04;
-  vec3 alb = base;
-  // age: young pale and fuzzy, old darker and shiny
-  float age = seed.y;
-  float dark = mix(1.15, 0.55, age);
-  if (id < 0.5) { // thorax: golden-tan fur
-    alb = vec3(0.52, 0.33, 0.13) * dark;
-    alb *= 0.85 + 0.3 * tex(w.xy * 3.0 + w.z).r;
-    sheen = 0.7 * (1.0 - age * 0.6);
-    rough = 0.75;
-  } else if (id < 1.5) { // head
-    alb = vec3(0.10, 0.065, 0.035) * dark;
-    sheen = 0.35 * (1.0 - age * 0.5);
-    rough = 0.6;
-  } else if (id < 2.5) { // abdomen: amber bands with dark rear margins
-    float z = w.z;
-    float band = fract(z * 4.2 + 0.15);
-    float margin = smoothstep(0.72, 0.80, band);
-    vec3 amber = vec3(0.42, 0.17, 0.035) * dark;
-    vec3 darkb = vec3(0.035, 0.022, 0.012);
-    alb = mix(amber, darkb, margin);
-    // pale hair bands at the front of each tergite
-    float hairBand = smoothstep(0.10, 0.0, band) * 0.5;
-    alb = mix(alb, vec3(0.55, 0.40, 0.20) * dark, hairBand);
-    alb *= 0.9 + 0.2 * tex(w.xz * 5.0).r;
-    coat = 0.55; rough = 0.28; spec = 0.5;
-    sheen = 0.25 * (1.0 - age * 0.7) * (1.0 - margin);
-  } else if (id < 3.5) { // compound eye: dark brown-black, hexagonal facets, coat 1
-    vec2 f = vec2(atan(w.y - 0.30, w.x * side) * 6.0, w.z * 9.0);
-    vec3 cell = tex(f * 0.35).bgr;
-    float facet = cell.b;
-    alb = vec3(0.020, 0.012, 0.006) * (0.7 + 0.6 * facet);
-    coat = 1.0; rough = 0.12; spec = 0.9;
-  } else if (id < 4.5) { // ocelli
-    alb = vec3(0.03, 0.02, 0.01); coat = 1.0; rough = 0.08; spec = 1.0;
-  } else if (id < 5.5) { // mandibles
-    alb = vec3(0.06, 0.04, 0.02) * dark; rough = 0.35; coat = 0.4;
-  } else if (id < 6.5) { // proboscis: reddish brown, hairy, spoon tip
-    alb = vec3(0.20, 0.08, 0.04) * dark;
-    if (sub > 0.5) alb = vec3(0.28, 0.12, 0.06) * dark; // glossa
-    rough = 0.5; sheen = 0.4;
-  } else if (id < 7.5) { // legs
-    alb = vec3(0.09, 0.055, 0.028) * dark;
-    // pollen basket on the hind tibia (sub 2), loaded with a pellet
-    if (sub > 1.5 && part.w > 0.3 && part.w < 0.8) {
-      float pel = seed.z;
-      alb = mix(alb, vec3(0.75, 0.38, 0.06), pel);
-      sheen = 0.3 * pel;
-    }
-    rough = 0.45; coat = 0.25;
-  } else if (id < 8.5) { // antennae
-    alb = vec3(0.07, 0.045, 0.025) * dark; rough = 0.4; coat = 0.3;
-  } else if (id < 9.5) { // wing membrane: transparent amber-grey, thin-film iridescence
-    float ir = 0.5 + 0.5 * sin(18.0 * (w.x + w.y) + 6.0 * w.z);
-    alb = mix(vec3(0.55, 0.50, 0.42), vec3(0.45, 0.52, 0.60), ir * 0.4);
-    alb *= 0.8 + 0.4 * tex(w.xy * 8.0).r;
-    rough = 0.15; trans = 0.85; coat = 0.6; spec = 0.7;
-    // veins: dark lines from the segment network
-    float v = 0.0;
-    v += abs(w.y - 0.02 - 0.10 * w.x);
-    v += abs(w.y + 0.06 + 0.10 * w.x);
-    v += abs(w.y - 0.10 - 0.03 * sin(w.x * 4.0));
-    float vein = 1.0 - smoothstep(0.0, 0.012, v);
-    alb = mix(alb, vec3(0.10, 0.07, 0.04), vein * 0.8);
-    trans *= 1.0 - vein * 0.7;
-  } else if (id < 10.5) { // hair strands
-    float t = tip;
-    alb = mix(vec3(0.30, 0.18, 0.07), vec3(0.52, 0.33, 0.13), t) * dark;
-    rough = 0.55; trans = 0.5; sheen = 0.6;
-  } else { // claws
-    alb = vec3(0.05, 0.035, 0.02); rough = 0.3; coat = 0.5;
-  }
-  return alb;
-}
-`;
-const BEE_FRAG = /* glsl */`
-  float rough, trans, sheen, coat, spec;
-  vec3 alb = beeAlb(vC.rgb, vPart, vS, vW, rough, trans, sheen, coat, spec);
-  s.alb = alb; s.a = 1.0; s.n = normalize(vN);
-  s.rough = rough; s.trans = trans; s.transCol = vec3(1.0, 0.85, 0.6);
-  s.ao = 1.0; s.emit = vec3(0.0); s.spec = spec; s.sheen = vec3(1.0, 0.72, 0.36)*sheen; s.coat = coat;
-  // micro bump on the thorax fur and abdomen
-  if (vPart.x < 0.5 || (vPart.x > 1.5 && vPart.x < 2.5)) {
-    float h = tex(vW.xz * 14.0 + vW.y).r;
-    s.n = bump(s.n, vW, h * 0.01, 0.6);
+const FRAG_HEAD = /* glsl */`varying vec4 vPart; varying vec3 vRest;`;
+
+// Body: chitin and what grows close to it.
+const BODY = /* glsl */`
+  vec3 p = vRest;
+  float id = vPart.x, age = vS.y;
+  vec3 fur = mix(vec3(.46, .27, .085), vec3(.33, .19, .075), age);
+  float g1 = tex(p.xz*2.3 + p.y*1.7).r, g2 = tex(vec2(atan(p.x, p.y - .25)*2.2, p.z*5.)).g;
+  s.rough = .5; s.spec = .045;
+  if (id < .5) {
+    // the thorax is all fur: short strands combed back, a bald dark patch on top
+    float strand = tex(vec2(atan(p.x, p.y - .25)*9., p.z*2.6 + g1)).r;
+    float bald = smoothstep(.085, .03, length((p - vec3(0., .455, -.17))*vec3(1., .6, .8)))*(.4 + .6*age);
+    s.alb = mix(fur*(.45 + 1.0*strand), vec3(.022, .014, .008), bald*.9);
+    s.rough = .8 - .45*bald; s.sheen = fur*(.9 - .8*bald); s.trans = .25*(1. - bald); s.transCol = vec3(1.2, .85, .45);
+    s.n = bump(s.n, vW, strand*.010, .8);
+  } else if (id < 1.5) {
+    float strand = tex(p.xy*6. + p.z*3.).r;
+    float crown = smoothstep(.30, .42, p.y);
+    s.alb = mix(vec3(.030, .019, .011), fur*.75, (.25 + .55*crown)*smoothstep(.35, .7, strand));
+    s.rough = .45; s.sheen = fur*.35; s.coat = .12;
+    s.n = bump(s.n, vW, strand*.006, .6);
+  } else if (id < 2.5) {
+    // rings: amber in front, a dark shining rear edge that widens to the tail
+    float k = vPart.y, t = vPart.w, belly = smoothstep(.20, .12, p.y);
+    float edge = mix(.70, .16, smoothstep(0., 4.5, k + (age - .5)*1.6)) + (g2 - .5)*.10;
+    float dark = smoothstep(edge - .05, edge + .05, t);
+    vec3 amber = mix(vec3(.46, .19, .040), vec3(.30, .105, .022), age);
+    s.alb = mix(amber*(.8 + .4*g1), vec3(.020, .012, .008), dark*(1. - .5*belly));
+    // a band of pale down along the front of each ring
+    float down = smoothstep(.30, .08, t + (tex(vec2(atan(p.x, p.y - .25)*7., k)).r - .5)*.25)*step(.5, k)*(1. - .55*age);
+    s.alb = mix(s.alb, vec3(.42, .32, .18), down*.75);
+    s.rough = mix(.30, .85, down); s.coat = .30*(1. - down); s.sheen = vec3(.35, .24, .11)*(.12 + .6*down);
+    s.trans = .22*(1. - dark); s.transCol = vec3(1.4, .7, .25);
+    s.n = bump(s.n, vW, tex(vec2(atan(p.x, p.y - .25)*1.6, p.z*7.)).g*.0022, .5);
+  } else if (id < 3.5) {
+    // compound eye: thousands of facets under one clear lens
+    vec2 f = vec2(p.y, p.z)*95.; f.x += .5*mod(floor(f.y), 2.);
+    vec2 c = fract(f) - .5;
+    float near = smoothstep(4., 1.2, dist);
+    s.alb = mix(vec3(.020, .012, .008), vec3(.050, .026, .014), g1);
+    s.n = normalize(s.n + near*.22*vec3(0., c.x, c.y));
+    s.rough = .16; s.coat = 1.; s.spec = .05;
+  } else if (id < 4.5) { s.alb = vec3(.02, .012, .008); s.rough = .08; s.coat = 1.; }
+  else if (id < 5.5) { s.alb = vec3(.085, .040, .018); s.rough = .3; s.coat = .4; }
+  else if (id < 6.5) { s.alb = mix(vec3(.20, .085, .035), vec3(.34, .15, .06), vPart.w); s.rough = .35; s.coat = .3; s.trans = .4; s.transCol = vec3(1.4, .7, .35); }
+  else if (id < 7.5) { s.alb = mix(vec3(.050, .028, .015), vec3(.115, .060, .028), g1); s.rough = .42; s.coat = .22; s.sheen = fur*.25; s.trans = .15; s.transCol = vec3(1.3, .7, .3); }
+  else if (id < 8.5) { s.alb = vec3(.034, .021, .013)*(.7 + .6*step(.12, fract(vUv.y*10.))); s.rough = .5; s.sheen = vec3(.10, .07, .04); }
+  else if (id < 11.5) { s.alb = vec3(.03, .018, .010); s.rough = .3; s.coat = .4; }
+  else {
+    float gr = tex(p.xy*9. + p.z*7.).g;
+    s.alb = mix(vec3(.62, .27, .025), vec3(.70, .42, .06), vS.w)*(.65 + .6*gr); s.rough = .9;
+    s.n = bump(s.n, vW, gr*.012, .9);
   }
 `;
-// hair material: same motion, but strands are thin and glow from behind
-const HAIR_FRAG = /* glsl */`
-  float rough, trans, sheen, coat, spec;
-  vec3 alb = beeAlb(vC.rgb, vPart, vS, vW, rough, trans, sheen, coat, spec);
-  s.alb = alb; s.a = 1.0; s.n = normalize(vN);
-  s.rough = 0.55; s.trans = 0.5; s.transCol = vec3(1.0, 0.8, 0.5);
-  s.ao = 1.0; s.emit = vec3(0.0); s.spec = 0.02; s.sheen = vec3(0.6, 0.43, 0.2); s.coat = 0.0;
+// Fur: strands dark at the root and glowing towards the tip.
+const HAIR = /* glsl */`
+  float age = vS.y, t = vUv.y;
+  vec3 fur = mix(vec3(.62, .39, .145), vec3(.44, .27, .115), age);
+  if (vPart.x > 1.5 && vPart.x < 2.5) fur = mix(fur, vec3(.52, .41, .25), .6);
+  s.alb = fur*vC.r*mix(.25, 1., t);
+  s.n = normalize(vN);
+  s.rough = .6; s.spec = .03; s.trans = .65; s.transCol = vec3(1.25, .95, .55);
+  s.ao = mix(.35, 1., t); s.sheen = fur*.35;
 `;
-// wing membrane: blended, no depth write, iridescent
-const WING_FRAG = /* glsl */`
-  float rough, trans, sheen, coat, spec;
-  vec3 alb = beeAlb(vC.rgb, vPart, vS, vW, rough, trans, sheen, coat, spec);
-  float a = 0.16 * (1.0 - vPart.w * 0.3);
-  // shimmer with the wing phase
-  a *= 0.7 + 0.3 * sin(vPart.w * 20.0 + uTime * 40.0);
-  s.alb = alb; s.a = a; s.n = normalize(vN);
-  s.rough = 0.15; s.trans = 0.9; s.transCol = vec3(1.0, 0.9, 0.7);
-  s.ao = 1.0; s.emit = vec3(0.0); s.spec = 0.8; s.sheen = vec3(0.0); s.coat = 0.7;
+// The wing seen flat on: u along the wing, v from the leading edge back.
+const VEINS = [
+  [0, .06, .30, .035], [.30, .035, .62, .03], [.62, .03, .90, .16], [0, .12, .34, .10], [.34, .10, .66, .07],
+  [0, .20, .22, .30], [.22, .30, .40, .44], [.40, .44, .58, .62], [0, .32, .20, .52], [.20, .52, .42, .80],
+  [.22, .30, .30, .26], [.30, .26, .34, .10], [.40, .44, .30, .26], [.40, .44, .50, .30], [.50, .30, .47, .09],
+  [.50, .30, .66, .40], [.66, .40, .70, .20], [.70, .20, .64, .07], [.66, .40, .62, .62], [.66, .40, .84, .46], [.70, .20, .88, .26], [.20, .52, .40, .44], [.42, .80, .58, .62],
+];
+const WING_HEAD = FRAG_HEAD + /* glsl */`
+float sg(vec2 q, vec2 a, vec2 b){ vec2 pa = q - a, ba = b - a; return length(pa - ba*clamp(dot(pa, ba)/dot(ba, ba), 0., 1.)); }
+float veins(vec2 q){
+  float d = 1.;
+  ${VEINS.map(([a, b, c, e]) => `d = min(d, sg(q, vec2(${a.toFixed(3)}, ${(b * 0.34).toFixed(4)}), vec2(${c.toFixed(3)}, ${(e * 0.34).toFixed(4)})));`).join('\n  ')}
+  return d;
+}`;
+const WINGF = /* glsl */`
+  float nv = abs(dot(normalize(vN), V)), fr = pow(1. - nv, 3.);
+  s.n = normalize(vN)*(dot(vN, V) < 0. ? -1. : 1.);
+  s.rough = .18; s.trans = .8; s.transCol = vec3(1., .92, .74);
+  if (vPart.x < 9.5) {
+    float d = 1.;
+    #ifndef PLAIN
+      d = veins(vec2(vUv.x, vUv.y*.34));
+    #endif
+    float v = smoothstep(.0085, .0045, d), stig = smoothstep(.03, .015, length((vUv - vec2(.60, .06))*vec2(.6, .34)));
+    v = max(v, max(stig, smoothstep(.022, .010, vUv.y*.34)));
+    float crinkle = tex(vUv*vec2(3., 1.4) + vPart.y*.3).r;
+    vec3 film = .5 + .5*cos(6.2832*(vec3(0., .33, .67) + crinkle*1.6 + nv*1.4));
+    s.n = normalize(s.n + (vec3(crinkle, tex(vUv*2.7).g, tex(vUv*3.3).b) - .5)*.30);
+    s.alb = mix(vec3(.42, .37, .28), vec3(.10, .055, .025), v);
+    s.sheen = film*.35*(1. - v);
+    s.coat = .5;
+    s.a = mix(.13 + .45*fr, .86, v);
+  } else {
+    // beating: every position of the stroke at once, thickest where it turns
+    s.alb = vec3(.44, .39, .30); s.coat = .25;
+    s.a = vPart.w*smoothstep(0., .12, vUv.x)*(.6 + .6*fr)*(.75 + .5*tex(vUv*vec2(1.5, .7)).r)*smoothstep(0., .12, vUv.y)*smoothstep(1., .8, vUv.y);
+  }
 `;
 
-// ---------------------------------------------------------------- geometry builders
-function profileAt(prof, z) {
-  // linear interpolation of [z, halfWidth, yBottom, yTop]
-  if (z <= prof[0][0]) return prof[0].slice(1);
-  for (let i = 0; i < prof.length - 1; i++) {
-    if (z <= prof[i + 1][0]) {
-      const a = prof[i], b = prof[i + 1];
-      const t = (z - a[0]) / (b[0] - a[0]);
-      return [lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
-    }
+// ----------------------------------------------------------------- geometry
+// A pile that also remembers which part every vertex belongs to.
+class BeeGeo extends Geo {
+  constructor() { super(); this.part = []; }
+  put(p, n, u, v, part, c = [1, 1, 1, 1]) {
+    this.part.push(...part);
+    return this.vert(p, n, u, v, c, [0, 0, 0]);
   }
-  return prof[prof.length - 1].slice(1);
-}
-// ellipsoid patch: centre, radii, angular ranges, colour fn(u,v,n)->[r,g,b]
-function ellipsoidPatch(g, cx, cy, cz, rx, ry, rz, seg, rings, part, sub, side,
-  phi0 = 0, phi1 = Math.PI * 2, theta0 = 0, theta1 = Math.PI, colFn = null, tipFn = null) {
-  const base = g.p.length / 3;
-  for (let j = 0; j <= rings; j++) {
-    const th = lerp(theta0, theta1, j / rings);
-    for (let i = 0; i <= seg; i++) {
-      const ph = lerp(phi0, phi1, i / seg);
-      const nx = Math.sin(th) * Math.cos(ph), ny = Math.cos(th), nz = Math.sin(th) * Math.sin(ph);
-      const p = [cx + rx * nx, cy + ry * ny, cz + rz * nz];
-      const n = [nx / rx, ny / ry, nz / rz];
-      const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-      const c = colFn ? colFn(i / seg, j / rings, [nx, ny, nz]) : [1, 1, 1];
-      const tip = tipFn ? tipFn(i / seg, j / rings) : 0;
-      g.vert(p, [n[0] / nl, n[1] / nl, n[2] / nl], i / seg, j / rings, c, [part, sub, side, tip]);
-    }
-  }
-  for (let j = 0; j < rings; j++) {
-    for (let i = 0; i < seg; i++) {
-      const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
-      g.tri(a, c, b); g.tri(b, c, d);
-    }
+  finish() {
+    const g = this.build();
+    g.setAttribute('aPart', new THREE.BufferAttribute(new Float32Array(this.part), 4));
+    g.deleteAttribute('aWind');
+    return g;
   }
 }
-// tapered tube along a polyline with per-point radius; part/sub/side/tip per vertex
-function tube(g, pts, radii, seg, part, sub, side, colFn = null, tipFn = null, capEnd = true) {
-  const base = g.p.length / 3;
-  const n = pts.length;
-  for (let j = 0; j < n; j++) {
-    const p = pts[j];
-    const t = j / (n - 1);
-    const tan = j < n - 1 ? V(pts[j + 1][0] - p[0], pts[j + 1][1] - p[1], pts[j + 1][2] - p[2])
-      : V(p[0] - pts[j - 1][0], p[1] - pts[j - 1][1], p[2] - pts[j - 1][2]);
-    tan.normalize();
-    let up = Math.abs(tan.y) > 0.9 ? V(1, 0, 0) : V(0, 1, 0);
-    const bi = V().crossVectors(tan, up).normalize();
-    up = V().crossVectors(bi, tan).normalize();
-    const r = radii[j];
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      const nx = Math.cos(a), ny = Math.sin(a);
-      const dir = V().addScaledVector(bi, nx).addScaledVector(up, ny);
-      const pos = [p[0] + dir.x * r, p[1] + dir.y * r, p[2] + dir.z * r];
-      const c = colFn ? colFn(t, i / seg) : [1, 1, 1];
-      const tip = tipFn ? tipFn(t) : t;
-      g.vert(pos, [dir.x, dir.y, dir.z], i / seg, t, c, [part, sub, side, tip]);
-    }
+const norm = (a) => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const mix3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+
+/** A closed skin of rows x cols points; fn(u, v) gives the place, normals come from the neighbours. */
+function skin(g, cols, rows, fn, part) {
+  const e = 1e-3, base = g.count;
+  const mid = fn(0.25, 0.5).map((x, i) => (x + fn(0.75, 0.5)[i]) / 2);
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+    const u = i / cols, v = clamp(j / rows, 0.002, 0.998), p = fn(u, v), a = fn(u + e, v), b = fn(u, v + e);
+    const d1 = [a[0] - p[0], a[1] - p[1], a[2] - p[2]], d2 = [b[0] - p[0], b[1] - p[1], b[2] - p[2]];
+    let n = norm([d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]]);
+    if (n[0] * (p[0] - mid[0]) + n[1] * (p[1] - mid[1]) + n[2] * (p[2] - mid[2]) < 0) n = n.map((x) => -x);
+    g.put(p, n, u, v, typeof part === 'function' ? part(u, v) : part);
   }
-  for (let j = 0; j < n - 1; j++) {
-    for (let i = 0; i < seg; i++) {
-      const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
-      g.tri(a, c, b); g.tri(b, c, d);
-    }
-  }
-  if (capEnd) {
-    const p = pts[n - 1], r = radii[n - 1];
-    const ci = g.vert(p, [0, 0, 1], 0.5, 1, colFn ? colFn(1, 0.5) : [1, 1, 1], [part, sub, side, 1]);
-    const ring = base + (n - 1) * (seg + 1);
-    for (let i = 0; i < seg; i++) g.tri(ring + i, ring + i + 1, ci);
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const a = base + j * (cols + 1) + i, c = a + cols + 1;
+    g.tri(a, c, a + 1); g.tri(a + 1, c, c + 1);
   }
 }
-// a single hair strand: 2-4 triangles, tapered, curved
-function hairStrand(g, root, dir, len, wid, bend, part, sub, side, colFn) {
-  const seg = 2;
-  const base = g.p.length / 3;
-  const d = V(...dir).normalize();
-  let up = Math.abs(d.y) > 0.9 ? V(1, 0, 0) : V(0, 1, 0);
-  const bi = V().crossVectors(d, up).normalize();
-  up = V().crossVectors(bi, d).normalize();
-  for (let j = 0; j <= seg; j++) {
-    const t = j / seg;
-    const p = V(...root).addScaledVector(d, len * t).addScaledVector(V(...bend), len * t * t);
-    const r = wid * (1 - t * 0.85);
-    for (let i = 0; i <= 2; i++) {
-      const a = (i / 2) * Math.PI * 2;
-      const off = V().addScaledVector(bi, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
-      const c = colFn ? colFn(t, i / 2) : [1, 1, 1];
-      g.vert([p.x + off.x, p.y + off.y, p.z + off.z], [off.x, off.y, off.z], i / 2, t, c, [part, sub, side, t]);
+const blob = (c, r) => (u, v) => {
+  const a = u * TAU, t = v * Math.PI;
+  return [c[0] + r[0] * Math.sin(t) * Math.cos(a), c[1] + r[1] * Math.cos(t), c[2] + r[2] * Math.sin(t) * Math.sin(a)];
+};
+/** A limb along points with a radius at each; part(t) says who it belongs to. */
+function limb(g, pts, rad, sides, part) {
+  const v = pts.map((p) => new THREE.Vector3(...p)), rows = [];
+  const T = new THREE.Vector3(), X = new THREE.Vector3(1, 0.13, 0.07).normalize(), Y = new THREE.Vector3(), Z = new THREE.Vector3();
+  v.forEach((p, j) => {
+    T.subVectors(v[Math.min(j + 1, v.length - 1)], v[Math.max(j - 1, 0)]).normalize();
+    Y.crossVectors(T, X).normalize(); Z.crossVectors(Y, T).normalize();
+    const row = [], t = j / (v.length - 1);
+    for (let i = 0; i <= sides; i++) {
+      const a = i / sides * TAU, n = [0, 1, 2].map((k) => Y.getComponent(k) * Math.cos(a) + Z.getComponent(k) * Math.sin(a));
+      row.push(g.put([p.x + n[0] * rad[j], p.y + n[1] * rad[j], p.z + n[2] * rad[j]], n, i / sides, t, part(t, j)));
     }
-  }
-  for (let j = 0; j < seg; j++) {
-    for (let i = 0; i < 2; i++) {
-      const a = base + j * 3 + i, b = a + 1, c = a + 3, d2 = c + 1;
-      g.tri(a, c, b); g.tri(b, c, d2);
-    }
-  }
+    rows.push(row);
+  });
+  for (let j = 1; j < rows.length; j++) for (let i = 1; i <= sides; i++) g.quad(rows[j - 1][i - 1], rows[j - 1][i], rows[j][i], rows[j][i - 1]);
 }
 
-// ---------------------------------------------------------------- the bee body
-function buildBody(detail) {
-  const g = new Geo();
-  const D = DET[detail];
-  const seg = Math.max(4, Math.round(14 * D.body));
-  const rings = Math.max(3, Math.round(10 * D.body));
-  const r = rng(12345);
+function profile(z) {
+  let i = 0; while (i < PROFILE.length - 2 && z > PROFILE[i + 1][0]) i++;
+  const a = PROFILE[i], b = PROFILE[i + 1], t = smooth(0, 1, 0) + clamp((z - a[0]) / (b[0] - a[0]), 0, 1);
+  return [lerp(a[1], b[1], t), lerp(a[2], b[2], t), lerp(a[3], b[3], t)];
+}
+const abdomen = (z, a, k = 1) => {
+  const [hw, lo, hi] = profile(z);
+  return [Math.cos(a) * hw * k, (lo + hi) / 2 + Math.sin(a) * (hi - lo) / 2 * k, z];
+};
+// the head from the front: a rounded triangle, widest at the eyes
+const headAt = (u, v) => {
+  const a = u * TAU, t = v * Math.PI, y = Math.cos(t), low = smooth(0.25, -1, y);
+  return [Math.sin(t) * Math.cos(a) * (0.172 - 0.085 * low), 0.29 + 0.162 * y, -0.455 - 0.035 * low + Math.sin(t) * Math.sin(a) * (0.098 - 0.020 * low)];
+};
+const wingChord = (u) => Math.pow(Math.sin(Math.PI * (Math.pow(u, 1.25) * 0.95 + 0.02)), 0.55);
 
-  // ---- thorax: densely furred golden-tan ellipsoid
-  ellipsoidPatch(g, 0, 0.26, -0.18, 0.20, 0.19, 0.22, seg, rings, PART.THORAX, 0, 0,
-    0, Math.PI * 2, 0, Math.PI,
-    (u, v, n) => {
-      const t = 0.85 + 0.3 * r();
-      return [0.52 * t, 0.33 * t, 0.13 * t];
-    });
-  // ---- neck / petiole
-  ellipsoidPatch(g, 0, 0.26, -0.36, 0.09, 0.08, 0.06, seg / 2, rings / 2, PART.THORAX, 0, 0);
-  ellipsoidPatch(g, 0, 0.24, 0.02, 0.07, 0.06, 0.05, seg / 2, rings / 2, PART.ABD, 0, 0);
-
-  // ---- head: triangular/heart shaped, hanging down in front of the thorax
-  // built from a deformed ellipsoid: wide at the eyes, narrow at the mouth
-  const hseg = Math.max(6, Math.round(16 * D.body)), hrings = Math.max(4, Math.round(12 * D.body));
-  const headBase = g.p.length / 3;
-  for (let j = 0; j <= hrings; j++) {
-    const th = (j / hrings) * Math.PI;
-    for (let i = 0; i <= hseg; i++) {
-      const ph = (i / hseg) * Math.PI * 2;
-      let nx = Math.sin(th) * Math.cos(ph), ny = Math.cos(th), nz = Math.sin(th) * Math.sin(ph);
-      // triangle: narrow the lower part (ny<0) and pull the front forward
-      const lower = clamp(-ny, 0, 1);
-      const width = 0.19 * (1 - 0.55 * lower * lower);
-      const depth = 0.10 * (1 - 0.3 * lower);
-      const px = nx * width;
-      const py = 0.30 + ny * 0.18;
-      const pz = -0.46 + nz * depth - 0.04 * lower;
-      const n = [nx / width, ny / 0.18, nz / depth];
-      const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-      const c = 0.8 + 0.4 * r();
-      g.vert([px, py, pz], [n[0] / nl, n[1] / nl, n[2] / nl], i / hseg, j / hrings,
-        [0.10 * c, 0.065 * c, 0.035 * c], [PART.HEAD, 0, 0, 0]);
-    }
+function buildBody(D, detail) {
+  const g = new BeeGeo(), { S, R } = D, big = detail !== 'far';
+  skin(g, S, R, blob([0, 0.265, -0.185], [0.198, 0.192, 0.215]), [THORAX, 0, 0, 0]);
+  if (big) skin(g, S >> 1, R >> 1, blob([0, 0.445, -0.045], [0.085, 0.036, 0.06]), [THORAX, 0, 0, 0]);   // scutellum
+  skin(g, S, R, headAt, [HEAD, 0, 0, 0]);
+  if (big) {
+    skin(g, S >> 1, R >> 1, blob([0, 0.218, -0.545], [0.064, 0.056, 0.030]), [HEAD, 0, 0, 0.8]);         // clypeus
+    for (const [x, z] of [[0, -0.425], [-0.036, -0.405], [0.036, -0.405]]) skin(g, 8, 5, blob([x, 0.446, z], [0.015, 0.012, 0.015]), [OCEL, 0, 0, 0]);
   }
-  for (let j = 0; j < hrings; j++) for (let i = 0; i < hseg; i++) {
-    const a = headBase + j * (hseg + 1) + i, b = a + 1, c = a + hseg + 1, d = c + 1;
-    g.tri(a, c, b); g.tri(b, c, d);
-  }
-  // clypeus shield below the antennae
-  ellipsoidPatch(g, 0, 0.20, -0.545, 0.075, 0.055, 0.03, seg / 2, rings / 2, PART.HEAD, 0, 0,
-    0, Math.PI * 2, 0, Math.PI,
-    () => [0.13, 0.085, 0.045]);
-  // labrum
-  ellipsoidPatch(g, 0, 0.155, -0.55, 0.045, 0.025, 0.02, seg / 3, rings / 3, PART.HEAD, 0, 0,
-    0, Math.PI * 2, 0, Math.PI, () => [0.08, 0.05, 0.028]);
-
-  // ---- compound eyes: tall kidney shapes on the sides
-  const eseg = Math.max(6, Math.round(18 * D.body)), erings = Math.max(4, Math.round(12 * D.body));
   for (const s of [-1, 1]) {
-    // kidney: an ellipsoid patch with a concave inner edge
-    const eb = g.p.length / 3;
-    for (let j = 0; j <= erings; j++) {
-      const th = (j / erings) * Math.PI;
-      for (let i = 0; i <= eseg; i++) {
-        const ph = (i / eseg) * Math.PI * 2;
-        let nx = Math.sin(th) * Math.cos(ph), ny = Math.cos(th), nz = Math.sin(th) * Math.sin(ph);
-        // kidney: pinch the front-inner side
-        const pinch = 1 - 0.45 * clamp(nx * -s, 0, 1) * clamp(nz * -1, 0, 1);
-        const px = s * (0.155 + nx * 0.055 * pinch);
-        const py = 0.30 + ny * 0.155;
-        const pz = -0.44 + nz * 0.085 * pinch;
-        const n = [nx * s, ny, nz];
-        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-        g.vert([px, py, pz], [n[0] / nl, n[1] / nl, n[2] / nl], i / eseg, j / erings,
-          [0.02, 0.012, 0.006], [PART.EYE, 0, s, 0]);
+    // eyes: long ovals wrapping the sides of the head
+    skin(g, S, R, (u, v) => {
+      const a = u * TAU, t = v * Math.PI, y = Math.cos(t);
+      return [s * (0.128 - 0.012 * y * y + 0.056 * Math.sin(t) * Math.cos(a)), 0.305 + 0.142 * y, -0.452 - 0.010 * y + 0.080 * Math.sin(t) * Math.sin(a)];
+    }, [EYE, 0, s, 0]);
+    if (big) limb(g, [[s * 0.045, 0.165, -0.53], [s * 0.050, 0.135, -0.555], [s * 0.028, 0.108, -0.575], [s * 0.004, 0.098, -0.580]], [0.018, 0.019, 0.014, 0.003], D.leg, (t) => [MAND, 0, s, t]);
+    // antennae: a long scape, then ten beads bending forward and down
+    const a0 = [s * ANT0[0], ANT0[1], ANT0[2]], a1 = [s * ANT1[0], ANT1[1], ANT1[2]], n = big ? 20 : 4, pts = [], rad = [];
+    limb(g, [a0, mix3(a0, a1, 0.12), mix3(a0, a1, 0.9), a1], [0.013, 0.0095, 0.0105, 0.012], D.leg, (t) => [ANT, 0, s, t]);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      pts.push([a1[0] + s * 0.085 * t, a1[1] + 0.055 * Math.sin(t * 2.6) - 0.055 * t * t, a1[2] - 0.255 * t]);
+      rad.push((0.0118 - 0.002 * t) * (big && i % 2 === 0 ? 0.86 : 1) * (i === n ? 0.35 : 1));
+    }
+    limb(g, pts, rad, D.leg, (t) => [ANT, 1, s, t]);
+  }
+  // tongue: a sheath and the hairy glossa with its spoon
+  limb(g, [TONGUE, [0, 0.145, -0.60], [0, 0.118, -0.665]], [0.021, 0.017, 0.011], D.leg, (t) => [PROB, 0, 0, t * 0.4]);
+  limb(g, [[0, 0.120, -0.66], [0, 0.100, -0.73], [0, 0.088, -0.80], [0, 0.082, -0.835], [0, 0.079, -0.855]], [0.0085, 0.0075, 0.0065, 0.0105, 0.003], D.leg, (t) => [PROB, 1, 0, 0.4 + t * 0.6]);
+  // waist and the six rings, each sliding under the one in front
+  skin(g, S >> 1, Math.max(3, R >> 1), blob([0, 0.250, 0.0], [0.07, 0.065, 0.06]), [ABD, 0, 0, 0.9]);
+  const rows = detail === 'hero' ? 6 : big ? 4 : 2;
+  for (let k = 0; k < RINGS; k++) {
+    const z0 = ABDLEN * Math.pow(k / RINGS, 0.92), z1 = ABDLEN * Math.pow((k + 1) / RINGS, 0.92) + (k < RINGS - 1 ? 0.012 : 0), base = g.count;
+    for (let j = 0; j <= rows + 1; j++) {
+      const t = Math.min(j / rows, 1), z = lerp(z0, z1, t), tuck = j > rows ? 0.93 : 0.955 + 0.045 * smooth(0, 0.7, t);
+      for (let i = 0; i <= S; i++) {
+        const a = i / S * TAU, p = abdomen(z, a, tuck), b = abdomen(Math.min(z + 0.004, ABDLEN), a, tuck), [hw, lo, hi] = profile(z);
+        const slope = (Math.hypot(b[0], b[1] - 0.25) - Math.hypot(p[0], p[1] - 0.25)) / 0.004;
+        g.put(p, norm([Math.cos(a) * (hi - lo) / 2, Math.sin(a) * hw, -slope * 0.17]), i / S, t, [ABD, k, 0, t]);
       }
     }
-    for (let j = 0; j < erings; j++) for (let i = 0; i < eseg; i++) {
-      const a = eb + j * (eseg + 1) + i, b = a + 1, c = a + eseg + 1, d = c + 1;
-      g.tri(a, c, b); g.tri(b, c, d);
+    for (let j = 0; j <= rows; j++) for (let i = 0; i < S; i++) {
+      const a = base + j * (S + 1) + i, c = a + S + 1;
+      g.tri(a, c, a + 1); g.tri(a + 1, c, c + 1);
     }
   }
-  // ---- three ocelli on the crown
-  for (const [ox, oz] of [[0, -0.40], [-0.045, -0.375], [0.045, -0.375]]) {
-    ellipsoidPatch(g, ox, 0.455, oz, 0.016, 0.012, 0.016, 6, 4, PART.OCEL, 0, 0);
-  }
-  // ---- mandibles crossing at the bottom
-  for (const s of [-1, 1]) {
-    const mb = g.p.length / 3;
-    const pts = [[s * 0.03, 0.13, -0.55], [s * 0.05, 0.10, -0.57], [s * 0.02, 0.075, -0.585], [-s * 0.01, 0.065, -0.59]];
-    tube(g, pts, [0.022, 0.020, 0.014, 0.004], Math.max(4, seg / 2), PART.MAND, 0, s,
-      (t) => [0.06 * (1 - t * 0.4), 0.04 * (1 - t * 0.4), 0.02 * (1 - t * 0.4)]);
-  }
-  // ---- antennae: scape .13, pedicel, 10 flagellum segments .27 together
-  for (const s of [-1, 1]) {
-    const base = [s * 0.055, 0.40, -0.50];
-    const scape = [base[0] + s * 0.02, base[1] + 0.10, base[2] - 0.09];
-    const elbow = [scape[0] + s * 0.03, scape[1] + 0.06, scape[2] - 0.10];
-    // scape
-    tube(g, [base, scape], [0.014, 0.011], 5, PART.ANT, 0, s);
-    // pedicel
-    tube(g, [scape, elbow], [0.011, 0.009], 4, PART.ANT, 0, s);
-    // flagellum: 10 segments
-    const fseg = Math.max(3, Math.round(10 * D.seg));
-    let prev = elbow;
-    for (let k = 0; k < 10; k++) {
-      const t = (k + 1) / 10;
-      const p = [elbow[0] + s * 0.06 * t + 0.02 * Math.sin(t * 3), elbow[1] + 0.16 * t - 0.06 * t * t,
-        elbow[2] - 0.27 * t];
-      const r0 = 0.008 * (1 - t * 0.5);
-      tube(g, [prev, p], [r0, r0 * 0.9], 4, PART.ANT, 1, s, null, (tt) => tt);
-      prev = p;
-    }
-  }
-  // ---- proboscis: galea sheath + glossa with spoon tip, folded under the head
-  {
-    const base = [0, 0.24, -0.50];
-    // galea sheath (sub 0)
-    tube(g, [base, [0, 0.20, -0.56], [0, 0.17, -0.60]], [0.016, 0.013, 0.010], 5, PART.PROB, 0, 0);
-    // glossa (sub 1): reddish brown, hairy, spoon tip
-    const gseg = Math.max(4, Math.round(8 * D.seg));
-    tube(g, [[0, 0.17, -0.60], [0, 0.14, -0.66], [0, 0.12, -0.72], [0, 0.11, -0.78]],
-      [0.010, 0.009, 0.008, 0.006], gseg, PART.PROB, 1, 0,
-      (t) => [0.20 + 0.08 * t, 0.08 + 0.04 * t, 0.04 + 0.02 * t]);
-    // spoon tip
-    ellipsoidPatch(g, 0, 0.105, -0.80, 0.022, 0.008, 0.03, 6, 4, PART.PROB, 1, 0,
-      0, Math.PI * 2, 0, Math.PI, () => [0.28, 0.12, 0.06]);
-  }
-  // ---- abdomen: six overlapping tergites
-  const aseg = Math.max(6, Math.round(18 * D.body)), arings = Math.max(4, Math.round(12 * D.body));
-  for (let s = 0; s < ABD_SEGS; s++) {
-    const z0 = ABD_PROF[s][0], z1 = ABD_PROF[s + 1][0];
-    const zb = g.p.length / 3;
-    const rows = Math.max(2, Math.round(arings / 2));
-    for (let j = 0; j <= rows; j++) {
-      const z = lerp(z0, z1, j / rows);
-      const [hw, yb, yt] = profileAt(ABD_PROF, z);
-      const cy = (yb + yt) / 2, ry = (yt - yb) / 2;
-      for (let i = 0; i <= aseg; i++) {
-        const a = (i / aseg) * Math.PI * 2;
-        const nx = Math.cos(a), ny = Math.sin(a);
-        const px = nx * hw, py = cy + ny * ry, pz = z;
-        const n = [nx / hw, ny / ry, 0.3];
-        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-        // colour: amber with dark rear margin, pale hair band at the front
-        const t = j / rows;
-        const margin = smooth(0.7, 0.85, t);
-        const hairBand = 1 - smooth(0.0, 0.18, t);
-        let c = [0.42, 0.17, 0.035];
-        c = [lerp(c[0], 0.035, margin), lerp(c[1], 0.022, margin), lerp(c[2], 0.012, margin)];
-        c = [lerp(c[0], 0.55, hairBand * 0.5), lerp(c[1], 0.40, hairBand * 0.5), lerp(c[2], 0.20, hairBand * 0.5)];
-        g.vert([px, py, pz], [n[0] / nl, n[1] / nl, n[2] / nl], i / aseg, t, c, [PART.ABD, 0, 0, t]);
-      }
-    }
-    for (let j = 0; j < rows; j++) for (let i = 0; i < aseg; i++) {
-      const a = zb + j * (aseg + 1) + i, b = a + 1, c = a + aseg + 1, d = c + 1;
-      g.tri(a, c, b); g.tri(b, c, d);
-    }
-  }
-  // ---- legs: coxa, trochanter, femur, tibia, basitarsus, tarsal segments, claws
-  for (const def of LEG_DEF) {
+  LEGS.forEach((L, k) => {
     for (const s of [-1, 1]) {
-      const hip = [def.hip[0] * s, def.hip[1], def.hip[2]];
-      const knee = [def.knee[0] * s, def.knee[1], def.knee[2]];
-      const foot = [def.foot[0] * s, def.foot[1], def.foot[2]];
-      const idx = def.i;
-      const lseg = Math.max(3, Math.round(6 * D.seg));
-      // coxa + trochanter
-      tube(g, [hip, [lerp(hip[0], knee[0], 0.3), lerp(hip[1], knee[1], 0.3), lerp(hip[2], knee[2], 0.3)]],
-        [0.028, 0.024], lseg, PART.LEG, idx, s);
-      // femur
-      tube(g, [[lerp(hip[0], knee[0], 0.3), lerp(hip[1], knee[1], 0.3), lerp(hip[2], knee[2], 0.3)], knee],
-        [0.024, def.hind ? 0.030 : 0.020], lseg, PART.LEG, idx, s);
-      // tibia: hind tibia flattened with pollen basket
-      const tibR = def.hind ? 0.026 : 0.016;
-      tube(g, [knee, foot], [tibR, tibR * 0.7], lseg, PART.LEG, idx, s,
-        (t) => {
-          if (def.hind && t > 0.3 && t < 0.8) return [0.75, 0.38, 0.06]; // pollen basket
-          return [0.09, 0.055, 0.028];
-        },
-        (t) => (def.hind ? t : 0));
-      // basitarsus + tarsal segments
-      const tarsus = [foot[0] + s * 0.02, foot[1] + 0.005, foot[2] + 0.06];
-      tube(g, [foot, tarsus], [0.012, 0.009], lseg, PART.LEG, idx, s);
-      for (let k = 0; k < 3; k++) {
-        const a = [tarsus[0] + s * 0.008 * k, tarsus[1] - 0.002 * k, tarsus[2] + 0.02 * k];
-        const b = [a[0] + s * 0.008, a[1] - 0.002, a[2] + 0.02];
-        tube(g, [a, b], [0.007 - k * 0.001, 0.006 - k * 0.001], 3, PART.LEG, idx, s);
-      }
-      // claws
-      const clawBase = [tarsus[0] + s * 0.024, tarsus[1] - 0.006, tarsus[2] + 0.06];
-      for (const cs of [-1, 1]) {
-        tube(g, [clawBase, [clawBase[0] + s * 0.01, clawBase[1] - 0.01, clawBase[2] + 0.015],
-          [clawBase[0] + s * 0.012 + cs * 0.006, clawBase[1] - 0.02, clawBase[2] + 0.025]],
-          [0.004, 0.003, 0.001], 3, PART.CLAW, idx, s);
-      }
-    }
-  }
-  // ---- wings: four, with the real vein pattern drawn in the shader
-  for (const def of WING_DEF) {
-    for (const s of [-1, 1]) {
-      const root = [def.root[0] * s, def.root[1], def.root[2]];
-      const wseg = Math.max(6, Math.round(20 * D.body)), wrings = Math.max(4, Math.round(10 * D.body));
-      const wb = g.p.length / 3;
-      for (let j = 0; j <= wrings; j++) {
-        const v = j / wrings;
-        for (let i = 0; i <= wseg; i++) {
-          const u = i / wseg;
-          // wing plane: x out along the wing, y back; shape: narrow at root, broad mid, rounded tip
-          const shape = Math.sin(Math.PI * clamp(u * 1.1, 0, 1)) * (1 - 0.3 * u);
-          const wx = u * def.len;
-          const wy = (v - 0.5) * def.wid * 2 * shape + def.sweep * u * u;
-          // fold into world: rotate about the root so the wing lies over the abdomen
-          const px = root[0] + wx * s * Math.cos(0.1) - wy * Math.sin(0.1) * s;
-          const py = root[1] + def.tilt * u + wy * 0.1;
-          const pz = root[2] + wy;
-          const n = [0, 1, 0];
-          const c = 0.8 + 0.4 * r();
-          g.vert([px, py, pz], n, u, v, [0.55 * c, 0.50 * c, 0.42 * c], [PART.WING, def.hind ? 1 : 0, s, u]);
+      const m = (p) => [p[0] * s, p[1], p[2]], hip = m(L.hip), knee = m(L.knee), foot = m(L.foot), [r0, r1, r2] = L.r;
+      const thigh = mix3(hip, knee, 0.35);
+      limb(g, big ? [hip, thigh, mix3(hip, knee, 0.42), mix3(hip, knee, 0.75), knee] : [hip, knee], big ? [r0, r0 * 0.95, r0 * 0.7, r1 * 1.08, r1 * 0.8] : [r0, r1], D.leg, (t) => [LEG, k, s, 0]);
+      const ank = mix3(knee, foot, 0.62), bow = [ank[0] + s * 0.012, ank[1], ank[2]];
+      if (big) {
+        // tibia (broad on the hind leg), basitarsus, small joints, claws
+        limb(g, [knee, mix3(knee, ank, 0.12), mix3(knee, ank, 0.7), bow], k === 2 ? [r1 * 0.6, r1, r2 * 1.35, r2] : [r1 * 0.6, r1 * 0.85, r2 * 1.15, r2 * 0.9], D.leg, () => [LEG, k, s, 1]);
+        limb(g, [bow, mix3(bow, foot, 0.25), mix3(bow, foot, 0.8), foot], [r2 * 0.5, r2 * 0.95, r2 * 0.8, r2 * 0.4], D.leg, () => [LEG, k, s, 1]);
+        const dir = norm([foot[0] - bow[0], 0, foot[2] - bow[2]]);
+        for (let j = 0; j < 4; j++) {
+          const a = [foot[0] + dir[0] * j * 0.022, 0.006, foot[2] + dir[2] * j * 0.022], b = [a[0] + dir[0] * 0.022, 0.006, a[2] + dir[2] * 0.022];
+          limb(g, [a, mix3(a, b, 0.7), b], [0.004, 0.0085 - j * 0.0008, 0.0045], Math.max(4, D.leg >> 1), () => [LEG, k, s, 1]);
         }
-      }
-      for (let j = 0; j < wrings; j++) for (let i = 0; i < wseg; i++) {
-        const a = wb + j * (wseg + 1) + i, b = a + 1, c = a + wseg + 1, d = c + 1;
-        g.tri(a, c, b); g.tri(b, c, d);
+        const tip = [foot[0] + dir[0] * 0.088, 0.008, foot[2] + dir[2] * 0.088];
+        for (const c of [-1, 1]) limb(g, [tip, [tip[0] + dir[0] * 0.016 + dir[2] * c * 0.010, 0.008, tip[2] + dir[2] * 0.016 - dir[0] * c * 0.010], [tip[0] + dir[0] * 0.024 + dir[2] * c * 0.014, 0, tip[2] + dir[2] * 0.024 - dir[0] * c * 0.014]], [0.0045, 0.003, 0.0006], 3, () => [CLAW, k, s, 1]);
+      } else limb(g, [knee, foot, [foot[0] * 1.08, 0, foot[2] + (k ? 0.07 : -0.07)]], [r1, r2, 0.005], D.leg, () => [LEG, k, s, 1]);
+      if (k === 2) {
+        const c = mix3(knee, foot, 0.42);
+        skin(g, Math.max(6, S >> 1), Math.max(4, R >> 1), (u, v) => { const p = blob([c[0] + s * 0.028, c[1] + 0.006, c[2]], [0.040, 0.062, 0.070])(u, v); p[2] -= (p[1] - c[1]) * 0.7; return p; }, [PELLET, k, s, 1]);
       }
     }
-  }
-  return g;
+  });
+  return g.finish();
 }
 
-// ---------------------------------------------------------------- hairs
-function buildHairs(detail) {
-  const g = new Geo();
-  const D = DET[detail];
-  if (D.hairs === 0) return g;
-  const r = rng(777);
-  const count = D.hairs;
-  const seg = detail === 'hero' ? 2 : 1;
-  for (let k = 0; k < count; k++) {
-    // choose a region: thorax 45%, head crown 20%, abdomen 25%, legs 10%
-    const pick = r();
-    let root, dir, len, wid, part, sub, side;
-    if (pick < 0.45) {
-      // thorax: dense fur, branched look through width variation
-      const th = r() * Math.PI * 2, ph = Math.acos(2 * r() - 1);
-      const nx = Math.sin(ph) * Math.cos(th), ny = Math.cos(ph), nz = Math.sin(ph) * Math.sin(th);
-      root = [nx * 0.20, 0.26 + ny * 0.19, -0.18 + nz * 0.22];
-      dir = [nx, ny, nz];
-      len = r.range(0.025, 0.07);
-      wid = r.range(0.0015, 0.004) * (r() < 0.3 ? 1.6 : 1); // branched look
-      part = PART.HAIR; sub = 0; side = 0;
-    } else if (pick < 0.65) {
-      // head crown
-      const th = r() * Math.PI * 2, ph = Math.acos(2 * r() - 1);
-      const nx = Math.sin(ph) * Math.cos(th), ny = Math.cos(ph), nz = Math.sin(ph) * Math.sin(th);
-      root = [nx * 0.14, 0.30 + ny * 0.16, -0.46 + nz * 0.08];
-      dir = [nx * 0.5, Math.abs(ny) + 0.3, nz * 0.5];
-      len = r.range(0.02, 0.05);
-      wid = r.range(0.0012, 0.003);
-      part = PART.HAIR; sub = 1; side = 0;
+// Fur: flat tapering strands standing on every part, moving with it.
+function buildHair(D, detail) {
+  const g = new BeeGeo(), r = rng(777), hero = detail === 'hero', V3 = (a) => new THREE.Vector3(...a);
+  const side = new THREE.Vector3(), d = new THREE.Vector3(), up = new THREE.Vector3();
+  const strand = (p, n, back, len, wid, part, shade) => {
+    d.copy(V3(n)).addScaledVector(V3(back), 1).add(new THREE.Vector3(r.range(-0.35, 0.35), r.range(-0.35, 0.35), r.range(-0.35, 0.35))).normalize();
+    side.crossVectors(d, up.set(r() - 0.5, r() - 0.5, r() - 0.5)).normalize();
+    const droop = r.range(0.1, 0.35) * len, seg = hero ? 3 : 2, rows = [], c = [shade, 1, 1, 1];
+    for (let j = 0; j <= seg; j++) {
+      const t = j / seg, q = [0, 1, 2].map((k) => p[k] + d.getComponent(k) * len * t + back[k] * droop * t * t), w = wid * (1 - 0.8 * t);
+      const nn = norm([n[0] + d.x * 0.5, n[1] + d.y * 0.5, n[2] + d.z * 0.5]);
+      if (j === seg) rows.push([g.put(q, nn, 0.5, 1, part, c)]);
+      else rows.push([-1, 1].map((e) => g.put([q[0] + side.x * w * e, q[1] + side.y * w * e, q[2] + side.z * w * e], nn, e * 0.5 + 0.5, t, part, c)));
+    }
+    for (let j = 1; j < rows.length; j++) {
+      const [a, b] = rows[j - 1], [c1, d1] = rows[j];
+      if (d1 === undefined) g.tri(a, b, c1); else g.quad(a, b, d1, c1);
+    }
+  };
+  const fat = hero ? 1 : 2.0;
+  for (let i = 0; i < D.hairs; i++) {
+    const pick = r(), th = r() * TAU, y = 2 * r() - 1, q = Math.sqrt(1 - y * y), n = [q * Math.cos(th), y, q * Math.sin(th)], shade = r.range(0.65, 1.15);
+    if (pick < 0.50) {
+      if (Math.hypot(n[0] * 0.198, (n[2] * 0.215 - 0.015) * 0.8) < 0.05 && y > 0) continue;     // the bald spot
+      strand([n[0] * 0.192, 0.265 + n[1] * 0.186, -0.185 + n[2] * 0.209], n, [0, 0, 0.35], r.range(0.035, 0.085), r.range(0.0011, 0.0019) * fat, [THORAX, 0, 0, 0], shade);
+    } else if (pick < 0.66) {
+      const u = r(), v = r.range(0.04, 0.8), p = headAt(u, v), m = norm([p[0], (p[1] - 0.29) * 0.8, (p[2] + 0.44) * 1.6]);
+      if (Math.abs(p[0]) > 0.115 && v < 0.75) continue;                                                // no fur through the eyes
+      strand(p, m, [0, 0.3, 0], r.range(0.015, 0.05), r.range(0.0008, 0.0014) * fat, [HEAD, 0, 0, 0], shade * 0.9);
     } else if (pick < 0.90) {
-      // abdomen: first segment dense, then bands
-      const z = r.range(0.02, 0.66);
-      const [hw, yb, yt] = profileAt(ABD_PROF, z);
-      const a = r() * Math.PI * 2;
-      const cy = (yb + yt) / 2, ry = (yt - yb) / 2;
-      root = [Math.cos(a) * hw, cy + Math.sin(a) * ry, z];
-      dir = [Math.cos(a), Math.sin(a), 0.2];
-      const band = fract(z * 4.2 + 0.15);
-      len = r.range(0.015, 0.045) * (band < 0.2 ? 1.4 : 1);
-      wid = r.range(0.001, 0.0028);
-      part = PART.HAIR; sub = 2; side = 0;
+      const k = Math.floor(r() * RINGS), t = r() < 0.7 ? r() * 0.3 : r(), z = ABDLEN * Math.pow((k + t) / RINGS, 0.92), a = r() * TAU, p = abdomen(z, a, 0.97);
+      strand(p, [Math.cos(a), Math.sin(a), 0.1], [0, 0, 1.1], r.range(0.02, k ? 0.045 : 0.075), r.range(0.0008, 0.0014) * fat, [ABD, k, 0, t], shade);
     } else {
-      // legs: sparse combs
-      const def = LEG_DEF[Math.floor(r() * 3)];
-      const s = r() < 0.5 ? -1 : 1;
-      const t = r();
-      const hip = [def.hip[0] * s, def.hip[1], def.hip[2]];
-      const knee = [def.knee[0] * s, def.knee[1], def.knee[2]];
-      const foot = [def.foot[0] * s, def.foot[1], def.foot[2]];
-      const p = t < 0.5 ? [lerp(hip[0], knee[0], t * 2), lerp(hip[1], knee[1], t * 2), lerp(hip[2], knee[2], t * 2)]
-        : [lerp(knee[0], foot[0], (t - 0.5) * 2), lerp(knee[1], foot[1], (t - 0.5) * 2), lerp(knee[2], foot[2], (t - 0.5) * 2)];
-      root = p;
-      dir = [s * 0.3, 0.8, 0.2];
-      len = r.range(0.015, 0.04);
-      wid = r.range(0.001, 0.002);
-      part = PART.HAIR; sub = 3; side = s;
+      const k = Math.floor(r() * 3), s = r() < 0.5 ? -1 : 1, L = LEGS[k], low = r() < 0.65, t = r.range(0.05, 0.95);
+      const p = low ? mix3(L.knee, L.foot, t) : mix3(L.hip, L.knee, t), a = r() * TAU;
+      strand([p[0] * s, p[1], p[2]], [Math.cos(a), Math.sin(a), 0.2], [0, -0.4, 0.2], r.range(0.018, 0.045), r.range(0.0007, 0.0012) * fat, [LEG, k, s, low ? 1 : 0], shade * 0.75);
     }
-    const bend = [r.range(-0.3, 0.3), r.range(-0.1, 0.2), r.range(-0.3, 0.3)];
-    hairStrand(g, root, dir, len, wid, bend, part, sub, side,
-      (t) => [lerp(0.30, 0.52, t), lerp(0.18, 0.33, t), lerp(0.07, 0.13, t)]);
   }
-  return g;
+  return g.finish();
 }
-function fract(x) { return x - Math.floor(x); }
 
-// ---------------------------------------------------------------- wings (blended, over)
-function buildWingMembranes(detail) {
-  const g = new Geo();
-  const D = DET[detail];
-  if (D.wingBlades === 0) return g;
-  // each wing pair as a fan of blades spread over the stroke arc
-  for (const def of WING_DEF) {
+function buildWings(D, detail) {
+  const g = new BeeGeo(), cols = detail === 'far' ? 5 : 16, rows = detail === 'far' ? 1 : 4;
+  const sheet = (W, k, s, ang, alpha, solid) => {
+    const base = g.count, ca = Math.cos(ang), sa = Math.sin(ang);
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
+      const u = i / cols, v = j / rows, c = W.wid * wingChord(u), x = u * W.len, z = (v - 0.22) * c + 0.05 * u * u;
+      const y = solid ? 0.020 * Math.sin(u * 3) * (1 - v) : 0.10 * u * Math.cos(ang * 1.4) - 0.09 * v * c / W.wid * Math.sign(ang || 1) * u;
+      const X = x * ca - z * sa, Z = x * sa + z * ca;
+      g.put([W.root[0] * s + X * s, W.root[1] + y, W.root[2] + Z], norm([0.05 * s, 1, 0.05]), u, v, solid ? [WING, k, s, 1] : [BLUR, k, s, alpha]);
+    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const a = base + j * (cols + 1) + i, c = a + cols + 1;
+      g.tri(a, c, a + 1); g.tri(a + 1, c, c + 1);
+    }
+  };
+  WINGS.forEach((W, k) => {
     for (const s of [-1, 1]) {
-      const root = [def.root[0] * s, def.root[1], def.root[2]];
-      const blades = D.wingBlades;
-      for (let b = 0; b < blades; b++) {
-        const f = (b + 0.5) / blades;
-        const ang = lerp(-1.13, 1.13, f); // ±65°
-        const wseg = 6, wrings = 3;
-        const wb = g.p.length / 3;
-        for (let j = 0; j <= wrings; j++) {
-          const v = j / wrings;
-          for (let i = 0; i <= wseg; i++) {
-            const u = i / wseg;
-            const shape = Math.sin(Math.PI * clamp(u * 1.1, 0, 1));
-            const wx = u * def.len;
-            const wy = (v - 0.5) * def.wid * 2 * shape + def.sweep * u * u;
-            // rotate the blade about the root in the stroke plane (tilted)
-            const ca = Math.cos(ang), sa = Math.sin(ang);
-            const rx = wx * ca - wy * sa;
-            const ry = wx * sa + wy * ca;
-            const px = root[0] + rx * s;
-            const py = root[1] + def.tilt * u + ry * 0.35 + 0.05 * Math.sin(ang * 2);
-            const pz = root[2] + ry;
-            const c = 0.8 + 0.4 * f;
-            g.vert([px, py, pz], [0, 1, 0], u, v, [0.55 * c, 0.50 * c, 0.42 * c],
-              [PART.WING, def.hind ? 1 : 0, s, f]);
-          }
-        }
-        for (let j = 0; j < wrings; j++) for (let i = 0; i < wseg; i++) {
-          const a = wb + j * (wseg + 1) + i, b2 = a + 1, c = a + wseg + 1, d = c + 1;
-          g.tri(a, c, b2); g.tri(b2, c, d);
-        }
+      sheet(W, k, s, 0, 1, true);
+      for (let b = 0; b < D.blades; b++) {
+        const f = D.blades > 1 ? b / (D.blades - 1) : 0.5, turn = Math.pow(Math.abs(f - 0.5) * 2, 2);
+        sheet(W, k, s, lerp(-0.95, 0.95, f), (0.45 + 0.75 * turn) / D.blades, false);
       }
     }
-  }
-  return g;
+  });
+  return g.finish();
 }
 
-// ---------------------------------------------------------------- the Bees class
+// ---------------------------------------------------------------- the class
+const cache = {};   // geometry and shaders are shared by every flock of a kind
+function kit(detail, rides) {
+  const key = detail + rides;
+  if (cache[key]) return cache[key];
+  const D = DET[detail], head = { vertHead: VERT_HEAD, vert: VERT, rides };
+  return (cache[key] = {
+    body: buildBody(D, detail), hair: D.hairs ? buildHair(D, detail) : null, wing: buildWings(D, detail),
+    bodyMat: lit({ ...head, fragHead: FRAG_HEAD, frag: BODY }),
+    hairMat: lit({ ...head, fragHead: FRAG_HEAD, frag: HAIR, side: THREE.DoubleSide }),
+    wingMat: lit({ ...head, fragHead: WING_HEAD, frag: WINGF, side: THREE.DoubleSide, blend: true, defines: detail === 'far' ? { PLAIN: 1 } : {} }),
+  });
+}
+
 export class Bees {
   constructor({ count, detail = 'near', rides = false }) {
-    this.detail = detail;
-    this.rides = rides;
-    this.count = count;
     this.capacity = count;
     this.group = new THREE.Group();
     this.over = new THREE.Group();
-    this._m = new THREE.Matrix4();
-    this._q = new THREE.Quaternion();
-    this._p = new THREE.Vector3();
-    this._s = new THREE.Vector3();
-    this._anim = new Float32Array(count * 4);
-    this._head = new Float32Array(count * 4);
-    this._head2 = new Float32Array(count * 4);
-    this._seed = new Float32Array(count * 4);
-    this._built = false;
-    this._build();
-  }
-  _build() {
-    const rides = this.rides;
-    const bodyGeo = buildBody(this.detail).build();
-    const hairGeo = buildHairs(this.detail).build();
-    const wingGeo = buildWingMembranes(this.detail).build();
-    // materials
-    const bodyMat = lit({
-      rides,
-      vertHead: BEE_VERT_HEAD, vert: BEE_VERT, fragHead: BEE_FRAG_HEAD, frag: BEE_FRAG,
-      side: THREE.FrontSide,
-    });
-    const hairMat = lit({
-      rides,
-      vertHead: BEE_VERT_HEAD, vert: BEE_VERT, fragHead: BEE_FRAG_HEAD, frag: HAIR_FRAG,
-      side: THREE.DoubleSide,
-    });
-    const wingMat = lit({
-      rides,
-      vertHead: BEE_VERT_HEAD, vert: BEE_VERT, fragHead: BEE_FRAG_HEAD, frag: WING_FRAG,
-      side: THREE.DoubleSide, blend: true,
-    });
-    // instanced meshes
-    this.body = new THREE.InstancedMesh(bodyGeo, bodyMat, this.capacity);
-    this.hair = new THREE.InstancedMesh(hairGeo, hairMat, this.capacity);
-    this.wing = new THREE.InstancedMesh(wingGeo, wingMat, this.capacity);
-    this.body.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.hair.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.wing.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    // per-instance attributes
-    this._attrAnim = new THREE.InstancedBufferAttribute(this._anim, 4).setUsage(THREE.DynamicDrawUsage);
-    this._attrHead = new THREE.InstancedBufferAttribute(this._head, 4).setUsage(THREE.DynamicDrawUsage);
-    this._attrHead2 = new THREE.InstancedBufferAttribute(this._head2, 4).setUsage(THREE.DynamicDrawUsage);
-    this._attrSeed = new THREE.InstancedBufferAttribute(this._seed, 4).setUsage(THREE.DynamicDrawUsage);
-    for (const m of [this.body, this.hair, this.wing]) {
-      m.geometry.setAttribute('aAnim', this._attrAnim);
-      m.geometry.setAttribute('aHead', this._attrHead);
-      m.geometry.setAttribute('aHead2', this._attrHead2);
-      m.geometry.setAttribute('aSeed', this._attrSeed);
+    this._m = new THREE.Matrix4(); this._p = new THREE.Vector3(); this._s = new THREE.Vector3();
+    const K = kit(detail, rides), attr = () => new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    this.a = { aAnim: attr(), aHead: attr(), aHead2: attr(), aSeed: attr() };
+    this.meshes = [];
+    const add = (geo, mat, to, shadow) => {
+      const g = geo.clone();
+      for (const k in this.a) g.setAttribute(k, this.a[k]);
+      const m = new THREE.InstancedMesh(g, mat, count);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
-      casts(m);
-    }
-    this.group.add(this.body);
-    if (this.detail !== 'far') this.group.add(this.hair);
-    this.over.add(this.wing);
-    this._built = true;
-    this.setCount(this.count);
+      if (shadow) casts(m);
+      to.add(m); this.meshes.push(m);
+    };
+    add(K.body, K.bodyMat, this.group, true);
+    if (K.hair) add(K.hair, K.hairMat, this.group, false);
+    add(K.wing, K.wingMat, this.over, false);
+    this.setCount(count);
   }
   setCount(n) {
     this.count = Math.min(n, this.capacity);
-    this.body.count = this.count;
-    this.hair.count = this.count;
-    this.wing.count = this.count;
+    for (const m of this.meshes) m.count = this.count;
   }
+  /** gait and breathe are running phases, walk, fly and probe go 0..1, ant two phases. */
   put(i, pos, quat, o = {}) {
     if (i >= this.capacity) return;
-    const size = o.size ?? 1;
-    if (pos.isVector3) this._p.copy(pos);
-    else this._p.fromArray(pos);
-    this._q.copy(quat);
-    this._s.set(size, size, size);
-    this._m.compose(this._p, this._q, this._s);
-    this.body.setMatrixAt(i, this._m);
-    this.hair.setMatrixAt(i, this._m);
-    this.wing.setMatrixAt(i, this._m);
-    const gait = o.gait ?? 0, walk = o.walk ?? 0, fly = o.fly ?? 0, wing = o.wing ?? 0;
-    this._anim[i * 4] = gait; this._anim[i * 4 + 1] = walk; this._anim[i * 4 + 2] = fly; this._anim[i * 4 + 3] = wing;
-    const head = o.head ?? [0, 0];
-    this._head[i * 4] = head[0]; this._head[i * 4 + 1] = head[1];
-    this._head[i * 4 + 2] = o.probe ?? 0; this._head[i * 4 + 3] = o.breathe ?? 0;
-    const ant = o.ant ?? [0, 0];
-    this._head2[i * 4] = ant[0]; this._head2[i * 4 + 1] = ant[1];
-    this._head2[i * 4 + 2] = o.pollen ?? 0; this._head2[i * 4 + 3] = o.seed ?? 0.5;
-    const sd = o.seed ?? 0.5;
-    this._seed[i * 4] = sd; this._seed[i * 4 + 1] = sd; this._seed[i * 4 + 2] = o.pollen ?? 0; this._seed[i * 4 + 3] = sd;
+    const size = o.size ?? 1, seed = o.seed ?? 0.5, head = o.head ?? [0, 0], ant = o.ant ?? [0, 0], fr = (x) => x - Math.floor(x);
+    if (pos.isVector3) this._p.copy(pos); else this._p.fromArray(pos);
+    this._m.compose(this._p, quat, this._s.set(size, size, size));
+    for (const m of this.meshes) m.setMatrixAt(i, this._m);
+    this.a.aAnim.setXYZW(i, o.gait ?? 0, o.walk ?? 0, o.fly ?? 0, o.wing ?? 0);
+    this.a.aHead.setXYZW(i, head[0], head[1], o.probe ?? 0, o.breathe ?? 0);
+    this.a.aHead2.setXYZW(i, ant[0], ant[1], o.pollen ?? 0, seed);
+    this.a.aSeed.setXYZW(i, seed, fr(seed * 7.13), o.pollen ?? 0, fr(seed * 13.7));
   }
   commit() {
-    this.body.instanceMatrix.needsUpdate = true;
-    this.hair.instanceMatrix.needsUpdate = true;
-    this.wing.instanceMatrix.needsUpdate = true;
-    this._attrAnim.needsUpdate = true;
-    this._attrHead.needsUpdate = true;
-    this._attrHead2.needsUpdate = true;
-    this._attrSeed.needsUpdate = true;
+    for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    for (const k in this.a) this.a[k].needsUpdate = true;
   }
 }

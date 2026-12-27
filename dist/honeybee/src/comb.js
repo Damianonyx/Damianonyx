@@ -30,345 +30,179 @@ vec3 combWarp(vec3 w, mat4 M){
   return warpAt(rest) * vec3(sign(-M[3].x), 1., 1.);
 }`;
 
-// ---------------------------------------------------------------- geometry helpers
-function ringR(phi, ap, p) {
-  if (p === 0) {
-    let m = -1;
-    for (let k = 0; k < 6; k++) { const c = Math.cos(phi - K60[k]); if (c > m) m = c; }
-    return ap / Math.max(m, 1e-4);
-  }
-  let s = 0;
-  for (let k = 0; k < 6; k++) { const c = Math.cos(phi - K60[k]); if (c > 0) s += Math.pow(c, p); }
-  return ap / Math.pow(Math.max(s, 1e-6), 1 / p);
-}
+// ---------------------------------------------------------------- shapes
+// A cell opens towards +x and slopes down into the comb. Angles are chosen so
+// that the flats of the hexagon face its six neighbours.
+const flat = (phi) => { const q = ((phi % (TAU / 6)) + TAU / 6) % (TAU / 6); return Math.cos(Math.min(q, TAU / 6 - q)); };
+/** Distance to the wall at an angle: `soft` 0 is a true hexagon, 1 a circle. */
+const wall = (phi, ap, soft) => lerp(ap / flat(phi), ap * 1.035, soft);
+const put = (x, r, phi) => [x, r * Math.sin(phi) + Math.min(x, 0) * SHEAR, r * Math.cos(phi)];
 
-// Smooth normal of a ring profile: radial part from the wall inset slope,
-// x part from the depth slope between neighbouring rings.
-function profN(dPrev, xPrev, d, x, dNext, xNext, phi, out) {
-  const dd = d - dPrev, dx = x - xPrev;
-  const dd2 = dNext - d, dx2 = xNext - x;
-  let dr = 0, nx = 0;
-  if (dd * dd + dx * dx > 1e-12) { dr += dd / (dd * dd + dx * dx); nx += -dx / (dd * dd + dx * dx); }
-  if (dd2 * dd2 + dx2 * dx2 > 1e-12) { dr += -dd2 / (dd2 * dd2 + dx2 * dx2); nx += dx2 / (dd2 * dd2 + dx2 * dx2); }
-  const sl = Math.hypot(dr, nx) || 1; dr /= sl; nx /= sl;
-  const sy = Math.sin(phi), cz = Math.cos(phi);
-  let y = dr * sy, z = dr * cz, xn = nx;
-  const il = 1 / Math.hypot(xn, y, z);
-  out[0] = xn * il; out[1] = y * il; out[2] = z * il;
-}
-
-// The wax cell: stitched rings, then three rhombi closing the bottom.
-function waxGeo(seg, rings, bottom) {
-  const g = new Geo();
-  const nrm = [0, 0, 0];
-  const grid = [];
-  for (let j = 0; j < rings.length; j++) {
-    const [d, x, p] = rings[j];
-    const ap = A - d;
-    const row = [];
-    for (let i = 0; i < seg; i++) {
-      const phi = TAU * i / seg;
-      const r = ringR(phi, ap, p);
-      const sy = Math.sin(phi), cz = Math.cos(phi);
-      const jp = (j > 0) ? rings[j - 1] : rings[j];
-      const jn = (j < rings.length - 1) ? rings[j + 1] : rings[j];
-      profN(jp[0], jp[1], d, x, jn[0], jn[1], phi, nrm);
-      const lip = (d < 0.03 && x > -0.06) ? 0 : 1;
-      const c = [lip, 0, 0, j / (rings.length - 1)];
-      row.push(g.vert([x, r * sy + x * SHEAR, r * cz], nrm, i / seg, j / (rings.length - 1), c));
-    }
-    grid.push(row);
-  }
-  for (let j = 0; j < grid.length - 1; j++)
-    for (let i = 0; i < seg; i++) {
-      const i2 = (i + 1) % seg;
-      g.quad(grid[j][i], grid[j][i2], grid[j + 1][i2], grid[j + 1][i]);
-    }
-  if (bottom) {
-    const last = rings[rings.length - 1];
-    const ap = A - last[0];
-    const cb = g.vert([-1.10, -1.10 * SHEAR, 0], [-1, 0, 0], .5, 1, [1, 0, 0, 1]);
-    const ring = [];
-    for (let i = 0; i < seg; i++) {
-      const phi = TAU * i / seg;
-      const r = ringR(phi, ap, last[2]);
-      const xb = (i % 2 === 0) ? -1.0 : -1.06;
-      const sy = Math.sin(phi), cz = Math.cos(phi);
-      let ny = sy * 0.55, nz = cz * 0.55, nx = -0.85;
-      const il = 1 / Math.hypot(nx, ny, nz);
-      ring.push(g.vert([xb, r * sy + xb * SHEAR, r * cz], [nx * il, ny * il, nz * il], i / seg, 1, [1, 0, 0, 1]));
-    }
-    for (let i = 0; i < seg; i += 2) {
-      const i1 = (i + 1) % seg, i2 = (i + 2) % seg;
-      g.tri(cb, ring[i1], ring[i]);
-      g.tri(cb, ring[i2], ring[i1]);
-    }
-  }
+// [inset from the shared edge, depth, softness of the corners]
+const RIM = [[0, .010, 0], [.006, .014, .06], [.014, .010, .16], [.021, -.004, .24], [.024, -.022, .28], [.021, -.045, .26], [.014, -.085, .20], [.008, -.17, .16], [.006, -.42, .16], [.006, -.75, .2], [.008, -1.0, .3]];
+function waxCell(seg, rows, rim = RIM) {
+  const g = new Geo(), n = rim.length - 1;
+  g.sheet(seg, rows, (u, v) => {
+    const k = v * n, i = Math.min(Math.floor(k), n - 1), t = k - i, a = rim[i], b = rim[i + 1], phi = u * TAU + TAU / 12;
+    return put(lerp(a[1], b[1], t), wall(phi, A - lerp(a[0], b[0], t), lerp(a[2], b[2], t)), phi);
+  }, (u, v) => { const k = v * n; return [clamp(1 - k / 4), clamp(1 - Math.abs(k - 3) / 3), 0, clamp((k - 4) / (n - 4))]; }, (p) => [0.35, -p[1] + Math.min(p[0], 0) * SHEAR, -p[2]]);
+  // the floor: three shallow facets meeting in the middle
+  g.sheet(seg, 2, (u, v) => {
+    const phi = u * TAU + TAU / 12;
+    return put(-1.0 - (1 - v) * .13 - .03 * Math.cos(phi * 3) * v, wall(phi, A - .008, .3) * Math.max(v, 1e-3), phi);
+  }, () => [0, 0, 0, 1], [1, 0, 0]);
   return g;
 }
-
-// Rounded hexagonal disc with a radial profile fn(rr 0..1, phi) -> x.
-function discGeo(seg, rings, fn, alpha, wrinkle) {
-  const g = new Geo();
-  const ap = A - 0.02;
-  const grid = [];
-  for (let j = 0; j < rings.length; j++) {
-    const rr = rings[j];
-    const row = [];
-    for (let i = 0; i < seg; i++) {
-      const phi = TAU * i / seg;
-      const r = ringR(phi, ap, 20) * rr;
-      const sy = Math.sin(phi), cz = Math.cos(phi);
-      let x = fn(rr, phi);
-      if (wrinkle) x += wrinkle(rr, phi);
-      // numeric slope for the normal
-      const e = 0.02;
-      const x2 = fn(Math.min(1, rr + e), phi) + (wrinkle ? wrinkle(Math.min(1, rr + e), phi) : 0);
-      const dxdr = (x2 - x) / e;
-      let nx = 1, nr = -dxdr;
-      const il = 1 / Math.hypot(nx, nr);
-      nx *= il; nr *= il;
-      row.push(g.vert([x, r * sy + x * SHEAR, r * cz], [nx, nr * sy, nr * cz], i / seg, rr, [1, 0, 0, alpha]));
-    }
-    grid.push(row);
-  }
-  for (let j = 0; j < grid.length - 1; j++)
-    for (let i = 0; i < seg; i++) {
-      const i2 = (i + 1) % seg;
-      g.quad(grid[j][i], grid[j][i2], grid[j + 1][i2], grid[j + 1][i]);
-    }
-  return g;
+/** What fills a cell: height(rr, phi) over the hexagon, rr 0 at the middle. */
+function filling(seg, rows, height, soft, ap = A - .004) {
+  return new Geo().sheet(seg, rows, (u, v) => {
+    const phi = u * TAU + TAU / 12, rr = Math.max(v, 1e-3);
+    return put(height(rr, phi), wall(phi, ap, soft * (1 - rr * .4)) * rr, phi);
+  }, (u, v) => [1, 1, 1, v], [1, 0, 0]);
 }
-
-// C-shaped grub: ~300 deg of a circle in the plane x=-.50, facing the opening.
-function larvaGeo(steps, around) {
-  const g = new Geo();
-  const cx = -0.50, cy = 0.0, cz = 0.0;
-  const CR = 0.105;
-  const a0 = -Math.PI * 0.72, SW = Math.PI * 1.67;
-  const grid = [];
-  for (let s = 0; s <= steps; s++) {
-    const t = s / steps;
-    const a = a0 + SW * t;
-    const taper = 0.55 + 0.45 * Math.pow(Math.sin(Math.PI * clamp(t * 0.94 + 0.03, 0, 1)), 0.6);
-    const bulge = 1 + 0.07 * Math.abs(Math.sin(t * Math.PI * 12));
-    const br = 0.085 * taper * bulge;
-    // circle centre line in (y,z); body cross-section spans x and radial dir
-    const ry = Math.cos(a), rz = Math.sin(a);
-    const py = cy + CR * ry, pz = cz + CR * rz;
-    const row = [];
-    for (let i = 0; i < around; i++) {
-      const phi = TAU * i / around;
-      const cph = Math.cos(phi), sph = Math.sin(phi);
-      const x = cx + br * cph;
-      const y = py + br * sph * ry;
-      const z = pz + br * sph * rz;
-      let nx = cph, ny = sph * ry, nz = sph * rz;
-      const il = 1 / (Math.hypot(nx, ny, nz) || 1);
-      row.push(g.vert([x, y + x * SHEAR, z], [nx * il, ny * il, nz * il], i / around, t, [1, 0, 0, 0.3]));
-    }
-    grid.push(row);
-  }
-  for (let s = 0; s < steps; s++)
-    for (let i = 0; i < around; i++) {
-      const i2 = (i + 1) % around;
-      g.quad(grid[s][i], grid[s][i2], grid[s + 1][i2], grid[s + 1][i]);
-    }
-  // milky disc it lies on
-  const dg = discGeo(around, [0, 0.5, 1], () => -0.60, 0.3);
-  g.add(dg, new THREE.Matrix4());
-  return g;
-}
-
-function eggGeo() {
-  const g = new Geo();
-  g.ellipsoid(-0.94, -0.02, 0, 0.018, 0.075, 0.018, 10, 8, [1, 0, 0, 0.5]);
-  return g;
-}
-
-function pollenGeo() {
-  const g = new Geo();
-  const r = rng(77);
-  const bumps = [];
-  for (let i = 0; i < 9; i++) {
-    const a = r() * TAU, rr = r() * 0.16;
-    bumps.push([Math.cos(a) * rr, Math.sin(a) * rr, 0.05 + r() * 0.07, 0.05 + r() * 0.05]);
-  }
-  const seg = 24, rings = [0, 0.35, 0.7, 1];
-  const grid = [];
-  for (let j = 0; j < rings.length; j++) {
-    const rr = rings[j];
-    const row = [];
-    for (let i = 0; i < seg; i++) {
-      const phi = TAU * i / seg;
-      const rad = ringR(phi, A - 0.03, 20) * rr;
-      const sy = Math.sin(phi), cz = Math.cos(phi);
-      let x = -0.18 - 0.17 * (1 - rr);
-      for (const b of bumps) {
-        const d2 = (rad * sy - b[0]) ** 2 + (rad * cz - b[1]) ** 2;
-        x += b[2] * Math.exp(-d2 / (b[3] * b[3]));
-      }
-      const e = 0.03;
-      let x2 = -0.18 - 0.17 * (1 - Math.min(1, rr + e));
-      for (const b of bumps) {
-        const d2 = (rad * sy - b[0]) ** 2 + (rad * cz - b[1]) ** 2;
-        x2 += b[2] * Math.exp(-d2 / (b[3] * b[3]));
-      }
-      const dxdr = (x2 - x) / e;
-      let nx = 1, nr = -dxdr;
-      const il = 1 / Math.hypot(nx, nr);
-      row.push(g.vert([x, rad * sy + x * SHEAR, rad * cz], [nx * il, nr * sy * il, nr * cz * il], i / seg, rr, [1, 0, 0, 0.6]));
-    }
-    grid.push(row);
-  }
-  for (let j = 0; j < grid.length - 1; j++)
-    for (let i = 0; i < seg; i++) {
-      const i2 = (i + 1) % seg;
-      g.quad(grid[j][i], grid[j][i2], grid[j + 1][i2], grid[j + 1][i]);
-    }
+const lumps = (seed, n, amp) => {
+  const r = rng(seed), L = [];
+  for (let i = 0; i < n; i++) { const a = r() * TAU, q = Math.sqrt(r()) * .24; L.push([Math.cos(a) * q, Math.sin(a) * q, amp * r.range(.4, 1), r.range(.045, .085)]); }
+  return (rr, phi) => {
+    const y = Math.sin(phi) * rr * A, z = Math.cos(phi) * rr * A;
+    let h = 0;
+    for (const [a, b, k, w] of L) h = Math.max(h, k * Math.sqrt(Math.max(0, 1 - ((y - a) ** 2 + (z - b) ** 2) / (w * w * 1.9))));
+    return h;
+  };
+};
+/** A grub curled round in its cell, fat in the middle, ringed with folds. */
+function larva(steps, around) {
+  const g = new Geo(), CR = .122, a0 = -2.35, SW = 5.0, N = 13;
+  g.sheet(steps, around, (u, v) => {
+    const a = a0 + SW * u, q = v * TAU, fold = Math.pow(Math.abs(Math.sin(u * Math.PI * N)), .55);
+    const fat = .30 + .70 * Math.pow(Math.sin(Math.PI * clamp(u * .90 + .07, 0, 1)), .55), r = .092 * fat * (.90 + .10 * fold);
+    const c = CR + Math.cos(q) * r * .92;
+    return put(-.40 + Math.sin(q) * r + .035 * Math.cos(a * .5), 0, 0).map((x, k) => (k === 0 ? x : k === 1 ? Math.sin(a) * c - .40 * SHEAR : Math.cos(a) * c));
+  }, (u, v) => [1, 1, 1, Math.pow(Math.abs(Math.sin(u * Math.PI * N)), .5)], (p) => {
+    const y = p[1] + .40 * SHEAR, a = Math.atan2(y, p[2]);
+    return [p[0] + .40 - .035 * Math.cos(a * .5), y - Math.sin(a) * CR, p[2] - Math.cos(a) * CR];
+  });
   return g;
 }
 
 // ---------------------------------------------------------------- materials
+// `dent` leans a normal by the slope of the noise at one size: smooth at any
+// distance, where screen-space bumps break up into squares.
+const COMB_HEAD = `
+vec3 dent(vec3 n, vec2 q, float f, float k){
+  float h = tex(q*f).g, e = 2.2/(f*256.);
+  vec2 g = vec2(tex((q + vec2(e, 0.))*f).g - h, tex((q + vec2(0., e))*f).g - h)/e;
+  return normalize(n - vec3(0., g)*k*smoothstep(60., 8., length(cameraPosition - vW)*f));
+}
+float glow(float nv){ return pow(1. - nv, 2.); }
+vec3 waxTone(vec3 w){
+  float zone = tex(w.yz*.045).r, spot = tex(w.yz*.37 + .2).g;
+  float brood = w.x < 0. ? smoothstep(63., 58., w.y)*smoothstep(1., 7., w.z) : smoothstep(66., 60., w.y)*smoothstep(15., 10., abs(w.z));
+  vec3 c = mix(vec3(.80, .46, .095), vec3(.88, .62, .22), smoothstep(-2., -9., w.z)*.7);
+  return mix(c, vec3(.52, .25, .060), clamp(brood*.65 + smoothstep(.45, .8, zone)*.35 + (spot - .5)*.4, 0., 1.));
+}`;
+const WARP_VERT = 'w.xyz += combWarp(w.xyz, M);';
+const EYE = 'vec3 E = normalize(cameraPosition - vW); float nv = clamp(abs(dot(s.n, E)), 0., 1.); vec3 I = hiveIrr(vW);';
+
 function waxMaterial() {
   return lit({
-    vertHead: WARP_GLSL,
-    vert: `w.xyz += combWarp(w.xyz, M);`,
-    fragHead: `
-float hexEdge(vec2 q){
-  vec2 s = vec2(0.54, 0.9353);
-  vec2 a = mod(q, s) - s*0.5;
-  vec2 b = mod(q + s*0.5, s) - s*0.5;
-  vec2 g = (dot(a,a) < dot(b,b)) ? a : b;
-  return abs(g.x)*0.8660254 + abs(g.y)*0.5;
-}`,
+    vertHead: WARP_GLSL, vert: WARP_VERT, fragHead: COMB_HEAD,
     frag: `
 {
-  float dep = vC.a;
-  float zone = tex(vW.yz*0.045).r;
-  float brood = (vW.x < 0.0)
-      ? smooth(62.5, 58.0, vW.y)*smooth(2.0, 7.0, vW.z)
-      : smooth(66.0, 60.0, vW.y)*smooth(58.0, 64.0, vW.y)*smooth(15.0, 10.0, abs(vW.z));
-  float fresh = smooth(-2.0, -8.0, vW.z);
-  vec3 cFresh = vec3(.74,.52,.20);
-  vec3 cGold  = vec3(.55,.30,.075);
-  vec3 cOld   = vec3(.20,.095,.035);
-  vec3 tone = mix(cGold, cFresh, fresh*0.7);
-  tone = mix(tone, cOld, clamp(brood*0.85 + smooth(0.45,0.8,zone)*0.5 + vS.y*0.25, 0., 1.));
-  tone *= 0.9 + 0.2*vS.y;
-  float lip = 1.0 - vC.r;
-  vec3 alb = tone * mix(1.0, 0.45, dep);
-  alb = mix(alb, alb*1.18 + vec3(.03,.02,.0), lip*0.6);
-  float prop = smooth(0.62, 0.78, tex(vW.yz*0.9).g) * lip;
-  alb = mix(alb, alb*0.45, prop*0.7);
-  s.alb = alb;
-  s.rough = mix(0.42, 0.30, lip);
-  s.spec = 0.045;
-  s.trans = 0.55; s.transCol = vec3(1.,.68,.30);
-  s.ao = mix(1.0, 0.22, smooth(0.0, 1.0, dep));
-  s.coat = 0.0;
-  float h = (tex(vW.yz*1.7).g-.5)*.010 + (tex(vW.zy*6.3+.3).r-.5)*.0025;
-  s.n = bump(s.n, vW, h, 1.0);
-  s.emit = alb * vec3(1.,.55,.18) * hiveIrr(vW) * 0.10 * (1.0-dep);
-}`
+  float deep = vC.a, lip = vC.r;
+  vec3 c = waxTone(vW)*(.86 + .28*vS.y);
+  vec2 along = vec2(vUv.x*1.62, vW.x);
+  s.n = dent(s.n, along, 1.3, 0.0108);
+  s.n = dent(s.n, vW.yz + vW.xx*.7, 1.9, 0.0058);
+  float streak = tex(vec2(vUv.x*5., vW.x*.6 + vS.x)).r, stain = smoothstep(.55, .8, tex(vW.yz*.9).g);
+  c *= .78 + .44*streak;
+  c = mix(c, c*vec3(.62, .42, .30), stain*(.25 + .5*lip));
+  s.alb = c*mix(1., .55, deep);
+  s.rough = mix(.46, .30, lip); s.spec = .045; s.coat = .22*lip;
+  s.trans = .75*(1. - deep*.7); s.transCol = vec3(1.2, .72, .20);
+  s.ao = mix(1., .16, pow(deep, .7));
+  ${EYE}
+  s.emit = c*vec3(1.15, .60, .16)*I*(.26*(1. - deep)*(.35 + glow(nv)) + .05*lip);
+}`,
   });
 }
 
-const POLLEN_COL = `
-vec3 pollenCol(float t){
-  vec3 a = vec3(.62,.27,.03), b = vec3(.70,.45,.05), c = vec3(.42,.25,.07), d = vec3(.24,.24,.12), e = vec3(.33,.10,.03);
-  float s = t*4.0;
-  vec3 col = mix(a,b,smooth(0.,1.,s));
-  col = mix(col,c,smooth(1.,2.,s));
-  col = mix(col,d,smooth(2.,3.,s));
-  col = mix(col,e,smooth(3.,4.,s));
-  return col;
-}`;
-function contentMaterial(kind) {
-  const head = WARP_GLSL;
-  let vert = `w.xyz += combWarp(w.xyz, M);`;
-  let frag = ``;
-  if (kind === 'honey') {
-    vert += `w.x -= sign(-M[3].x) * vS.x * 0.10;`;
-    frag = `
-{
-  s.alb = vec3(.55,.22,.025);
-  s.rough = 0.08; s.coat = 1.0; s.spec = 0.06;
-  s.trans = 0.8; s.transCol = vec3(1.,.55,.15);
-  float rip = (tex(vW.yz*0.8).r-.5)*0.02;
-  s.n = bump(s.n, vW, rip, 0.6);
-  float bub = tex(vW.yz*7.0 + vW.x*3.0).b;
-  float ring = smooth(0.62,0.66,bub)*smooth(0.72,0.68,bub);
-  s.alb += vec3(.9,.7,.4)*ring*0.35;
-  s.emit = vec3(.85,.36,.05)*hiveIrr(vW)*(0.10+0.12*vS.w);
-  s.a = 1.0;
-}`;
-  } else if (kind === 'cappedHoney') {
-    frag = `
-{
-  vec3 alb = vec3(.72,.56,.30);
-  float wr = (tex(vW.yz*9.0).g-.5)*0.006 + (tex(vW.yz*2.2).r-.5)*0.010;
-  s.n = bump(s.n, vW, wr, 1.0);
-  float wet = smooth(0.55,0.75,tex(vW.yz*0.6).r);
-  alb = mix(alb, alb*0.7, wet*0.6);
-  s.alb = alb;
-  s.rough = mix(0.5, 0.25, wet);
-  s.coat = 0.15 + wet*0.3;
-  s.trans = 0.25; s.transCol = vec3(1.,.7,.35);
-  s.emit = alb*vec3(1.,.6,.25)*hiveIrr(vW)*0.06;
-}`;
-  } else if (kind === 'cappedBrood') {
-    frag = `
-{
-  vec3 alb = vec3(.34,.20,.085);
-  float fib = (tex(vW.yz*14.0).g-.5)*0.004 + (tex(vW.yz*3.0).r-.5)*0.006;
-  s.n = bump(s.n, vW, fib, 1.0);
-  alb *= 0.85 + 0.3*tex(vW.yz*5.0).r;
-  s.alb = alb;
-  s.rough = 0.85; s.spec = 0.03;
-  s.trans = 0.1; s.transCol = vec3(1.,.8,.5);
-}`;
-  } else if (kind === 'larva') {
-    vert += `w.xyz += n * 0.004 * sin(uTime*2.2 + vS.z*6.28);`;
-    frag = `
-{
-  vec3 alb = vec3(.80,.77,.66);
-  float crease = 0.5+0.5*sin(vUv.y*3.14159*24.0);
-  alb *= mix(0.82, 1.0, smooth(0.2,0.8,crease));
-  float gut = smooth(0.42,0.5,abs(vUv.x-0.5));
-  alb = mix(alb*vec3(1.0,.92,.6), alb, gut);
-  s.alb = alb;
-  s.rough = 0.28; s.coat = 0.6; s.spec = 0.05;
-  s.trans = 0.5; s.transCol = vec3(1.,.85,.6);
-  s.emit = alb*vec3(1.,.7,.4)*hiveIrr(vW)*0.05;
-}`;
-  } else if (kind === 'egg') {
-    frag = `
-{
-  s.alb = vec3(.85,.84,.78);
-  s.rough = 0.35; s.coat = 0.4;
-  s.trans = 0.3; s.transCol = vec3(1.,.95,.85);
-}`;
-  } else if (kind === 'pollen') {
-    frag = `
-{
-  vec3 alb = pollenCol(vS.y);
-  float gr = (tex(vW.yz*22.0).g-.5)*0.004;
-  s.n = bump(s.n, vW, gr, 1.0);
-  alb *= 0.85 + 0.3*tex(vW.yz*11.0).r;
-  s.alb = alb;
-  s.rough = 0.9; s.spec = 0.02;
-  s.trans = 0.08; s.transCol = vec3(1.,.8,.4);
-}`;
-  }
-  return lit({ vertHead: head, vert, fragHead: POLLEN_COL, frag, side: THREE.FrontSide });
-}
+const FRAGS = {
+  honey: `
+  vec2 hp = vW.yz*6.; s.n = normalize(s.n + .035*vec3(0., sin(hp.x*1.3 + hp.y*.7 + vS.x*9.) + .5*sin(hp.y*3.1 + vS.y*7.), sin(hp.y*1.1 - hp.x*.9 + vS.z*8.) + .5*sin(hp.x*2.7 + vS.w*9.)));
+  float edge = vC.a; ${EYE}
+  // the deeper one looks into it the darker the amber; thin at the rim it glows
+  float thick = mix(1., .25, pow(edge, 5.))*mix(.75, 1.15, vS.w);
+  vec3 through = exp(-vec3(.35, 1.25, 4.6)*thick*(.55 + .75*nv));
+  vec2 par = vW.yz - E.yz/max(abs(E.x), .25)*.10;
+  float cloud = tex(par*.8 + vS.xy).r, bub = tex(par*5.3 + vS.zw*3.).b;
+  s.alb = through*vec3(.62, .52, .45);
+  s.rough = .045; s.coat = 1.; s.spec = .05;
+  s.trans = .9; s.transCol = vec3(1.3, .75, .16);
+  s.emit = through*vec3(1.05, .84, .60)*I*(.16 + .30*cloud + .35*pow(edge, 4.));
+  s.emit += vec3(1., .72, .30)*I*.35*smoothstep(.80, .86, bub)*(1. - edge);`,
+  cappedHoney: `
+  vec3 c = mix(waxTone(vW)*1.12, vec3(.93, .78, .47), .55 + .3*(vS.y - .5));
+  float edge = vC.a, wet = smoothstep(.50, .78, tex(vW.yz*.55 + vS.xy*.15).r);
+  s.n = dent(s.n, vW.yz + vS.xy, .75, 0.018);
+  s.n = dent(s.n, vW.yz*vec2(1., 1.6) + vS.zw, 2.6, 0.005);
+  float fleck = tex(vW.yz*3.1 + vS.xy).r;
+  c *= .80 + .36*fleck;
+  c = mix(c, vec3(.70, .36, .060), wet*.62);                      // where the honey touches the cap
+  c = mix(c, c*vec3(.72, .52, .34), smoothstep(.80, 1., edge)*.55);
+  s.alb = c; s.rough = mix(.44, .26, wet); s.coat = .18 + .3*wet; s.spec = .045;
+  s.trans = .55; s.transCol = vec3(1.2, .76, .26);
+  ${EYE}
+  s.emit = c*vec3(1.1, .62, .20)*I*(.05 + .10*glow(nv));`,
+  cappedBrood: `
+  float edge = vC.a, felt = tex(vW.yz*4.3 + vS.xy).r, pore = tex(vW.yz*7.7 + vS.zw).g;
+  vec3 c = mix(vec3(.74, .45, .16), vec3(.84, .58, .26), vS.y);
+  s.n = dent(s.n, vW.yz + vS.xy, 1.4, 0.0108);
+  s.n = dent(s.n, vW.yz + vS.zw, 4.1, 0.0043);
+  c *= (.66 + .60*felt)*(1. - .45*smoothstep(.62, .80, pore));
+  c = mix(c, c*.58, smoothstep(.78, 1., edge));
+  s.alb = c; s.rough = .80; s.spec = .03; s.sheen = vec3(.20, .13, .05)*.5;
+  s.trans = .3; s.transCol = vec3(1.1, .7, .3);
+  s.emit = c*vec3(1.1, .62, .22)*hiveIrr(vW)*.07;`,
+  larva: `
+  float fold = vC.a; ${EYE}
+  float pore = tex(vUv*vec2(9., 2.) + vS.xy).g, gut = smoothstep(.55, .0, abs(vUv.y - .25)*2.6)*smoothstep(.1, .35, vUv.x)*smoothstep(.95, .7, vUv.x);
+  vec3 c = mix(vec3(.60, .54, .40), vec3(.88, .85, .73), smoothstep(.15, .75, fold));
+  c = mix(c, vec3(.80, .66, .36), gut*.38);
+  s.n = dent(s.n, vUv*vec2(1.6, .5) + vS.xy, 1.7, 0.0022);
+  s.alb = c*(.90 + .2*pore); s.rough = .17; s.coat = .85; s.spec = .045;
+  s.ao = mix(.45, .92, fold); s.trans = .7; s.transCol = vec3(1.2, .92, .60);
+  s.emit = c*vec3(1.1, .80, .45)*I*(.10 + .22*glow(nv));`,
+  jelly: `
+  ${EYE}
+  s.n = dent(s.n, vW.yz + vS.xy, .8, 0.0072);
+  s.alb = vec3(.74, .69, .53); s.rough = .08; s.coat = 1.; s.spec = .05; s.ao = .55;
+  s.trans = .6; s.transCol = vec3(1.1, .9, .6); s.emit = s.alb*vec3(1., .7, .35)*I*.06;`,
+  egg: 's.alb = vec3(.86, .84, .76); s.rough = .25; s.coat = .6; s.trans = .5; s.transCol = vec3(1.1, 1., .85); s.ao = .6;',
+  pollen: `
+  float grain = tex(vW.yz*6.1 + vS.xy).r, big = tex(vW.yz*1.3 + vS.zw).g, k = fract(vS.y*1.7 + step(.58, big)*.16);
+  vec3 c = mix(vec3(.90, .47, .035), vec3(.93, .66, .11), smoothstep(0., .4, k));
+  c = mix(c, vec3(.78, .30, .035), smoothstep(.45, .7, k)); c = mix(c, vec3(.60, .47, .16), smoothstep(.75, .95, k));
+  s.n = dent(s.n, vW.yz + vS.xy, 2.2, 0.0079);
+  s.n = dent(s.n, vW.yz + vS.zw, 6.3, 0.0036);
+  s.alb = c*(.55 + .75*grain)*mix(1., .65, smoothstep(.8, 1., vC.a)); s.rough = .82; s.spec = .03;
+  s.ao = .85; s.sheen = vec3(.25, .15, .03)*.6; s.trans = .3; s.transCol = vec3(1.2, .8, .25);
+  s.emit = c*vec3(1.1, .62, .22)*hiveIrr(vW)*.08*grain;`,
+};
+const MOVE = {
+  honey: 'w.x -= sign(-M[3].x)*vS.x*.13;',
+  cappedHoney: 'w.x += sign(-M[3].x)*(vS.x - .55)*.055*(1. - uv.y*uv.y)*(1. + .4*sin(uv.x*12.566 + vS.z*6.28)*uv.y);',
+  cappedBrood: 'w.x += sign(-M[3].x)*(vS.x - .5)*.022*(1. - uv.y*uv.y);',
+  larva: 'w.xyz += n*.0035*sin(uTime*2.4 + vS.z*6.28 - uv.x*9.);',
+  pollen: 'w.x -= sign(-M[3].x)*vS.x*.10;',
+};
+const contentMaterial = (kind) => lit({ vertHead: WARP_GLSL, vert: WARP_VERT + (MOVE[kind] ?? ''), fragHead: COMB_HEAD, frag: `{${FRAGS[kind]}\n}` });
 
 // ---------------------------------------------------------------- cells
 function kind(side, y, z, r) {
   // side -1 = comb L, +1 = comb R
   if (side < 0) {
-    if (z < -5 && y < 56) return r() < 0.34 ? 'cappedHoney' : 'honey';
+    if (z < -5 && y < 56) return r() < 0.30 ? 'cappedHoney' : 'honey';
     if (y < 62.3 && z > 5) {
       const t = r();
       if (t < 0.5) return 'larva';
@@ -414,40 +248,24 @@ export async function buildComb(ctx) {
   group.name = 'comb';
   const breathe = ctx.breathe || (async () => {});
 
-  // ---- geometries
-  const waxNear = waxGeo(24, [
-    [0, 0, 0], [.010, .004, 60], [.020, -.002, 34], [.027, -.014, 24], [.028, -.030, 20],
-    [.022, -.052, 20], [.013, -.09, 20], [.008, -.20, 22], [.006, -.55, 26], [.006, -.98, 30]
-  ], true);
-  const waxMid = waxGeo(12, [
-    [0, 0, 0], [.022, -.004, 24], [.024, -.04, 20], [.008, -.15, 20], [.006, -1.0, 24]
-  ], true);
-  const waxFar = waxGeo(6, [[0, 0, 0], [.026, 0, 0], [.02, -.5, 0]], true);
-
-  const honeyNear = discGeo(24, [0, 0.3, 0.6, 0.85, 1], rr => -0.10 + 0.055 * rr * rr, 0.1);
-  const honeyFar = discGeo(10, [0, 0.6, 1], rr => -0.10 + 0.055 * rr * rr, 0.1);
-  const capNear = discGeo(24, [0, 0.25, 0.5, 0.75, 1, 1], rr => -0.02 + 0.024 * rr * rr, 0.2,
-    (rr, phi) => (noise1(phi * 3 + rr * 9, 21) * 0.006 + Math.sin(rr * 40 + phi * 5) * 0.003));
-  const capFar = discGeo(10, [0, 0.5, 1], rr => -0.02 + 0.024 * rr * rr, 0.2);
-  const broodNear = discGeo(24, [0, 0.3, 0.6, 0.85, 1], rr => 0.05 * (1 - rr * rr), 0.4);
-  const broodFar = discGeo(10, [0, 0.6, 1], rr => 0.05 * (1 - rr * rr), 0.4);
-  const larvaNear = larvaGeo(60, 14);
-  const larvaFar = larvaGeo(24, 8);
-  const eggNear = eggGeo();
-  const eggFar = eggGeo();
-  const pollenNear = pollenGeo();
-  const pollenFar = pollenGeo();
+  // ---- geometries, near and far
+  const lumpA = lumps(77, 26, .055);
+  const cap = (rr, phi) => .012 - .030 * (1 - rr ** 3) + .004 * Math.sin(phi * 2 + rr * 5) * (1 - rr);
+  const SHAPES = {
+    honey: [filling(36, 9, (rr) => -.085 + .060 * rr ** 9, .16), filling(12, 3, (rr) => -.085 + .05 * rr ** 9, .16)],
+    cappedHoney: [filling(36, 8, cap, .02, A), filling(12, 3, cap, .02, A)],
+    cappedBrood: [filling(36, 8, (rr) => .012 + .062 * Math.pow(1 - rr * rr, .8), .05, A - .002), filling(12, 4, (rr) => .012 + .062 * (1 - rr * rr), .05, A - .002)],
+    larva: [larva(104, 16), larva(40, 8)],
+    jelly: [filling(24, 3, (rr) => -.50 + .03 * rr ** 6, .2), filling(12, 1, () => -.5, .2)],
+    egg: [new Geo().ellipsoid(-.72, -.02 - .72 * SHEAR, 0, .072, .018, .018, 12, 8), new Geo().ellipsoid(-.72, -.02 - .72 * SHEAR, 0, .072, .018, .018, 6, 4)],
+    pollen: [filling(42, 16, (rr, phi) => -.13 + lumpA(rr, phi) * (1 - rr ** 6), .12), filling(12, 4, (rr, phi) => -.13 + lumpA(rr, phi) * (1 - rr ** 6), .12)],
+  };
+  const waxNear = waxCell(36, 20), waxMid = waxCell(12, 10);
+  const waxFar = waxCell(6, 3, [[0, .010, 0], [.022, -.004, 0], [.012, -.10, 0], [.008, -1.0, 0]]);
 
   // ---- materials
   const waxMat = waxMaterial();
-  const mats = {
-    honey: contentMaterial('honey'),
-    cappedHoney: contentMaterial('cappedHoney'),
-    cappedBrood: contentMaterial('cappedBrood'),
-    larva: contentMaterial('larva'),
-    egg: contentMaterial('egg'),
-    pollen: contentMaterial('pollen')
-  };
+  const mats = Object.fromEntries(Object.keys(SHAPES).map((k) => [k, contentMaterial(k)]));
 
   // ---- enumerate cells
   const cells = [];
@@ -471,7 +289,7 @@ export async function buildComb(ctx) {
   await breathe();
 
   const N = cells.length;
-  const cap = N + 8;
+  const room = N + 8;
 
   // ---- allocate instanced meshes at full capacity
   function makeMesh(geo, mat, capacity) {
@@ -486,23 +304,18 @@ export async function buildComb(ctx) {
     return mesh;
   }
 
-  const waxNearM = makeMesh(waxNear.build(), waxMat, cap);
-  const waxMidM = makeMesh(waxMid.build(), waxMat, cap);
-  const waxFarM = makeMesh(waxFar.build(), waxMat, cap);
+  const waxNearM = makeMesh(waxNear.build(), waxMat, room);
+  const waxMidM = makeMesh(waxMid.build(), waxMat, room);
+  const waxFarM = makeMesh(waxFar.build(), waxMat, room);
   casts(waxNearM); casts(waxMidM);
   group.add(waxNearM, waxMidM, waxFarM);
 
   const content = {};
-  for (const k of ['honey', 'cappedHoney', 'cappedBrood', 'larva', 'egg', 'pollen']) {
-    const nearGeo = k === 'honey' ? honeyNear : k === 'cappedHoney' ? capNear : k === 'cappedBrood' ? broodNear :
-      k === 'larva' ? larvaNear : k === 'egg' ? eggNear : pollenNear;
-    const farGeo = k === 'honey' ? honeyFar : k === 'cappedHoney' ? capFar : k === 'cappedBrood' ? broodFar :
-      k === 'larva' ? larvaFar : k === 'egg' ? eggFar : pollenFar;
-    const nm = makeMesh(nearGeo.build(), mats[k], cap);
-    const fm = makeMesh(farGeo.build(), mats[k], cap);
-    if (k === 'larva' || k === 'cappedHoney' || k === 'cappedBrood') { casts(nm); }
-    group.add(nm, fm);
-    content[k] = { near: nm, far: fm };
+  for (const k in SHAPES) {
+    const near = makeMesh(SHAPES[k][0].build(), mats[k], room), far = makeMesh(SHAPES[k][1].build(), mats[k], room);
+    if (k === 'larva' || k === 'cappedHoney' || k === 'cappedBrood') casts(near);
+    group.add(near, far);
+    content[k] = { near, far };
   }
   await breathe();
 
@@ -608,7 +421,7 @@ float hexEdge(vec2 q){
     camPos.copy(from);
 
     let nN = 0, nM = 0, nF = 0;
-    const cnt = { honey: [0, 0], cappedHoney: [0, 0], cappedBrood: [0, 0], larva: [0, 0], egg: [0, 0], pollen: [0, 0] };
+    const cnt = { honey: [0, 0], cappedHoney: [0, 0], cappedBrood: [0, 0], larva: [0, 0], jelly: [0, 0], egg: [0, 0], pollen: [0, 0] };
     const waxN = waxNearM, waxM = waxMidM, waxF = waxFarM;
     const mN = waxN.instanceMatrix.array, mM = waxM.instanceMatrix.array, mF = waxF.instanceMatrix.array;
     const sN = waxN.geometry.attributes.aSeed.array, sM = waxM.geometry.attributes.aSeed.array, sF = waxF.geometry.attributes.aSeed.array;
@@ -650,21 +463,13 @@ float hexEdge(vec2 q){
         sF[nF * 4] = sd[i * 4]; sF[nF * 4 + 1] = sd[i * 4 + 1]; sF[nF * 4 + 2] = sd[i * 4 + 2]; sF[nF * 4 + 3] = sd[i * 4 + 3];
         nF++;
       }
-      const k = KINDS[ckind[i]];
-      if (k === 'empty') continue;
-      const near = d2 < 16, far = d2 < 1600;
-      if (!near && !far) continue;
-      const ci = cnt[k];
-      if (near) {
-        const arr = cM[k][0], sa = cM[k][2];
-        tmpM.toArray(arr, ci[0] * 16);
-        sa[ci[0] * 4] = sd[i * 4]; sa[ci[0] * 4 + 1] = sd[i * 4 + 1]; sa[ci[0] * 4 + 2] = sd[i * 4 + 2]; sa[ci[0] * 4 + 3] = sd[i * 4 + 3];
-        ci[0]++;
-      } else {
-        const arr = cM[k][1], sa = cM[k][3];
-        tmpM.toArray(arr, ci[1] * 16);
-        sa[ci[1] * 4] = sd[i * 4]; sa[ci[1] * 4 + 1] = sd[i * 4 + 1]; sa[ci[1] * 4 + 2] = sd[i * 4 + 2]; sa[ci[1] * 4 + 3] = sd[i * 4 + 3];
-        ci[1]++;
+      const kind = KINDS[ckind[i]];
+      if (kind === 'empty') continue;
+      const lod = d2 < 16 ? 0 : 1;
+      for (const k of kind === 'larva' ? ['larva', 'jelly'] : [kind]) {
+        const at = cnt[k][lod]++, sa = cM[k][2 + lod];
+        tmpM.toArray(cM[k][lod], at * 16);
+        for (let c = 0; c < 4; c++) sa[at * 4 + c] = sd[i * 4 + c];
       }
     }
     waxN.count = nN; waxM.count = nM; waxF.count = nF;

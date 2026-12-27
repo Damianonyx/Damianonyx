@@ -25,8 +25,8 @@ const PATCHES = 6;
 
 // patch frames: origin, right (u), up (v), outward normal (n), bounds, density
 const PATCH_DEF = [
-  { o: [-2.6, 41, -20.5], u: [0, 0, -1], v: [1, 0, 0], n: [1, 0, 0], w: 41, h: 46, dens: 1 / 3.2, wgt: 250, name: 'L' },
-  { o: [2.6, 41, 20.5], u: [0, 0, 1], v: [1, 0, 0], n: [-1, 0, 0], w: 41, h: 46, dens: 1 / 6.0, wgt: 230, name: 'R' },
+  { o: [-2.6, 41, -20.5], u: [0, 0, 1], v: [0, 1, 0], n: [1, 0, 0], w: 41, h: 46, dens: 1 / 3.2, wgt: 250, name: 'L' },
+  { o: [2.6, 41, -20.5], u: [0, 0, 1], v: [0, 1, 0], n: [-1, 0, 0], w: 41, h: 46, dens: 1 / 6.0, wgt: 230, name: 'R' },
   { o: [-13, 40, -24.5], u: [1, 0, 0], v: [0, 0, 1], n: [0, 1, 0], w: 26, h: 34.5, dens: 1 / 6.0, wgt: 55, name: 'F' },
   { o: [-13, 44, -25], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1], w: 26, h: 16, dens: 1 / 6.0, wgt: 26, name: 'W' },
   { o: [-12.5, 40, -39.5], u: [1, 0, 0], v: [0, 0, 1], n: [0, 1, 0], w: 25, h: 12, dens: 1 / 6.0, wgt: 26, name: 'B' },
@@ -75,8 +75,11 @@ function pickPatch(r) {
 function homeUV(p, r) {
   let u, v;
   if (p === 0) {
-    // 60% of comb L bees live near the camera path (z -20..-12, y 41..50)
-    if (r() < 0.6) { u = r.range(8.5, 20.5); v = r.range(0.4, 9.5); }
+    // most of comb L's bees live along the opening crawl (z 14..-2, y 56..70) and
+    // round the place where we stop at the end (z -20..-10, y 41..50)
+    const q = r();
+    if (q < 0.48) { u = r.range(16, 38); v = r.range(13, 29); }
+    else if (q < 0.72) { u = r.range(0.6, 12.5); v = r.range(0.6, 11); }
     else { u = r.range(0.3, 40.7); v = r.range(0.3, 45.7); }
   } else if (p === 1) {
     if (r() < 0.35) { u = r.range(17, 24); v = r.range(12, 20); } // near the dancer
@@ -109,7 +112,7 @@ function initAgents() {
   // camera stop (-2.16,43.6,-16.2) -> patch0 u = 16.2, v = 2.6
   for (let i = 0; i < N; i++) {
     if (A.patch[i] !== 0) continue;
-    const du = A.u[i] - 16.2, dv = A.v[i] - 2.6;
+    const du = A.u[i] - 4.3, dv = A.v[i] - 2.6;
     if (du * du + dv * dv < 3.2 * 3.2) { // move her away
       A.u[i] = clamp(A.u[i] + (du >= 0 ? 4.5 : -4.5), 0.5, 40.5);
       A.v[i] = clamp(A.v[i] + (dv >= 0 ? 3.5 : -3.5), 0.5, 45.5);
@@ -259,8 +262,11 @@ function step(t, dt) {
       }
     }
 
+    // turn away from the edges of the patch in good time
+    const edge = (d) => (d < 1.6 ? (1.6 - d) / 1.6 * 2.2 : 0);
+    const eu = edge(u) - edge(P.w - u), ev = edge(v) - edge(P.h - v);
     // steer: turn toward (desired + separation), rate <= 220 deg/s
-    let tdu = du + sx * 1.6, tdv = dv + sy * 1.6;
+    let tdu = du + sx * 1.6 + eu, tdv = dv + sy * 1.6 + ev;
     if (st === WALK || st === WAG) {
       if (tdu * tdu + tdv * tdv > 1e-5) {
         const want = Math.atan2(tdv, tdu);
@@ -283,10 +289,7 @@ function step(t, dt) {
     }
     // bounds: soft turn back inside
     const m = 0.35;
-    if (u < m) { u = m; hdg = Math.PI - hdg + noise1(t + i, 3) * 0.5; }
-    if (u > P.w - m) { u = P.w - m; hdg = Math.PI - hdg + noise1(t + i, 3) * 0.5; }
-    if (v < m) { v = m; hdg = -hdg + noise1(t + i, 4) * 0.5; }
-    if (v > P.h - m) { v = P.h - m; hdg = -hdg + noise1(t + i, 4) * 0.5; }
+    u = clamp(u, m, P.w - m); v = clamp(v, m * (p === 2 || p === 4 ? 0 : 1), p === 4 ? P.h : P.h - m);
 
     // tunnel: board (p4) bees may walk into the slot and onto the floor (p2)
     // handled by allowing p4 v>12 to switch to p2 when inside the tunnel x
@@ -514,7 +517,7 @@ export async function buildColony(ctx) {
 
   const _pos = new THREE.Vector3(), _quat = new THREE.Quaternion();
   const _cp = new THREE.Vector3();
-  const _view = { pos: new THREE.Vector3() };
+  const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sph = new THREE.Sphere(new THREE.Vector3(), 1.6);
 
   function update(t, camera, view) {
     // group visibility: colony visible t<8.8 or t>34
@@ -527,20 +530,21 @@ export async function buildColony(ctx) {
     if (!sm) { bees.setCount(0); bees.commit(); nearBees.setCount(0); nearBees.commit(); return; }
     const { w, s0, s1, a } = sm;
     const tr = TR[w]; const n = N; const o0 = s0 * n, o1 = s1 * n;
-    _cp.copy(view.pos);
+    _cp.copy(camera.position);
 
+    camera.updateMatrixWorld();
+    _fr.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     let nearCount = 0;
     let farCount = 0;
     // gather near candidates with distance
     const nearList = [];
     for (let i = 0; i < n; i++) {
-      const p = tr.patch[o0 + i];
-      const u = lerp(tr.u[o0 + i], tr.u[o1 + i], a);
-      const v = lerp(tr.v[o0 + i], tr.v[o1 + i], a);
+      const p = tr.patch[o0 + i], b = tr.patch[o1 + i] === p ? a : 0;
+      const u = lerp(tr.u[o0 + i], tr.u[o1 + i], b);
+      const v = lerp(tr.v[o0 + i], tr.v[o1 + i], b);
       const P = PATCH_DEF[p];
       patchPoint(P, u, v, _pos);
       const d = _pos.distanceTo(_cp);
-      if (d > 32 && (p === 0 || p === 1)) continue; // skip far comb bees
       if (d < 6) { nearList.push([d, i, p, u, v]); }
     }
     nearList.sort((x, y) => x[0] - y[0]);
@@ -570,13 +574,14 @@ export async function buildColony(ctx) {
     // far bees
     for (let i = 0; i < n; i++) {
       if (nearSet.has(i)) continue;
-      const p = tr.patch[o0 + i];
-      const u = lerp(tr.u[o0 + i], tr.u[o1 + i], a);
-      const v = lerp(tr.v[o0 + i], tr.v[o1 + i], a);
+      const p = tr.patch[o0 + i], b = tr.patch[o1 + i] === p ? a : 0;
+      const u = lerp(tr.u[o0 + i], tr.u[o1 + i], b);
+      const v = lerp(tr.v[o0 + i], tr.v[o1 + i], b);
       const P = PATCH_DEF[p];
       patchPoint(P, u, v, _pos);
       const d = _pos.distanceTo(_cp);
-      if (d > 60) continue;
+      _sph.center.copy(_pos);
+      if (d > 160 || !_fr.intersectsSphere(_sph)) continue;
       const hdg = lerp(tr.hdg[o0 + i], tr.hdg[o1 + i], a);
       patchFrame(p, u, v, hdg, _pos, _quat);
       const spd = lerp(tr.spd[o0 + i], tr.spd[o1 + i], a);

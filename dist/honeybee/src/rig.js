@@ -121,6 +121,7 @@ class RigGeo extends Geo {
     this.pBone = [];
   }
   vert(p, n, uv, c, bone, ...rest) {
+    if (typeof uv === 'number') return super.vert(p, n, uv, c, bone, ...rest);
     if (Array.isArray(bone) && bone.length === 4) {
       this.pBone.push(bone[0], bone[1], bone[2], bone[3]);
       return super.vert(p, n, uv, c);
@@ -225,8 +226,8 @@ function buildAntenna(side) {
   // side = -1 left, +1 right. Rest pose in rig space.
   const s = side;
   const base = [s * 0.050, -0.150, -0.120];
-  const elbow = [s * 0.112, -0.062, -0.235];
-  const tip = [s * 0.215, 0.045, -0.500];
+  const elbow = [s * 0.118, -0.066, -0.235];
+  const tip = [s * 0.225, 0.050, -0.500];
   const g = new RigGeo();
   const part = side < 0 ? 0 : 1;
 
@@ -239,7 +240,7 @@ function buildAntenna(side) {
                 lerp(base[1], elbow[1], e) + 0.010 * Math.sin(u * Math.PI),
                 lerp(base[2], elbow[2], e)]);
   }
-  tubeAlong(g, scape, 0.0072, 0.0082, { radial: 8, bone: 0, piv: base, part, c0: CHIT_D, c1: AMBER, ring: 0, seedBase: 100 + part });
+  tubeAlong(g, scape, 0.0052, 0.0058, { radial: 8, bone: 0, piv: base, part, c0: CHIT_D, c1: AMBER, ring: 0, seedBase: 100 + part });
 
   // --- pedicel: short amber knuckle just past the elbow
   const ped = [];
@@ -250,7 +251,7 @@ function buildAntenna(side) {
     const u = i / 3;
     ped.push([elbow[0] + dn[0] * 0.022 * u, elbow[1] + dn[1] * 0.022 * u, elbow[2] + dn[2] * 0.022 * u]);
   }
-  tubeAlong(g, ped, 0.0086, 0.0080, { radial: 8, bone: 1, piv: elbow, part, c0: AMBER, c1: CHIT, seedBase: 200 + part });
+  tubeAlong(g, ped, 0.0062, 0.0058, { radial: 8, bone: 1, piv: elbow, part, c0: AMBER, c1: CHIT, seedBase: 200 + part });
 
   // --- flagellum: 10 segments, each a slightly swollen cylinder with a groove,
   //     curving outward, forward, then slightly down at the tip.
@@ -270,7 +271,7 @@ function buildAntenna(side) {
   // bone index along the flagellum: 1 (elbow joint) for all, but we encode a
   // trailing bend by giving later rings a larger effective pivot shift via a
   // second bone index: use bone 1 for all, the elbow rotation carries them.
-  tubeAlong(g, flag, 0.0076, 0.0050, { radial: 8, bone: 1, piv: elbow, part, c0: CHIT, c1: [0.075, 0.034, 0.014], ring: FSEG, seedBase: 300 + part, bristle: 0.55, bristleLen: 0.0075 });
+  tubeAlong(g, flag, 0.0056, 0.0040, { radial: 8, bone: 1, piv: elbow, part, c0: CHIT, c1: [0.075, 0.034, 0.014], ring: FSEG, seedBase: 300 + part, bristle: 0.55, bristleLen: 0.0075 });
 
   // pore-plate speckles: tiny pale discs scattered on the flagellum
   for (let k = 0; k < 90; k++) {
@@ -279,7 +280,7 @@ function buildAntenna(side) {
     const idx = Math.min(NP - 1, Math.floor(u * (NP - 1)));
     const p = flag[idx];
     const th = h[1] * Math.PI * 2;
-    const r = lerp(0.0076, 0.0050, u);
+    const r = lerp(0.0056, 0.0040, u);
     const nx = Math.cos(th), ny = Math.sin(th) * 0.7 + 0.3, nz = Math.sin(th) * 0.7 - 0.3;
     const nl = Math.hypot(nx, ny, nz);
     const px = p[0] + (nx / nl) * r, py = p[1] + (ny / nl) * r, pz = p[2] + (nz / nl) * r;
@@ -297,14 +298,14 @@ function buildAntenna(side) {
 
   // --- joint membranes: a small amber sphere at base and elbow
   const jt = new Geo();
-  jt.ellipsoid(0, 0, 0, 0.0088, 0.0088, 0.0088, 10, 7, AMBER);
+  jt.ellipsoid(0, 0, 0, 0.0064, 0.0064, 0.0064, 10, 7, [...AMBER, 1]);
   const jm = new THREE.Matrix4().makeTranslation(base[0], base[1], base[2]);
   g.add(jt, jm, null);
   // ellipsoid() does not set pArt; pad it
   const added = jt.p.length / 3;
   for (let i = 0; i < added; i++) { g.pArt.push(part); g.pBone.push(base[0], base[1], base[2], 0); }
   const jt2 = new Geo();
-  jt2.ellipsoid(0, 0, 0, 0.0092, 0.0092, 0.0092, 10, 7, AMBER);
+  jt2.ellipsoid(0, 0, 0, 0.0066, 0.0066, 0.0066, 10, 7, [...AMBER, 1]);
   g.add(jt2, new THREE.Matrix4().makeTranslation(elbow[0], elbow[1], elbow[2]), null);
   const added2 = jt2.p.length / 3;
   for (let i = 0; i < added2; i++) { g.pArt.push(part); g.pBone.push(elbow[0], elbow[1], elbow[2], 1); }
