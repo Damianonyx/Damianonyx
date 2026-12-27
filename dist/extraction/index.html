@@ -12,7 +12,7 @@
     var p = location.pathname;
     if (p === '/extraction' || p.slice(-11) === '/extraction') {
       var b = document.createElement('base');
-      b.href = location.href.slice(0, location.href.lastIndexOf('/') + 1);
+      b.href = p + '/';
       document.head.appendChild(b);
     }
   } catch (e) {}
