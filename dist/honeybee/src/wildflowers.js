@@ -138,9 +138,18 @@ function addPetal(g, base, F, len, wid, kind, colBase, colEdge, opts) {
       g.vert([px, py, pz], [F.z.x, F.z.y, F.z.z], t, j / nv, c);
     }
   }
+  // normals follow the cupped, ruffled sheet
+  const P = (i, j, k) => g.p[(r0 + i * (nv + 1) + j) * 3 + k];
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+    const i0 = Math.max(i - 1, 0), i1 = Math.min(i + 1, nu), j0 = Math.max(j - 1, 0), j1 = Math.min(j + 1, nv), q = [0, 1, 2];
+    const [ax, ay, az] = q.map((k) => P(i1, j, k) - P(i0, j, k)), [bx, by, bz] = q.map((k) => P(Math.max(i, 1), j1, k) - P(Math.max(i, 1), j0, k));
+    let nx = by * az - bz * ay, ny = bz * ax - bx * az, nz = bx * ay - by * ax;
+    const l = (nx * F.z.x + ny * F.z.y + nz * F.z.z < 0 ? -1 : 1) * Math.hypot(nx, ny, nz), o = (r0 + i * (nv + 1) + j) * 3;
+    if (Math.abs(l) > 1e-9) { g.n[o] = nx / l; g.n[o + 1] = ny / l; g.n[o + 2] = nz / l; }
+  }
   for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
     const a = r0 + i * (nv + 1) + j, b = a + 1, d = a + nv + 1, e = d + 1;
-    g.tri(a, d, b); g.tri(b, d, e);
+    g.tri(a, b, d); g.tri(b, e, d);
   }
 }
 
@@ -167,7 +176,7 @@ function addLeaf(g, base, dir, len, wid, colA, colB, kind) {
   }
   for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
     const a = r0 + i * (nv + 1) + j, b = a + 1, d = a + nv + 1, e = d + 1;
-    g.tri(a, d, b); g.tri(b, d, e);
+    g.tri(a, b, d); g.tri(b, e, d);
   }
 }
 
@@ -186,7 +195,7 @@ function addStem(g, pts, r0, r1, col, sides) {
     N.crossVectors(T, up);
     if (N.lengthSq() < 1e-6) N.set(1, 0, 0); else N.normalize();
     B.crossVectors(T, N).normalize();
-    const r = lerp(r0, r1, t);
+    const r = lerp(r0, r1, t) * 1.45;
     for (let j = 0; j < sides; j++) {
       const a = j / sides * TAU;
       const nx = N.x * Math.cos(a) + B.x * Math.sin(a);
@@ -198,7 +207,7 @@ function addStem(g, pts, r0, r1, col, sides) {
   for (let i = 0; i < n - 1; i++) for (let j = 0; j < sides; j++) {
     const a = r0i + i * sides + j, b = r0i + i * sides + (j + 1) % sides;
     const d = a + sides, e = b + sides;
-    g.tri(a, d, b); g.tri(b, d, e);
+    g.tri(a, b, d); g.tri(b, e, d);
   }
 }
 
@@ -263,11 +272,11 @@ function buildPoppy(gN, gF, r) {
     const out = V3(Math.cos(a) * 0.55, 0.85, Math.sin(a) * 0.55).normalize();
     const FF = frame(out, F.z);
     const base = V3(top.x + Math.cos(a) * 0.25, top.y, top.z + Math.sin(a) * 0.25);
-    addPetal(gN, base, FF, petalLen, petalWid, 'poppy', COL.poppyBase, COL.poppyPetal, { notch: 0.04, veins: 1, spots: 0.3, nu: 6, nv: 4 });
+    addPetal(gN, base, FF, petalLen, petalWid, 'poppy', COL.poppyBase, COL.poppyPetal, { notch: 0.04, veins: 1, spots: 0.3, nu: 11, nv: 8 });
     // edge highlight
-    addPetal(gN, base, FF, petalLen * 0.98, petalWid * 0.96, 'poppy', COL.poppyPetal, COL.poppyEdge, { notch: 0.04, veins: 0, nu: 5, nv: 3 });
+    addPetal(gN, base, FF, petalLen * 0.98, petalWid * 0.96, 'poppy', COL.poppyPetal, COL.poppyEdge, { notch: 0.04, veins: 0, nu: 9, nv: 6 });
     if (gF) {
-      addPetal(gF, base, FF, petalLen, petalWid, 'poppy', COL.poppyBase, COL.poppyPetal, { notch: 0.04, veins: 0, nu: 2, nv: 1 });
+      addPetal(gF, base, FF, petalLen, petalWid, 'poppy', COL.poppyBase, COL.poppyPetal, { notch: 0.04, veins: 0, nu: 4, nv: 3 });
     }
   }
   // stamen ring: dark violet torus of tiny anthers
@@ -454,7 +463,7 @@ function buildCosmos(gN, gF, r) {
     const out = V3(Math.cos(a), 0.2, Math.sin(a)).normalize();
     const F = frame(out, V3(0, 1, 0));
     const base = V3(top.x + Math.cos(a) * 0.4, top.y + 0.2, top.z + Math.sin(a) * 0.4);
-    addPetal(gN, base, F, r.range(2.8, 3.6), r.range(1.8, 2.4), 'cosmos', [pink[0] * 0.6, pink[1] * 0.6, pink[2] * 0.6], pink, { veins: 1, nu: 5, nv: 3 });
+    addPetal(gN, base, F, r.range(2.8, 3.6), r.range(1.8, 2.4), 'cosmos', [pink[0] * 0.6, pink[1] * 0.6, pink[2] * 0.6], pink, { veins: 1, nu: 6, nv: 6 });
     if (gF) addPetal(gF, base, F, 3.2, 2.0, 'cosmos', pink, pink, { veins: 0, nu: 1, nv: 1 });
   }
   return h;
@@ -572,11 +581,11 @@ function flowerMaterial() {
       // wind sway by height, heads nod more
       vec3 wp = w.xyz;
       float hgt = clamp(wp.y / 90.0, 0.0, 1.0);
-      vec3 sw = sway(vec3(wp.x, groundYApprox(wp.xz), wp.z), hgt * hgt * 2.2);
+      vec3 sw = sway(M[3].xyz, hgt * hgt * 2.2);
       w.xyz += sw;
       // petals (vC.a>0.5) nod with the wind
       float petal = step(0.5, vC.a);
-      w.xyz += vec3(sin(uTime*1.7 + wp.x*0.3 + wp.z*0.2), 0.0, cos(uTime*1.3 + wp.z*0.25)) * petal * hgt * 0.35;
+      w.xyz += vec3(sin(uTime*1.7 + M[3].x*0.3 + M[3].z*0.2), 0.0, cos(uTime*1.3 + M[3].z*0.25)) * petal * hgt * 0.35;
     `,
     vertHead: `
       float groundYApprox(vec2 xz){

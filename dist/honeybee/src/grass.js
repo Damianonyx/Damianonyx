@@ -12,21 +12,22 @@ import { pathNear, pose } from './camera.js';
 
 // --- blade geometry ---------------------------------------------------------
 
-// Near blade: 9 segments, V-fold cross-section (3 vertices across), tapering,
+// Near blade: 15 segments, V-fold cross-section (3 vertices across), tapering,
 // curved over by its own weight, sometimes kinked or with a brown tip.
 function bladeGeometry(seed, segs, wide) {
   const r = rng(seed);
   const g = new Geo();
   const W = r.range(0.010, 0.017);   // width against a height of 1
   const bend = r.range(0.12, 0.75);  // how far the tip leans over
-  const kink = r() < 0.13 ? r.range(0.4, 1.0) : 0, kinkAt = r.range(0.5, 0.8);
+  const kink = r() < 0.13 ? r.range(0.3, 0.75) : 0, kinkAt = r.range(0.45, 0.7);
   const twist = r.range(-0.9, 0.9), dry = r() < 0.3 ? r.range(0.4, 1) : r() * 0.25, fold = wide ? 0.45 : 0;
+  const own = r();  // each blade meets the wind as one: no sampling along its length
   // walk up the midrib: the lean grows with height, a kink breaks it over
   let y = 0, z = 0, lean = r.range(0, 0.12);
   const rows = [];
   for (let j = 0; j <= segs; j++) {
     const t = j / segs, ds = 1 / segs;
-    const a = lean + bend * t * t * 1.6 + kink * smooth(kinkAt - 0.17, kinkAt + 0.17, t);
+    const a = lean + bend * t * t * 1.6 + kink * smooth(kinkAt - 0.25, kinkAt + 0.25, t);
     if (j) (y += Math.cos(a) * ds), (z += Math.sin(a) * ds);
     // narrow sheath, widest at a third, long taper to a fine point
     const w = W * (0.55 + 0.45 * smooth(0, 0.3, t)) * Math.pow(Math.max(0, 1 - Math.pow(t, 2.6)), 0.8) + 0.0004;
@@ -38,7 +39,7 @@ function bladeGeometry(seed, segs, wide) {
       const d = wide && u === 0 ? -W * 0.3 * (1 - t) : 0;
       const p = [X[0] * u * w * 0.5 + N[0] * d, y + X[1] * u * w * 0.5 + N[1] * d, z + X[2] * u * w * 0.5 + N[2] * d];
       const n = [N[0] - X[0] * u * fold, N[1] - X[1] * u * fold, N[2] - X[2] * u * fold];
-      row.push(g.vert(p, n, u * 0.5 + 0.5, t, [dry, r(), 1, 1]));
+      row.push(g.vert(p, n, u * 0.5 + 0.5, t, [dry, own, 1, 1]));
     }
     rows.push(row);
   }
@@ -261,12 +262,12 @@ function plant() {
 
   // --- geometries -----------------------------------------------------------
 
-  // 5 clump shapes, near (9 segs, 3 across) and far (3 segs, 1 across).
+  // 5 clump shapes, near (15 segs, 3 across) and far (7 segs, 1 across).
   const nearClumpGeos = [];
   const farClumpGeos = [];
   for (let i = 0; i < 5; i++) {
-    nearClumpGeos.push(clumpGeometry(1000 + i * 37, 5, 9, true).build());
-    farClumpGeos.push(clumpGeometry(2000 + i * 37, 5, 3, false).build());
+    nearClumpGeos.push(clumpGeometry(1000 + i * 37, 5, 15, true).build());
+    farClumpGeos.push(clumpGeometry(2000 + i * 37, 5, 7, false).build());
   }
 
   // Split instances into 5 shape buckets.
@@ -287,7 +288,7 @@ function plant() {
     vert: `
       float hgt = uv.y; // 0..1 along the blade
       float sw = hgt * hgt;
-      vec3 off = sway(M[3].xyz + vec3(position.x, 0., position.z)*20., sw * length(M[1].xyz) * .22);
+      vec3 off = sway(M[3].xyz + vec3(vC.g - .5, 0., fract(vC.g*7.) - .5)*20., sw * length(M[1].xyz) * .22);
       // bee push: within 9 cm of the camera, push aside
       vec2 dxz = w.xz - uCam.xz;
       float dd = length(dxz);

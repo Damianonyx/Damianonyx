@@ -167,6 +167,9 @@ uniform vec2 uFullRes;
 uniform vec2 uQRes;
 uniform mat4 uBack;
 uniform float uBlur;
+uniform float uExposure;
+// one glinting pixel must not blow up into a glowing disc when it is blurred
+vec3 tame(vec3 c) { float m = max(max(c.r, c.g), c.b) * uExposure; return max(c, vec3(0.0)) * (m > 24.0 ? 24.0 / m : 1.0); }
 in vec2 vUv;
 out vec4 outColor;
 
@@ -200,6 +203,7 @@ void main() {
   vec4 c0 = texture(tScene, uv);
   vec3 col = c0.rgb;
   if (!(col.r < 1e4)) col = vec3(0.0);
+  col = tame(col);
   float d = texture(tDepth, uv).x;
   float z = (d >= 1.0) ? 1e5 : linZ(d, uNearFar);
   vec4 clip = vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -220,7 +224,7 @@ void main() {
       vec4 tap = texture(tScene, suv);
       if (tap.a < 0.5) continue; // ignore riding pixels
       float w = 1.0 - 0.5 * t;
-      sum += tap.rgb * w;
+      sum += tame(tap.rgb) * w;
       wsum += w;
     }
     col = sum / wsum;

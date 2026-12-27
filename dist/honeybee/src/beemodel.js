@@ -154,8 +154,8 @@ const BODY = /* glsl */`
     vec2 f = vec2(p.y, p.z)*95.; f.x += .5*mod(floor(f.y), 2.);
     vec2 c = fract(f) - .5;
     float near = smoothstep(4., 1.2, dist);
-    s.alb = mix(vec3(.020, .012, .008), vec3(.050, .026, .014), g1);
-    s.n = normalize(s.n + near*.22*vec3(0., c.x, c.y));
+    s.alb = mix(vec3(.030, .016, .010), vec3(.075, .036, .018), g1);
+    s.n = normalize(s.n + near*.09*vec3(0., c.x, c.y));
     s.rough = .30; s.coat = .55; s.spec = .05;
   } else if (id < 4.5) { s.alb = vec3(.02, .012, .008); s.rough = .08; s.coat = 1.; }
   else if (id < 5.5) { s.alb = vec3(.085, .040, .018); s.rough = .3; s.coat = .4; }
@@ -304,7 +304,7 @@ function buildBody(D, detail) {
       const a = u * TAU, t = v * Math.PI, y = Math.cos(t);
       return [s * (0.128 - 0.012 * y * y + 0.056 * Math.sin(t) * Math.cos(a)), 0.305 + 0.142 * y, -0.452 - 0.010 * y + 0.080 * Math.sin(t) * Math.sin(a)];
     }, [EYE, 0, s, 0]);
-    if (big) limb(g, [[s * 0.045, 0.165, -0.53], [s * 0.050, 0.135, -0.555], [s * 0.028, 0.108, -0.575], [s * 0.004, 0.098, -0.580]], [0.018, 0.019, 0.014, 0.003], D.leg, (t) => [MAND, 0, s, t]);
+    if (big) limb(g, [[0.045, 0.165, -0.53], [0.050, 0.150, -0.543], [0.0495, 0.136, -0.555], [0.043, 0.122, -0.566], [0.031, 0.111, -0.574], [0.017, 0.103, -0.578], [0.003, 0.098, -0.580]].map(([x, y, z]) => [s * x, y, z]), [0.017, 0.0195, 0.0195, 0.018, 0.0145, 0.009, 0.003], D.leg + 3, (t) => [MAND, 0, s, t]);
     // antennae: a long scape, then ten beads bending forward and down
     const a0 = [s * ANT0[0], ANT0[1], ANT0[2]], a1 = [s * ANT1[0], ANT1[1], ANT1[2]], n = big ? 20 : 4, pts = [], rad = [];
     limb(g, [a0, mix3(a0, a1, 0.12), mix3(a0, a1, 0.9), a1], [0.013, 0.0095, 0.0105, 0.012], D.leg, (t) => [ANT, 0, s, t]);
@@ -437,10 +437,12 @@ function kit(detail, rides) {
   const key = detail + rides;
   if (cache[key]) return cache[key];
   const D = DET[detail], head = { vertHead: VERT_HEAD, vert: VERT, rides };
+  // up close, light thrown back by the glowing wax fills her shaded face
+  const bounce = detail === 'hero' ? 's.emit += s.alb*vec3(1., .66, .34)*hiveIrr(vW)*insideAt(vW)*(.14 + .36*max(dot(s.n, V), 0.));' : '';
   return (cache[key] = {
     body: buildBody(D, detail), hair: D.hairs ? buildHair(D, detail) : null, wing: buildWings(D, detail),
-    bodyMat: lit({ ...head, fragHead: FRAG_HEAD, frag: BODY }),
-    hairMat: lit({ ...head, fragHead: FRAG_HEAD, frag: HAIR, side: THREE.DoubleSide }),
+    bodyMat: lit({ ...head, fragHead: FRAG_HEAD, frag: BODY + bounce }),
+    hairMat: lit({ ...head, fragHead: FRAG_HEAD, frag: HAIR + bounce, side: THREE.DoubleSide }),
     wingMat: lit({ ...head, fragHead: WING_HEAD, frag: WINGF, side: THREE.DoubleSide, blend: true, defines: detail === 'far' ? { PLAIN: 1 } : {} }),
   });
 }

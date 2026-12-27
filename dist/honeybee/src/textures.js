@@ -21,13 +21,10 @@ function gnoise(x, y, P, s) {
   const fx = x - xi, fy = y - yi;
   const x0 = ((xi % P) + P) % P, y0 = ((yi % P) + P) % P;
   const x1 = (x0 + 1) % P, y1 = (y0 + 1) % P;
-  const a = h2(x0, y0, s), b = h2(x1, y0, s), c = h2(x0, y1, s), d = h2(x1, y1, s);
-  const e = h2(x0, y0, s + 101), f = h2(x1, y0, s + 101), g = h2(x0, y1, s + 101), hh = h2(x1, y1, s + 101);
   const u = fade(fx), v = fade(fy);
-  const n00 = (e * 2 - 1) * fx + (g * 2 - 1) * fy;
-  const n10 = (f * 2 - 1) * (fx - 1) + (g * 2 - 1) * fy;
-  const n01 = (e * 2 - 1) * fx + (hh * 2 - 1) * (fy - 1);
-  const n11 = (f * 2 - 1) * (fx - 1) + (hh * 2 - 1) * (fy - 1);
+  // every lattice point keeps one gradient, shared by the four cells round it
+  const at = (X, Y, dx, dy) => (h2(X, Y, s) * 2 - 1) * dx + (h2(X, Y, s + 101) * 2 - 1) * dy;
+  const n00 = at(x0, y0, fx, fy), n10 = at(x1, y0, fx - 1, fy), n01 = at(x0, y1, fx, fy - 1), n11 = at(x1, y1, fx - 1, fy - 1);
   const nx0 = n00 + (n10 - n00) * u, nx1 = n01 + (n11 - n01) * u;
   return nx0 + (nx1 - nx0) * v;
 }

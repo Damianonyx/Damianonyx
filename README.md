@@ -92,6 +92,7 @@ npm run check
 | `dist/m4/` | “The engineering behind a BMW M4”, an interactive Three.js exploded view served at `/m4`; see `scripts/m4/README.md` |
 | `dist/aeroplane/` | “How an aeroplane stays in the air”, an interactive Three.js flight simulation served at `/aeroplane`; see `scripts/aeroplane/README.md` |
 | `dist/midnight/` | “Midnight rain”, a 45-second Three.js film served at `/midnight`; see `scripts/midnight/README.md` |
+| `dist/honeybee/` | “Honeybee”, a 45-second first-person Three.js film served at `/honeybee`; see `scripts/honeybee/README.md` |
 | `dist/extraction/` | “Last Extraction”, a third-person Three.js zombie survival game served at `/extraction`; see `scripts/extraction/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |

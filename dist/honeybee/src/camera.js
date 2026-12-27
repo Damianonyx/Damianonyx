@@ -150,10 +150,10 @@ const ORI_KEYS = [
   O(24.9, tilt(sf.up, sf.n, -34), sf.n),
   O(25.5, turned(tilt(sf.up, sf.n, -4), sf.n, 10), sf.n),
   // take-off, turn left, out over the stream
-  O(26.15, norm(add(mul(sf.up, 0.8), mul(sf.n, 0.5))), norm(add(mul(sf.n, 0.6), [0, 0.8, 0]))),
-  O(26.6, F(-0.05, -0.05, -1), UP),
-  O(27.1, F(-0.8, -0.25, -0.62), UP),
-  O(27.3, UP, UP, { path: true, a: 0.5 }),                      // path from 27.3
+  O(26.1, norm(add(mul(sf.up, 1), mul(sf.n, 0.02))), norm(add(mul(sf.n, 0.8), [0, 0.5, 0]))),
+  O(26.65, F(-0.22, -0.16, -1), norm(add(mul(sf.n, 0.2), [0, 0.9, 0]))),
+  O(27.15, F(-0.62, -0.36, -0.78), UP),
+  O(27.45, UP, UP, { path: true, a: 0.5 }),                      // path from 27.3
   O(36.6, UP, UP, { path: true, b: 0.5 }),                      // to 36.6
   // land on the board, walk in, up onto comb L, the exchange
   O(36.9, F(0, -0.30, 1), UP),
