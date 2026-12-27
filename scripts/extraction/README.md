@@ -81,11 +81,14 @@ What is staged, so nobody has to guess:
   difference.
 - The published videos were drawn on a processor without a graphics card, frame by
   frame. They say nothing about the frame rate on your machine.
-- The six scenes both films share were recorded before four late repairs to the
-  game: the flashlight gave no light, the light of a muzzle flash never went out,
-  the backs of two signs were mirrored, and leaping infected hung upright in the
-  air. In those scenes the picture can therefore look slightly different from the
-  game as it is now.
+- Not every scene was recorded with the very last version of the game. The
+  arrival, the supermarket, the rescue and the generator are older than four
+  repairs: the flashlight gave no light, the light of a muzzle flash never went
+  out, the backs of two signs were mirrored, and leaping infected hung upright in
+  the air. The barrier vault, the first half of the hospital, the defence of the
+  checkpoint and the dive of the boss are older than one: lights in the fog now
+  fade instead of switching. The picture there can look slightly different from
+  the game as it is now.
 
 ## What was tested
 
