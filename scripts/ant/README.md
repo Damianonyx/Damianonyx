@@ -88,9 +88,11 @@ did not run or was wrong in substance, and was replaced by hand by Claude.
 - The finished video was searched frame by frame for sudden jumps. That turned up
   daylight switching on in one frame in the shaft and the bread changing hands in
   one frame; both were repaired and those passages rendered again.
+  The other parts of the video (0-12.5, 21-49.5 and 54.5-56.5 s) were drawn just
+  before that repair; a comparison of 28 moments showed no visible difference there.
 - The page was played through in Chromium without errors, on a processor
   without a graphics card. **Not tested:** the frame rate on a real one.
-- The sound was checked by measurement (spectrum, loudness -21 LUFS, peaks),
+- The sound was checked by measurement (spectrum, loudness -21 LUFS, 1.5 dB less in the video, peaks),
   not by ear.
 
 Three.js r186 is in `dist/ant/vendor/`, under the MIT licence.
