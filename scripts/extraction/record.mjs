@@ -1178,7 +1178,9 @@ async function encode(audioFile, framesDir, args, clips) {
     duration = filmDuration(clips);
     numFrames = Math.round(duration * FPS);
     startFrame = 0;
-    inputDir = await buildFilmDir(framesDir, clips);
+    // Audio-only runs have no pictures: the symlink directory would fail
+    // on the first missing frame, so keep the plain frames directory.
+    if (!args.audioOnly) inputDir = await buildFilmDir(framesDir, clips);
   }
 
   if (!args.audioOnly) {
