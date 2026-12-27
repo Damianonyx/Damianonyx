@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TAU, DEG, clamp, lerp, smooth, rng, noise1 } from './util.js';
 import { SUN, SF, groundY, sfPoint } from './layout.js';
-import { pathNear } from './camera.js';
+import { pathNear, _tables } from './camera.js';
 import { Geo, at, instances, Culler } from './geo.js';
 import { U, lit, casts } from './shared.js';
 
@@ -666,6 +666,24 @@ function spotOK(x, z, h) {
   return true;
 }
 
+// No petal, leaf or bud may pass through her head: measure the real plant, as
+// it stands, against every point of the flight.
+function clears(m, geo) {
+  const e = m.elements;
+  if (pathNear(e[12], e[14]).d > 24) return true;
+  const { pos, DT, T0 } = _tables, p = geo.attributes.position, near = [];
+  for (let i = Math.round((7.7 - T0) / DT); i < (37.4 - T0) / DT; i++)
+    if (Math.hypot(pos[i * 3] - e[12], pos[i * 3 + 2] - e[14]) < 28) near.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+  for (let k = 0; k < p.count; k += 2) {
+    _v.fromBufferAttribute(p, k).applyMatrix4(m);
+    for (let i = 0; i < near.length; i += 3) {
+      const x = near[i] - _v.x, y = near[i + 1] - _v.y, z = near[i + 2] - _v.z;
+      if (x * x + y * y + z * z < 2.6 * 2.6) return false;
+    }
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------- builder
 export async function buildWildflowers(ctx) {
   const group = new THREE.Group();
@@ -801,9 +819,9 @@ export async function buildWildflowers(ctx) {
   const cullerEntries = [];
   const meshes = [];
   for (let si = 0; si < SPECIES.length; si++) {
-    const items = itemsBySpecies[si];
-    if (items.length === 0) continue;
     const { geoN, geoF } = speciesGeo[si];
+    const all = itemsBySpecies[si], items = all.filter(({ m }) => clears(m, geoN));
+    if (items.length === 0) continue;
     const near = instances(geoN, mat, items);
     const far = instances(geoF, mat, items);
     near.name = 'flowers-' + SPECIES[si].name + '-near';
