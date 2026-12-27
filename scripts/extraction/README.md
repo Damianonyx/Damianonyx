@@ -99,7 +99,8 @@ What is staged, so nobody has to guess:
   time: 12:43 minutes and 80 kills, 18:31 and 83, 11:30 and 67. An earlier round
   got stuck for good at the generator, a bug a player could have hit too; it is
   fixed, and all three were played again afterwards. After the repair of the
-  controls, seeds 1 and 3 were won once more: 15:24 and 95 kills, 9:55 and 53.
+  controls, all three were won once more: 15:24 and 95 kills, 12:35 and 89,
+  9:55 and 53.
 - **The boss fight on its own**, three seeds, won each time. He used to stay on
   the ground because the dive did not work; it is repaired, and he dived in all three.
 - **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
