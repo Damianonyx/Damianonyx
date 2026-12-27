@@ -44,15 +44,16 @@ it has not been tried with a real one.
 4. Search the hospital for the two people still inside.
 5. Start the generator at the checkpoint.
 6. Defeat the Harbinger, a winged mutant, on the landing pad.
-7. Hold out until the helicopter lands.
+7. Hold out until the helicopter lands, climb in and fly out in the open door.
 
 Every step is a checkpoint. The light moves from midday to night along the way.
 
 ## Record the demo
 
 ```sh
-node scripts/extraction/record.mjs --out last-extraction-demo.mp4
-node scripts/extraction/record.mjs --stills 2,14,24,38        # single frames only
+node scripts/extraction/record.mjs --out demo-45s.mp4                # 6 scenes, 45 s
+node scripts/extraction/record.mjs --film long --out demo-90s.mp4   # 11 scenes, 90 s
+node scripts/extraction/record.mjs --stills 2,14,24,38              # single frames only
 ```
 
 Needs `playwright` and `ffmpeg`. The video is the running game: an automated
@@ -63,27 +64,38 @@ takes longer but gives the same film.
 
 What is staged, so nobody has to guess:
 
-- The 45 seconds are cuts between points of the mission, not one continuous run.
+- Both films are cuts between points of the mission, not one continuous run. The
+  long one has the six scenes of the short one and five more: the chase through
+  the alley, the hospital, the defence of the checkpoint, the dive of the boss
+  and the flight out.
 - Camera moves, the order of the scenes and where enemies stand at the start of
-  a scene are directed (`src/demo/demo.js`).
+  a scene are directed (`src/demo/demo.js`, `src/demo/scenesLong.js`). In the
+  long film the attacks of the boss and the lightning are cued as well.
 - To fit a whole fight into a few seconds, the boss enters the demo with 1,500
-  health instead of 6,500, and a few of the infected are weakened. In the game
-  they are not.
+  health instead of 6,500 (2,090 in the dive scene), and a few of the infected
+  are weakened. In the game they are not.
 - In the demo the soldier aims from his own eyes instead of through the camera,
   so the camera is free to move. In the game you aim with the crosshair.
 - Picture and sound are recorded in separate passes of the same run. The
   recorder compares the state of the game for every picture and reports any
   difference.
-- The published video was drawn on a processor without a graphics card, frame by
-  frame. It says nothing about the frame rate on your machine.
+- The published videos were drawn on a processor without a graphics card, frame by
+  frame. They say nothing about the frame rate on your machine.
+- The six scenes both films share were recorded before four late repairs to the
+  game: the flashlight gave no light, the light of a muzzle flash never went out,
+  the backs of two signs were mirrored, and leaping infected hung upright in the
+  air. In those scenes the picture can therefore look slightly different from the
+  game as it is now.
 
 ## What was tested
 
 - **The whole campaign, start to finish, three times.** The automated player won
   with each of the three random seeds it was given, with 3 of 3 civilians each
-  time: 10:57 minutes and 57 kills, 13:47 and 72, 11:05 and 66. One of these runs
-  first got stuck for good at the generator, a bug a player could have hit too;
-  it is fixed, and all three were played again on the final code.
+  time: 12:43 minutes and 80 kills, 18:31 and 83, 11:30 and 67. An earlier round
+  got stuck for good at the generator, a bug a player could have hit too; it is
+  fixed, and all three were played again on the final code.
+- **The boss fight on its own**, three seeds, won each time. He used to stay on
+  the ground because the dive did not work; it is repaired, and he dived in all three.
 - **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
   crouching, firing, aiming, reloading, switching weapons, grenade, melee,
   flashlight, pause menu.
