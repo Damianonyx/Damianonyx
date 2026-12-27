@@ -426,7 +426,7 @@ async function boot() {
 
   // 6. Models -------------------------------------------------------------
   stage('models');
-  prog(0.12, 'Loading models');
+  prog(0.18, 'Loading models');
   await tick();
   G.models = await loadModels(MODEL_NAMES, function (p, name) {
     prog(0.18 + 0.24 * p, 'Loading ' + name);

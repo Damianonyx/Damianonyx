@@ -1423,6 +1423,34 @@ function arrayTarget (size, depth) {
     return rt;
 }
 
+/* ---------------------------------------------------------------- settle --
+   The layer loop only queues work: without a sync point the driver accepts
+   every draw and the page pays for all of them in one long block on the
+   first real readback.  Put a fence after each layer and poll it across
+   frames so the queue drains while the loading screen is still animating.  */
+async function settle (renderer, tick) {
+    const gl = renderer.getContext();
+    if (typeof gl.fenceSync !== 'function') {
+        gl.flush();
+        await tick();
+        return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const t0 = performance.now();
+    for (;;) {
+        await tick();
+        if (gl.isContextLost()) break;
+        const status = gl.clientWaitSync(sync, 0, 0);
+        if (status === gl.ALREADY_SIGNALED ||
+            status === gl.CONDITION_SATISFIED ||
+            status === gl.WAIT_FAILED) break;
+        if (performance.now() - t0 > 15000) break;
+        await new Promise((resolve) => setTimeout(resolve, 8));
+    }
+    gl.deleteSync(sync);
+}
+
 /* ============================================================ bakeTextures */
 export async function bakeTextures (renderer, size = 1024, opts = {}) {
     const depth = WORLD.length;
@@ -1479,22 +1507,25 @@ export async function bakeTextures (renderer, size = 1024, opts = {}) {
         /* Yield between layers: the driver gets to retire the queued work
            instead of accumulating one enormous command buffer.  Nothing is
            drawn in between, so the pixels are identical to a single burst. */
-        renderer.getContext().flush();
-        if (opts.onProgress) opts.onProgress((i + 1) / depth);
         if (opts.tick) {
-            await opts.tick();
+            await settle(renderer, opts.tick);
+            if (opts.onProgress) opts.onProgress((i + 1) / depth);
             renderer.autoClear = true;
             renderer.setScissorTest(false);
+        } else {
+            renderer.getContext().flush();
+            if (opts.onProgress) opts.onProgress((i + 1) / depth);
         }
     }
 
     /* one mipmap generation per array, raw GL */
     albedoRT.texture.minFilter = THREE.LinearMipmapLinearFilter;
     detailRT.texture.minFilter = THREE.LinearMipmapLinearFilter;
-    if (opts.tick) await opts.tick();
+    if (opts.tick) await settle(renderer, opts.tick);
     finalizeArray(renderer, albedoRT);
-    if (opts.tick) await opts.tick();
+    if (opts.tick) await settle(renderer, opts.tick);
     finalizeArray(renderer, detailRT);
+    if (opts.tick) await settle(renderer, opts.tick);
 
     renderer.setRenderTarget(prevRT);
     renderer.autoClear = prevAutoClear;
@@ -1558,18 +1589,21 @@ export async function bakeDetail (renderer, size = 512, opts = {}) {
         mat.uniforms.uSize.value = DETAIL_SIZE[i];
         renderLayer(renderer, quad, rt, i);
 
-        renderer.getContext().flush();
-        if (opts.onProgress) opts.onProgress((i + 1) / depth);
         if (opts.tick) {
-            await opts.tick();
+            await settle(renderer, opts.tick);
+            if (opts.onProgress) opts.onProgress((i + 1) / depth);
             renderer.autoClear = true;
             renderer.setScissorTest(false);
+        } else {
+            renderer.getContext().flush();
+            if (opts.onProgress) opts.onProgress((i + 1) / depth);
         }
     }
 
     rt.texture.minFilter = THREE.LinearMipmapLinearFilter;
-    if (opts.tick) await opts.tick();
+    if (opts.tick) await settle(renderer, opts.tick);
     finalizeArray(renderer, rt);
+    if (opts.tick) await settle(renderer, opts.tick);
 
     renderer.setRenderTarget(prevRT);
     renderer.autoClear = prevAutoClear;
