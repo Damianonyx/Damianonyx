@@ -317,7 +317,7 @@ vec3 shadeSurface(Surface s, vec3 wp, vec3 V){
   if(uCaveOn>0.5 && caveIn>0.5){
     float inDen = 1.0/230.0;
     float fi = 1.0-exp(-inDen*dist);
-    vec3 inC = amb.rgb*0.42+vec3(0.004,0.003,0.002);
+    vec3 inC = amb.rgb*0.42+vec3(0.0085,0.0062,0.0042);
     f = mix(fi, fo, skyV);
     fogC = mix(inC, outC, skyV);
   }
@@ -388,7 +388,7 @@ ${SHADING_GLSL}
 ${spec.fragmentDecl || ''}
 void main(){
   // holes were already cut in the depth pre-pass
-  vec3 Ng = normalize(vN);
+  vec3 Ng = dot(vN, vN) > 1e-6 ? normalize(vN) : normalize(uCamPos - vWorld);
   #ifdef DOUBLE_SIDE
   if(!gl_FrontFacing) Ng = -Ng;
   #endif
@@ -399,7 +399,7 @@ void main(){
   ${spec.fragment || ''}
   vec3 rad = shadeSurface(s, vWorld, V);
   rad = max(rad, vec3(0.0));
-  if(any(isnan(rad))) rad = vec3(0.0);
+  if(any(isnan(rad)) || any(isinf(rad))) rad = s.albedo*0.5;
   fragColor = vec4(min(rad, vec3(200.0)), s.alpha);
 }
 `;

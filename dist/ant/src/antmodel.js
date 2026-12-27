@@ -298,7 +298,7 @@ export function antMaterial(T, extra = {}) {
     s.albedo = vec3(0.012, 0.008, 0.006); s.rough = mix(0.32, 0.16, k); s.clear = 0.7; s.normal = normalize(Ng + (dFdx(vWorld)*hn.x + dFdy(vWorld)*hn.y)*0.0 + k*0.35*(vec3(hn.x, hn.y, -hn.x)*0.8));
   ` : `
     vec3 al, wn; float h, ro, cav; triplanar(tChi, tChiN, vObj, normalize(vON), ${CHITIN_TILE.toFixed(1)}, al, h, wn, ro, cav);
-    vec3 base = mix(${firstPerson ? 'vec3(0.082, 0.027, 0.0125)' : 'vec3(0.142, 0.037, 0.0145)'}, vec3(0.0135, 0.0088, 0.0072), sat(vMask.x)) ${instanced ? '* vTint' : ''};
+    vec3 base = mix(${firstPerson ? 'vec3(0.070, 0.028, 0.0135)' : 'vec3(0.142, 0.037, 0.0145)'}, vec3(0.0135, 0.0088, 0.0072), sat(vMask.x)) ${instanced ? '* vTint' : ''};
     s.albedo = base*mix(0.75, 1.3, h); s.normal = normalize(Ng + (wn - normalize(vON))*0.55); s.rough = clamp(0.30 + 0.28*(ro - 0.4) + 0.10*(1.0 - vMask.x), 0.2, 0.65);
     s.spec = 0.045; s.clear = ${firstPerson ? '0.12' : '0.20'}; s.ao = vMask.w*mix(0.7, 1.0, cav); s.trans = vec3(0.22, 0.06, 0.016)*vMask.z*0.5; s.sheen = vMask.y*1.1; s.wrap = 0.08;
   `;
