@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, damp } from '../core/math.js';
 import { SKY_GLSL, makeEnv, evalTod, makeTodState, makeTodUniforms, TOD_KEYS } from './sky.js';
 import { WET_GLSL } from './wet.js';

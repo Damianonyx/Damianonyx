@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { Rng } from '../core/rng.js';
 import { LEVEL } from './layout.js';
 import { GeoBatch } from './geo.js';

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, lerp, damp, smoothstep, angDiff, angDamp, easeInOut, TAU } from '../core/math.js';
 import { Rig } from '../actors/rig.js';
 import { SoldierAnim } from './soldierAnim.js';
