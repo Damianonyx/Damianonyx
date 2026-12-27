@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Worker</title>
+<meta name="description" content="The Worker — a 60-second continuous first-person shot through the eyes of a wood ant worker, rendered in WebGL2.">
+<style>
+  html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden;cursor:none;}
+  #film{display:block;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+        width:min(100vw,177.7778vh);height:min(56.25vw,100vh);background:#000;}
+</style>
+<script>
+  if (location.pathname === '/ant') { location.replace('/ant/'); }
+</script>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="film"></canvas>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
