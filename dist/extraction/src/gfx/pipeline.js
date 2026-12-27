@@ -1642,10 +1642,18 @@ export class Gfx {
      there and the chunk would open too dark. */
   advance(G){
     if (!this._ready) return;
+    // Order mirrors render().
     this._decayFlash(G);
     G.camera.updateMatrixWorld();
+    this._updateSun(G);
+    this._updateMoonKey(G);
     this.lights.update(G.camera, G.time, G.dt);
+    this._updateFlashlight();
     this._updateEyeAdapt(G, G.dt);
+    this._updateTodShared(G.camera);
+    /* Nothing is drawn here, so renderer.render() never refreshes the model
+       matrices that moving-model lights read their position from. */
+    G.scene.updateMatrixWorld();
   }
 
   /* Lightning decay, shared by advance() and render(). Driven by simulated

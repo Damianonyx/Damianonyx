@@ -292,7 +292,10 @@ function traverseShot(d, t, dt, c) {
     const yaw = TRAVERSE_START.yaw;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const side = lerp(-0.55, 0.35, clamp(t / 4, 0, 1));
+    // Keep the camera on the wall side of the open dumpster (edge x -38.97,
+    // z 46.8..49.0): with p.x drifting -38.90..-39.24, x = p.x - side stays
+    // between -38.35 and -38.48, inside the brick wall at x = -38.0.
+    const side = lerp(-0.55, -0.76, clamp(t / 4, 0, 1));
     c.pos.set(p.x + fx * 4.0 + rx * side, p.y + 1.15, p.z + fz * 4.0 + rz * side);
     c.look.set(p.x, p.y + 1.15, p.z);
   } else if (t < 6.4) {

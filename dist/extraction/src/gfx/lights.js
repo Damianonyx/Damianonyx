@@ -13,6 +13,13 @@ export class LightPool {
     this.slots = [];
     this._fogPool = [];
     this._fogPool.count = 0;
+    /* Persistent fog slots: each keeps its emitter and a cross-fade weight so
+       a rank swap between two emitters fades the haze instead of cutting it. */
+    this._fogSlots = [];
+    for (let i = 0; i < 6; i++) this._fogSlots.push({ L: null, w: 0 });
+    this._fogFresh = true;
+    this._fogCand = [];
+    this._fogWanted = [];
     this._seed = 1;
     this._time = 0;
     /* Simulated-time cursor. Light life and fades are driven by the delta of
@@ -75,6 +82,11 @@ export class LightPool {
       s.intensity = 0;
     }
     this._fogPool.count = 0;
+    for (let i = 0; i < this._fogSlots.length; i++){
+      this._fogSlots[i].L = null;
+      this._fogSlots[i].w = 0;
+    }
+    this._fogFresh = true;
   }
 
   _hash(x){
@@ -160,35 +172,100 @@ export class LightPool {
       slot.distance = L.radius;
       slot.decay = 2;
     }
+    this._updateFogSlots(dt);
   }
 
-  // Strongest emitters for the fog pass. Returns a reused array; read .count.
-  fogLights(max){
-    const pool = this._fogPool;
+  /* Re-picks the fog emitters into the persistent slots and moves their
+     cross-fade weights one step. Runs after the damped levels are settled so
+     the ranking sees the same levels the fog pass will read. */
+  _updateFogSlots(dt){
     const list = this.lights;
-    const idx = [];
+    const slots = this._fogSlots;
+    const nS = slots.length;
+    const cand = this._fogCand;
+    const wanted = this._fogWanted;
+    cand.length = 0;
+    wanted.length = 0;
     for (let i = 0; i < list.length; i++){
       const L = list[i];
       if (L.dead || !L.on || L.fog <= 0 || L.level <= 0.01) continue;
-      idx.push(i);
+      let key = L.intensity * L.fog * L.level * (L.fixed ? 1 : this.level);
+      for (let s = 0; s < nS; s++){
+        if (slots[s].L === L){ key *= 1.3; break; } // hysteresis: keep incumbents
+      }
+      L._fogKey = key;
+      cand.push(L);
     }
-    idx.sort((a, b) => {
-      const ma = list[a].fixed ? 1 : this.level, mb = list[b].fixed ? 1 : this.level;
-      return (list[b].intensity * list[b].fog * list[b].level * mb) - (list[a].intensity * list[a].fog * list[a].level * ma);
-    });
-    const cnt = Math.min(max, idx.length, pool.length);
-    let used = 0;
-    for (let j = 0; j < idx.length && used < cnt; j++){
-      const L = list[idx[j]];
-      /* Reject a light sitting almost on top of one already chosen: two
+    /* Array.prototype.sort is stable: equal keys keep registration order. */
+    cand.sort((a, b) => b._fogKey - a._fogKey);
+    for (let i = 0; i < cand.length && wanted.length < nS; i++){
+      const L = cand[i];
+      /* Reject a light sitting almost on top of one already wanted: two
          co-located emitters would double the fog radiance for no visible gain. */
       let dup = false;
-      for (let k = 0; k < used; k++){
-        const o = pool[k];
+      for (let k = 0; k < wanted.length; k++){
+        const o = wanted[k];
         const dx = L.x - o.x, dy = L.y - o.y, dz = L.z - o.z;
         if (dx * dx + dy * dy + dz * dz < 2.25){ dup = true; break; }
       }
-      if (dup) continue;
+      if (!dup) wanted.push(L);
+    }
+    for (let s = 0; s < nS; s++){
+      const slot = slots[s];
+      const L = slot.L;
+      if (L === null) continue;
+      if (L.dead || !L.on || list.indexOf(L) === -1){
+        /* Gone from the world (or switched off): drop it at once. */
+        slot.L = null;
+        slot.w = 0;
+        continue;
+      }
+      let isWanted = false;
+      for (let k = 0; k < wanted.length; k++) if (wanted[k] === L){ isWanted = true; break; }
+      if (isWanted){
+        slot.w = damp(slot.w, 1, 8, dt);
+      } else {
+        slot.w = damp(slot.w, 0, 8, dt);
+        if (slot.w < 0.02){ slot.L = null; slot.w = 0; }
+      }
+    }
+    for (let i = 0; i < wanted.length; i++){
+      const L = wanted[i];
+      let has = false;
+      for (let s = 0; s < nS; s++) if (slots[s].L === L){ has = true; break; }
+      if (has) continue;
+      let empty = -1;
+      for (let s = 0; s < nS; s++) if (slots[s].L === null){ empty = s; break; }
+      if (empty !== -1){
+        /* A flash is short-lived: it must be at full weight on its first
+           picture, or it would be a faint haze that only reaches full
+           brightness after it has already died. */
+        slots[empty].L = L;
+        slots[empty].w = (this._fogFresh || L.maxLife > 0) ? 1 : 0;
+      } else if (L.maxLife > 0){
+        /* No room: a flash evicts the faintest fading emitter. */
+        let weak = -1, ww = Infinity;
+        for (let s = 0; s < nS; s++){
+          let w = false;
+          for (let k = 0; k < wanted.length; k++) if (wanted[k] === slots[s].L){ w = true; break; }
+          if (!w && slots[s].w < ww){ ww = slots[s].w; weak = s; }
+        }
+        if (weak !== -1){ slots[weak].L = L; slots[weak].w = 1; }
+      }
+    }
+    for (let s = 0; s < nS; s++) if (slots[s].L !== null){ this._fogFresh = false; break; }
+  }
+
+  // Emitters for the fog pass, straight from the persistent slots. Reused
+  // array; read .count. Pure in the slots, so repeated calls agree.
+  fogLights(max){
+    const pool = this._fogPool;
+    const slots = this._fogSlots;
+    let used = 0;
+    for (let s = 0; s < slots.length && used < max && used < pool.length; s++){
+      const slot = slots[s];
+      const L = slot.L;
+      if (L === null) continue;
       const o = pool[used];
       o.x = L.x; o.y = L.y; o.z = L.z; o.r = L.radius;
       let fl = 1.0;
@@ -207,7 +284,10 @@ export class LightPool {
       const cr = L.color.r * kk, cg = L.color.g * kk, cb = L.color.b * kk;
       const peak = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
       if (peak > 10) kk *= 10 / peak;
-      o.cr = L.color.r * kk; o.cg = L.color.g * kk; o.cb = L.color.b * kk;
+      /* The cross-fade weight goes on after the ceiling so a fading emitter
+         dims towards nothing instead of being clamped back up to full. */
+      const w = slot.w;
+      o.cr = L.color.r * kk * w; o.cg = L.color.g * kk * w; o.cb = L.color.b * kk * w;
       used++;
     }
     pool.count = used;
