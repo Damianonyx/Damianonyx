@@ -106,8 +106,12 @@ What is staged, so nobody has to guess:
   living player with full health.
 - **Touch** in an emulated phone (844 x 390): stick, looking around, buttons,
   weapon switching, pause. Not on a physical phone.
-- **Not tested:** the frame rate on a real graphics card. The machine used for
-  this had none.
+- **Starting up**: a loading screen in plain HTML is visible before any script
+  runs, shows progress, and names the reason if the start fails (tried with a
+  missing file, no WebGL 2 and a lost graphics context). The game also starts in
+  WebKit, the engine behind Safari (WebKitGTK 2.52).
+- **Not tested:** the frame rate on a real graphics card (the machine used for
+  this had none) and a physical phone.
 
 ## How it is put together
 
@@ -156,6 +160,8 @@ almost all corrections. Edited by hand:
 - `bake/sculpt.mjs`: cloth layers are solid down to the body unless they ask to be
   a shell.
 - Six files had stray marker lines from the editing tool removed; no code changed.
+- The three.js import path in every module: a script replaced `'three'` with the
+  relative path, so no import map is needed.
 
 Everything else, including the direction of the demo, went back to Ling as a
 written brief. A short clip supplied by the owner set the visual target (light,
