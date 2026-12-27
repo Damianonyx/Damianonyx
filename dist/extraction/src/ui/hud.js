@@ -622,25 +622,48 @@ export class Hud {
   _drawCrosshair(ctx) {
     const G = this.G, wpn = G.weapons, p = G.player;
     const cx = this.w / 2, cy = this.h / 2, s = this.s;
+    /* Crosshair scale: never below 1.0 so the reticle stays legible on a
+       phone (this.s is 0.5 at 390 px tall), where 3 px lines vanish. */
+    const cs = Math.max(this.s, 1.0);
     const aiming = !!(p && p.aiming);
+    const onEnemy = !!(p && p.onEnemy);
+    const col = onEnemy ? '#ff4a3a' : BONE;
     const spread = wpn ? clamp(wpn.spread || 0, 0, 1) : 0;
     const recoil = wpn ? clamp(wpn.recoil || 0, 0, 1) : 0;
-    const gap = (4 + spread * 18 + recoil * 8) * s;
-    const len = 6 * s, thick = 1.2 * s;
+    const gap = (4 + spread * 18 + recoil * 8) * cs;
+    const len = Math.max(8, 6 * cs);
+    const thick = Math.max(1.8, 1.2 * cs);
+    const dotR = Math.max(1.6, 1.6 * cs);
+    const ringR = aiming ? 11 * cs : 8 * cs;
+    const OUTLINE = 'rgba(0,0,0,0.65)';
 
     ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 3 * this.s;
     if (aiming) {
-      ctx.globalAlpha = this._a(0.9); ctx.fillStyle = BONE;
-      ctx.beginPath(); ctx.arc(cx, cy, 1.6 * s, 0, TAU); ctx.fill();
-      ctx.globalAlpha = this._a(0.22); ctx.strokeStyle = BONE; ctx.lineWidth = 1 * s;
-      ctx.beginPath(); ctx.arc(cx, cy, 8 * s, 0, TAU); ctx.stroke();
+      /* dark outline first, bone on top */
+      ctx.globalAlpha = this._a(0.65); ctx.strokeStyle = OUTLINE; ctx.lineWidth = thick + 2;
+      ctx.beginPath(); ctx.arc(cx, cy, ringR, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = this._a(0.55); ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.8, 1 * cs);
+      ctx.beginPath(); ctx.arc(cx, cy, ringR, 0, TAU); ctx.stroke();
+      /* round centre dot, outlined then filled */
+      ctx.globalAlpha = this._a(0.65); ctx.fillStyle = OUTLINE;
+      ctx.beginPath(); ctx.arc(cx, cy, dotR + 1, 0, TAU); ctx.fill();
+      ctx.globalAlpha = this._a(0.95); ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(cx, cy, dotR, 0, TAU); ctx.fill();
     } else {
-      this._line(ctx, cx - gap - len, cy, cx - gap, cy, BONE, thick, 0.85);
-      this._line(ctx, cx + gap, cy, cx + gap + len, cy, BONE, thick, 0.85);
-      this._line(ctx, cx, cy - gap - len, cx, cy - gap, BONE, thick, 0.85);
-      this._line(ctx, cx, cy + gap, cx, cy + gap + len, BONE, thick, 0.85);
-      ctx.globalAlpha = this._a(0.55); ctx.fillStyle = BONE;
-      ctx.fillRect(cx - 0.7 * s, cy - 0.7 * s, 1.4 * s, 1.4 * s);
+      /* four ticks: dark 2 px-wider pass underneath, bone on top */
+      this._line(ctx, cx - gap - len, cy, cx - gap, cy, OUTLINE, thick + 2, 0.65);
+      this._line(ctx, cx + gap, cy, cx + gap + len, cy, OUTLINE, thick + 2, 0.65);
+      this._line(ctx, cx, cy - gap - len, cx, cy - gap, OUTLINE, thick + 2, 0.65);
+      this._line(ctx, cx, cy + gap, cx, cy + gap + len, OUTLINE, thick + 2, 0.65);
+      this._line(ctx, cx - gap - len, cy, cx - gap, cy, col, thick, 0.95);
+      this._line(ctx, cx + gap, cy, cx + gap + len, cy, col, thick, 0.95);
+      this._line(ctx, cx, cy - gap - len, cx, cy - gap, col, thick, 0.95);
+      this._line(ctx, cx, cy + gap, cx, cy + gap + len, col, thick, 0.95);
+      /* round centre dot, outlined then filled */
+      ctx.globalAlpha = this._a(0.65); ctx.fillStyle = OUTLINE;
+      ctx.beginPath(); ctx.arc(cx, cy, dotR + 1, 0, TAU); ctx.fill();
+      ctx.globalAlpha = this._a(0.95); ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(cx, cy, dotR, 0, TAU); ctx.fill();
     }
     ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
@@ -648,12 +671,14 @@ export class Hud {
     if (this._hit.t > 0) {
       const k = this._hit.t / this._hit.dur;
       const alpha = clamp(k * 1.5, 0, 1);
-      const size = (8 + (this._hit.head ? 3 : 0)) * s;
-      const th = (this._hit.head ? 2.4 : 1.6) * s;
-      const col = this._hit.kill ? RED : BONE;
+      const size = (8 + (this._hit.head ? 3 : 0)) * cs;
+      const th = Math.max(1.8, (this._hit.head ? 2.4 : 1.6) * cs);
+      const hcol = this._hit.kill ? RED : col;
       const o = size * 0.55;
-      this._line(ctx, cx - o, cy - o, cx + o, cy + o, col, th, alpha);
-      this._line(ctx, cx - o, cy + o, cx + o, cy - o, col, th, alpha);
+      this._line(ctx, cx - o, cy - o, cx + o, cy + o, OUTLINE, th + 2, alpha * 0.65);
+      this._line(ctx, cx - o, cy + o, cx + o, cy - o, OUTLINE, th + 2, alpha * 0.65);
+      this._line(ctx, cx - o, cy - o, cx + o, cy + o, hcol, th, alpha);
+      this._line(ctx, cx - o, cy + o, cx + o, cy - o, hcol, th, alpha);
     }
     this._drawInteract(ctx, cx, cy);
   }
@@ -662,9 +687,11 @@ export class Hud {
     const it = this._interact;
     if (!it) return;
     const s = this.s, y = cy + 48 * s;
+    /* On touch there is no keyboard: drop the '[E] ' prefix. */
+    const touch = !!(this.G && this.G.touch && this.G.touch.active);
     const label = it.label || 'INTERACT';
-    const text = '[E] ' + label;
-    const size = 13 * s;
+    const text = touch ? label : '[E] ' + label;
+    const size = Math.max(13, 13 * s);
     const tw = this._measure(ctx, text, size, 600);
     const x = cx - tw / 2;
     this._text(ctx, text, cx, y, { size: size, weight: 600, color: BONE, align: 'center', alpha: 0.95, track: 0.5 * s });

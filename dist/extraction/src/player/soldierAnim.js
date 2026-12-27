@@ -280,6 +280,7 @@ export class SoldierAnim {
     this._updatePoseWeights(dt);
     this._updateCurrentWeapon();
     this._updateRecoil(dt);
+    if (!this._initialized) this._prevFiring = !!this.player.firing;
     this._clearPose();
     this._updateLocalMove();
     this._poseBody(dt);
@@ -364,12 +365,18 @@ export class SoldierAnim {
     else if (W && num(W.switchT, 0) > 0 && num(W.switchT, 0) < 1) primary = 'switch';
     else if (p.sprinting && !p.aiming) primary = 'sprint';
     else if (p.aiming) primary = 'aim';
-    else if (p.firing) primary = 'hip';
+    else if (p.firing || num(p.combatTimer, 0) > 0) primary = 'hip';
     this.poseName = primary;
+    /* A shot must be on target in the very first frame: blend fast towards the
+       shooting poses and snap outright when a tap starts from a low pose. */
+    const rate = (primary === 'hip' || primary === 'aim') ? 40 : 18;
+    const hipAimW = this.poseW.hip + this.poseW.aim;
+    this._snapWeapon = !!(p.firing && !this._prevFiring && hipAimW < 0.5);
+    this._prevFiring = !!p.firing;
     for (let i = 0; i < POSE_NAMES.length; i++) {
       const n = POSE_NAMES[i];
       const target = n === primary ? 1 : 0;
-      this.poseW[n] = this._initialized ? damp(this.poseW[n], target, 18, dt) : target;
+      this.poseW[n] = (this._initialized && !this._snapWeapon) ? damp(this.poseW[n], target, rate, dt) : target;
     }
     let sum = 0;
     for (let i = 0; i < POSE_NAMES.length; i++) sum += this.poseW[POSE_NAMES[i]];
@@ -405,6 +412,8 @@ export class SoldierAnim {
     rig.hipsPos.copy(rig.bindPos[0]);
     this._leftOverride = false;
     this._rightOverride = false;
+    this._prevFiring = false;
+    this._snapWeapon = false;
   }
 
   _updateLocalMove() {
@@ -599,8 +608,8 @@ export class SoldierAnim {
   _samplePose(name, outPos, outQuat) {
     const p = this.player, W = this.G.weapons;
     if (name === 'ready') {
-      this._spOffset.set(this.weaponId === 'pistol' ? -0.16 : -0.10, -0.26, this.weaponId === 'pistol' ? 0.12 : 0.18);
-      this._spForward.set(0.42, -0.57, 0.70).normalize();
+      this._spOffset.set(this.weaponId === 'pistol' ? -0.16 : -0.10, -0.23, this.weaponId === 'pistol' ? 0.12 : 0.18);
+      this._spForward.set(0.30, -0.25, 0.92).normalize();
       this._placeChest(outPos, outQuat, this._spOffset, this._spForward);
     } else if (name === 'hip') {
       this._spOffset.set(-0.17, -0.18, 0.12);
@@ -707,7 +716,8 @@ export class SoldierAnim {
 
   _updateWeapon(dt) {
     this._computeWeaponTarget();
-    if (!this._initialized) { this.weaponPosSpring.set(this._accPos); this.weaponQuatSpring.set(this._accQuat); }
+    if (!this._initialized || this._snapWeapon) { this.weaponPosSpring.set(this._accPos); this.weaponQuatSpring.set(this._accQuat); }
+    this._snapWeapon = false;
     this.weaponPosSpring.to(this._accPos, dt);
     this.weaponQuatSpring.to(this._accQuat, dt);
     const p = this.player;

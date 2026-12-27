@@ -1,7 +1,14 @@
 import { clamp } from './math.js';
 
 const MOUSE_SENS = 0.0022;
-const TOUCH_SENS = 1.35;
+/* Touch look is a drag in CSS pixels, not a movementX delta: 0.0055 rad per
+   pixel (before the 1.25 look scale of ui/touch.js) is about 0.42 rad for a
+   60 px swipe, i.e. a comfortable thumb turn.  Vertical drag is scaled down
+   again: people move their thumb further than they want to look up/down. */
+const TOUCH_SENS = 0.0055;
+const TOUCH_PITCH = 0.6;
+const TOUCH_AIM_FACTOR = 0.6;
+const TOUCH_LOOK_MAX = 0.35;
 const GAMEPAD_LOOK = 2.7;
 const DEADZONE = 0.18;
 
@@ -304,7 +311,9 @@ export class Input {
     const ry = applyDeadzone(ax[3] || 0, DEADZONE);
     const lookRate = GAMEPAD_LOOK * (G && G.player && G.player.aiming ? 0.6 : 1);
     it.lookX += -rx * lookRate * dt;
-    it.lookY += -ry * lookRate * dt * (this.invertY ? -1 : 1);
+    /* player.js does aimPitch -= lookY, so pushing the stick DOWN (ry > 0)
+       has to give a positive lookY to look down. */
+    it.lookY += ry * lookRate * dt * (this.invertY ? -1 : 1);
 
     const b = pad.buttons || [];
     const pressed = (i) => !!(b[i] && (b[i].pressed || b[i].value > 0.5));
@@ -381,17 +390,26 @@ export class Input {
     if (ml > 1) { it.mx /= ml; it.my /= ml; }
 
     const p = G && G.player;
-    const aimFactor = (p && p.aiming) ? 0.55 : 1;
-    /* Touch look is a drag in CSS pixels, so it must not shrink with the
-       mouse sensitivity or with the aim-down-sight factor: a finger has to
-       be able to turn around on a 390 px tall screen. */
+    const aiming = !!(p && p.aiming);
+    const aimFactor = aiming ? 0.55 : 1;
     const sens = this.sensitivity * MOUSE_SENS * aimFactor;
-    const touchSens = TOUCH_SENS * this.sensitivity;
+    /* Touch look is a drag in CSS pixels: 0.0055 rad per pixel (times the
+       1.25 look scale of ui/touch.js), not the mouse's movementX scale.
+       Vertical drag is scaled by TOUCH_PITCH, aiming slows both axes down,
+       and one frame is clamped so a lost/coalesced pointer event can never
+       throw the view around. */
+    const touchSens = TOUCH_SENS * this.sensitivity * (aiming ? TOUCH_AIM_FACTOR : 1);
     const inv = this.invertY ? -1 : 1;
     it.lookX += -this.mouseDX * sens;
-    it.lookY += -this.mouseDY * sens * inv;
-    it.lookX += -this.touchDX * touchSens;
-    it.lookY += -this.touchDY * touchSens * inv;
+    it.lookY += this.mouseDY * sens * inv;
+    let tLX = -this.touchDX * touchSens;
+    let tLY = this.touchDY * touchSens * TOUCH_PITCH * inv;
+    if (tLX > TOUCH_LOOK_MAX) tLX = TOUCH_LOOK_MAX;
+    else if (tLX < -TOUCH_LOOK_MAX) tLX = -TOUCH_LOOK_MAX;
+    if (tLY > TOUCH_LOOK_MAX) tLY = TOUCH_LOOK_MAX;
+    else if (tLY < -TOUCH_LOOK_MAX) tLY = -TOUCH_LOOK_MAX;
+    it.lookX += tLX;
+    it.lookY += tLY;
     this.mouseDX = 0; this.mouseDY = 0; this.touchDX = 0; this.touchDY = 0;
 
     it.firePressed = this.pending.fire || (it.fire && !this.prevFire);
