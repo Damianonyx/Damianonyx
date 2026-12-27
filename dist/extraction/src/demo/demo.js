@@ -70,6 +70,7 @@ export class Demo {
     this._cueFlags = Object.create(null);
     this.tod = 0;
     this._overlay = { title: 0, end: 0, fade: 0, letterbox: 0 };
+    this.holdSegment = false; // true = never roll into the next scene; the current one runs on
     this._saved = null;
     this._initial = null;
     this._hudOriginalDraw = null;
@@ -160,6 +161,7 @@ export class Demo {
     this._capture();
     this.active = true;
     this.done = false;
+    this.holdSegment = false;
     this.time = 0;
     this.segmentIndex = -1;
     this.G.state = 'play';
@@ -174,6 +176,7 @@ export class Demo {
   stop() {
     this.active = false;
     this.done = true;
+    this.holdSegment = false;
     this.G._demoActive = false;
     if (this.G.input && typeof this.G.input.clearBot === 'function') this.G.input.clearBot();
     this.bot.dispose();
@@ -227,7 +230,7 @@ export class Demo {
     // Keep G.time pinned to the demo clock even between advances so cues and
     // the audio log are stamped with the exact demo time.
     this.G.time = this.time;
-    if (this.time >= DURATION) {
+    if (this.time >= DURATION && !this.holdSegment) {
       this.time = DURATION;
       this.segmentTime = DURATION - SEGMENTS[SEGMENTS.length - 1].start;
       const out = this.bot.update(dt);
@@ -245,7 +248,7 @@ export class Demo {
       return out;
     }
     const idx = segmentAt(this.time);
-    if (idx !== this.segmentIndex) this._enterSegment(idx, false);
+    if (idx !== this.segmentIndex && !this.holdSegment) this._enterSegment(idx, false);
     this.segmentTime = this.time - SEGMENTS[this.segmentIndex].start;
     this.intent = this.bot.update(dt);
     this._applyHoldAim();

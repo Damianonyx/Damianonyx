@@ -202,6 +202,7 @@ export class CameraCtl {
         this._stabVel.set(0, 0, 0);
         this._stabAngVel = 0;
         this._stabInit = true;
+        if (this.G.gfx) this.G.gfx.cutHistory = true;
       }
       this.stabCut = false;
       cam.position.copy(this._stabPos);
@@ -218,6 +219,7 @@ export class CameraCtl {
       this._stabAngVel = 0;
       this._stabInit = true;
       this.stabCut = false;
+      if (this.G.gfx) this.G.gfx.cutHistory = true;
       cam.position.copy(this._stabPos);
       cam.quaternion.copy(this._stabQuat);
       cam.updateMatrixWorld();

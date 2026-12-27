@@ -482,10 +482,38 @@ function frameStepCount(job, i) {
  * then step/capture every frame of the chunk. Returns { frame: sig }. */
 async function processChunk(page, job, framesDir, args) {
   const W = args.width, H = args.height;
-  await page.evaluate((segIndex) => window.LX.demo.seekSegment(segIndex), job.segIndex);
+  await page.evaluate((segIndex) => {
+    window.LX.demo.seekSegment(segIndex);
+    window.LX.demo.holdSegment = true;
+  }, job.segIndex);
+  // Only frames that are missing on disk need a picture. Trim the chunk to
+  // the first..last missing frame: everything before the first missing frame
+  // still has to be stepped (and advanced) to reach the right state, but it
+  // does not need a render/capture. The chunk that starts at frame 0 keeps its
+  // start (frame 0 is the untouched state and is always wanted) and is only
+  // trimmed at its end.
+  let firstFrame = job.firstFrame;
+  let frameCount = job.frameCount;
+  if (firstFrame !== 0) {
+    let firstMissing = -1;
+    let lastMissing = -1;
+    for (let f = firstFrame; f < firstFrame + frameCount; f++) {
+      if (!frameExists(framesDir, f)) {
+        if (firstMissing < 0) firstMissing = f;
+        lastMissing = f;
+      }
+    }
+    if (firstMissing < 0) return {};
+    firstFrame = firstMissing;
+    frameCount = lastMissing - firstMissing + 1;
+  } else {
+    let lastMissing = 0;
+    for (let f = firstFrame; f < firstFrame + frameCount; f++) {
+      if (!frameExists(framesDir, f)) lastMissing = f;
+    }
+    frameCount = lastMissing - firstFrame + 1;
+  }
   const segStartFrame = Math.round(job.segStart * FPS);
-  const firstFrame = job.firstFrame;
-  const frameCount = job.frameCount;
   const sigs = {};
 
   if (firstFrame === 0) {
@@ -518,7 +546,17 @@ async function processChunk(page, job, framesDir, args) {
     const warmup = Math.min(4, total);
     const bulk = total - warmup;
     if (bulk > 0) {
-      await page.evaluate((n) => window.LX.step(1 / 60, n), bulk * STEPS_PER_FRAME);
+      // One evaluate() so the page is not round-tripped once per frame. Each
+      // skipped picture steps the simulation and then advances the part of
+      // render() that is driven by time (eye adaptation, light fades, flash
+      // decay) without drawing, so the chunk opens in the same state it would
+      // after the same number of rendered frames.
+      await page.evaluate(([n, steps]) => {
+        for (let i = 0; i < n; i++) {
+          window.LX.step(1 / 60, steps);
+          window.LX.G.gfx.advance(window.LX.G);
+        }
+      }, [bulk, STEPS_PER_FRAME]);
     }
     for (let i = 0; i < warmup; i++) {
       await page.evaluate(() => { window.LX.step(1 / 60, 2); window.LX.render(); });
@@ -696,7 +734,10 @@ async function runVideo(pw, gameUrl, framesDir, args) {
 /* Play one segment in its own fresh page and return its event log.
  * The page is closed by the caller. */
 async function captureSegmentAudio(page, seg, segIndex) {
-  await page.evaluate((idx) => window.LX.demo.seekSegment(idx), segIndex);
+  await page.evaluate((idx) => {
+    window.LX.demo.seekSegment(idx);
+    window.LX.demo.holdSegment = true;
+  }, segIndex);
   const frames = Math.round((seg.end - seg.start) * FPS);
   const sigs = await page.evaluate(async ([n, segStart, isFirst, sigSrc]) => {
     const LX = window.LX;
@@ -901,7 +942,10 @@ async function runStills(pw, gameUrl, framesDir, args) {
       if (!handle || segIndex !== currentSeg) {
         if (handle) await closeFreshPage(handle);
         handle = await bootFreshPage(pw, gameUrl);
-        await handle.page.evaluate((idx) => window.LX.demo.seekSegment(idx), segIndex);
+        await handle.page.evaluate((idx) => {
+          window.LX.demo.seekSegment(idx);
+          window.LX.demo.holdSegment = true;
+        }, segIndex);
         currentSeg = segIndex;
         lastFrame = -1;
       }

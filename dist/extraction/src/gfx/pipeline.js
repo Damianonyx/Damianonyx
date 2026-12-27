@@ -875,6 +875,7 @@ export class Gfx {
     this.hurt = 0;
     this.fade = 0;
     this.cinema = { dof: 0, focus: 12, motionBlur: 0, letterbox: 0 };
+    this.cutHistory = true; // true = the camera was cut, so there is no valid previous frame
     this.target = null;
     this._eyeAdapt = 1;
     this._frame = 0;
@@ -1462,7 +1463,8 @@ export class Gfx {
     const u = this.cinemaMat.uniforms;
     u.tColor.value = this.rtComposite.texture;
     u.tDepth.value = this.rtMain.depthTexture;
-    u.uPrevProjView.value.copy(this.prevProjView);
+    if (this.cutHistory) u.uPrevProjView.value.copy(this.U.uProjView.value);
+    else u.uPrevProjView.value.copy(this.prevProjView);
     u.uDof.value = this.cinema.dof;
     u.uFocus.value = this.cinema.focus;
     u.uMotionBlur.value = this.cinema.motionBlur;
@@ -1633,6 +1635,33 @@ export class Gfx {
     if (this._scene) this._scene.environmentIntensity = s.envIntensity;
   }
 
+  /* Advance only the time-dependent part of render() for one picture that is
+     not drawn. The recorder fast-forwards to the start of a chunk without
+     rendering; without this, state that render() advances per picture (eye
+     adaptation, local light fades, lightning flash decay) would be missing
+     there and the chunk would open too dark. */
+  advance(G){
+    if (!this._ready) return;
+    this._decayFlash(G);
+    G.camera.updateMatrixWorld();
+    this.lights.update(G.camera, G.time, G.dt);
+    this._updateEyeAdapt(G, G.dt);
+  }
+
+  /* Lightning decay, shared by advance() and render(). Driven by simulated
+     time, not by the render rate: the demo ticks at 30 Hz and a per-frame
+     constant made a 0.1 s sheet linger for a second. G.time is stamped by the
+     demo clock, so the delta is the simulated time since the previous picture
+     (clamped so a pause or a seek cannot zero the flash in one step). */
+  _decayFlash(G){
+    if (this._lastSimT === undefined) this._lastSimT = G.time;
+    let simDt = G.time - this._lastSimT;
+    this._lastSimT = G.time;
+    if (!(simDt > 0)) simDt = 0;
+    else if (simDt > 0.25) simDt = 0.25;
+    this.flash *= Math.exp(-9.0 * simDt);
+  }
+
   render(G){
     const r = this.renderer;
     const cam = G.camera;
@@ -1652,12 +1681,7 @@ export class Gfx {
        linger for a second. G.time is stamped by the demo clock, so the delta
        is the simulated time since the previous render (clamped so a pause or
        a seek cannot zero the flash in one step). */
-    if (this._lastSimT === undefined) this._lastSimT = G.time;
-    let simDt = G.time - this._lastSimT;
-    this._lastSimT = G.time;
-    if (!(simDt > 0)) simDt = 0;
-    else if (simDt > 0.25) simDt = 0.25;
-    this.flash *= Math.exp(-9.0 * simDt);
+    this._decayFlash(G);
 
     cam.updateMatrixWorld();
 
@@ -1739,6 +1763,7 @@ export class Gfx {
 
     this.prevProjView = this.prevProjView || new THREE.Matrix4();
     this.prevProjView.copy(U.uProjView.value);
+    this.cutHistory = false;
   }
 
   dispose(){
