@@ -6,7 +6,7 @@ import { SUN, CAVE_BOX, VENTS, cave } from './layout.js';
 export const U = {
   uTime: { value: 0 },
   uSunDir: { value: new THREE.Vector3(SUN[0], SUN[1], SUN[2]).normalize() },
-  uSunCol: { value: new THREE.Vector3(3.9, 3.3, 2.55) }, // irradiance/pi
+  uSunCol: { value: new THREE.Vector3(4.9, 4.1, 3.05) }, // irradiance/pi
   uSunOn: { value: 1 },
   uCaveOn: { value: 0 },
   uEnv: { value: null },
@@ -83,7 +83,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 o;
 ${NOISE_GLSL}
-const vec3 SUN = normalize(vec3(0.08,0.60,-0.80));
+const vec3 SUN = vec3(${SUN.map((x) => x.toFixed(6)).join(',')});
 void main(){
   vec2 uv = vUv*vec2(2.0*3.14159265, 3.14159265);
   float az = uv.x - 3.14159265;            // -pi..pi, 0 = -Z, grows toward +X
@@ -91,7 +91,7 @@ void main(){
   vec3 d = vec3(sin(az)*cos(el), sin(el), -cos(az)*cos(el));
   float s = sat(dot(d,SUN));
   // sky gradient
-  vec3 zen = vec3(0.30,0.48,0.85)*1.6;
+  vec3 zen = vec3(0.42,0.57,0.78)*1.5;
   vec3 hor = mix(vec3(0.42,0.55,0.38), vec3(1.25,1.05,0.62), pow(s,3.0));
   vec3 sky = mix(hor, zen, pow(sat(d.y),0.65));
   // canopy blobs 8..45 deg
@@ -173,7 +173,7 @@ function makeEnv(renderer) {
 const SHADING_GLSL = `
 float igi(vec2 fc){ return fract(52.9829189*fract(0.06711056*fc.x+0.00583715*fc.y)); }
 vec3 skyIrr(vec3 n){
-  vec3 up = vec3(0.62,0.80,1.05)*1.35*0.55;
+  vec3 up = vec3(0.74,0.86,0.93)*1.35*0.55;
   vec3 horS = vec3(1.25,1.05,0.62)*0.55;
   vec3 horA = vec3(0.42,0.55,0.38)*0.55;
   vec3 dn = vec3(0.30,0.22,0.13)*0.55;
@@ -183,13 +183,15 @@ vec3 skyIrr(vec3 n){
   return y >= 0.0 ? mix(hor, up, pow(y,0.6)) : mix(hor, dn, pow(-y,0.5));
 }
 float sunShadow(vec3 wp, vec3 n){
-  vec3 q = (uShadowNear*vec4(wp + n*0.12, 1.0)).xyz; vec2 e = abs(q.xy - 0.5);
+  float nl = dot(n, uSunDir); n = n*(nl < 0.0 ? -1.0 : 1.0); vec3 lift = uSunDir*(1.0 - abs(nl));
+  vec3 q = (uShadowNear*vec4(wp + n*0.10 + lift*0.14, 1.0)).xyz; vec2 e = abs(q.xy - 0.5);
   float rot = igi(gl_FragCoord.xy)*6.2831853, edge = max(e.x, e.y) + (igi(gl_FragCoord.xy + 7.0) - 0.5)*0.05, acc = 0.0; bool nearMap = edge < 0.465 && q.z < 1.0;
   float rad = nearMap ? 0.20/uShadowNearSize : 0.85/uShadowFarSize;
-  if(!nearMap){ q = (uShadowFar*vec4(wp + n*0.6, 1.0)).xyz; e = abs(q.xy - 0.5); if(max(e.x, e.y) > 0.495 || q.z > 1.0) return 1.0; }
-  for(int i=0;i<6;i++){ float fi = float(i) + 0.5, a = rot + fi*2.39996323; vec2 o = vec2(cos(a), sin(a))*sqrt(fi/6.0)*rad;
-    acc += nearMap ? texture(uShadowNearTex, vec3(q.xy + o, q.z - 0.0005)) : texture(uShadowFarTex, vec3(q.xy + o, q.z - 0.0009)); }
-  return acc/6.0;
+  if(!nearMap){ q = (uShadowFar*vec4(wp + n*0.7 + lift*0.9, 1.0)).xyz; e = abs(q.xy - 0.5); if(max(e.x, e.y) > 0.495 || q.z > 1.0) return 1.0; }
+  // four samples tell light from shade; only where they disagree (the soft edge) twelve more follow
+  float cnt = 0.0; for(int i=0;i<16;i++){ if(i == 4 && (acc < 0.001 || acc > 3.999)) break; float fi = float((i*7)%16) + 0.5, a = rot + fi*2.39996323; vec2 o = vec2(cos(a), sin(a))*sqrt(fi/16.0)*rad;
+    acc += nearMap ? texture(uShadowNearTex, vec3(q.xy + o, q.z - 0.0005)) : texture(uShadowFarTex, vec3(q.xy + o, q.z - 0.0009)); cnt += 1.0; }
+  return acc/cnt;
 }
 vec4 caveAmbAt(vec3 q){ return texture(uCaveAmb, q); }
 float D_GGX(float NoH, float a){ float a2=a*a; float d=NoH*NoH*(a2-1.0)+1.0; return a2/(3.14159265*d*d); }
@@ -307,7 +309,7 @@ vec3 shadeSurface(Surface s, vec3 wp, vec3 V){
   float sunAmt = pow(sat(dot(vd,uSunDir)),3.0);
   vec3 horS = vec3(1.25,1.05,0.62), horA = vec3(0.42,0.55,0.38);
   vec3 outC = mix(horA, horS*1.2, sunAmt);
-  float outDen = 1.0/520.0*exp(-max(wp.y,0.0)/140.0)+1.0/520.0*0.35;
+  float outDen = 1.0/900.0*exp(-max(wp.y,0.0)/140.0)+1.0/900.0*0.35;
   float fo = 1.0-exp(-outDen*dist);
   float f = fo*(1.0-skyV*0.0); // outdoor fog scaled by skyV below
   f = fo*skyV;
@@ -340,6 +342,7 @@ export function litMaterial(spec) {
 uniform float uTime; uniform vec3 uCamPos;
 ${NOISE_GLSL}
 ${vertDecl}
+invariant gl_Position;
 out vec3 vWorld; out vec3 vN; out vec2 vUv; out float vTint;
 #ifdef USE_TINT
 in float aTint;
@@ -384,7 +387,7 @@ ${PRE}
 ${SHADING_GLSL}
 ${spec.fragmentDecl || ''}
 void main(){
-  ${spec.discardCode || ''}
+  // holes were already cut in the depth pre-pass
   vec3 Ng = normalize(vN);
   #ifdef DOUBLE_SIDE
   if(!gl_FrontFacing) Ng = -Ng;
@@ -432,6 +435,12 @@ void main(){
   });
   depthMat.uniforms.uTime = uniforms.uTime;
   mat.userData.depthMaterial = depthMat;
+  // pre-pass: depth first, so that every pixel is shaded only once
+  if (!spec.transparent) {
+    const pre = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: depthMat.uniforms, vertexShader, side: mat.side, colorWrite: false, defines: Object.assign({}, mat.defines),
+      fragmentShader: spec.discardCode ? depthMat.fragmentShader : 'precision highp float; out vec4 fragColor; void main(){ fragColor = vec4(0.0); }' });
+    mat.userData.pre = pre; mat.depthFunc = THREE.EqualDepth; mat.depthWrite = false;
+  }
   mat.userData.name = spec.name || 'lit';
   return mat;
 }
@@ -472,16 +481,23 @@ function aim(cam, x, y, z, size, back, out) {
 }
 const _rq = new THREE.Quaternion(), _clr = new THREE.Color();
 let fresh = false;
+let farKey = '', farCount = 0; const farAt = [0, 0];
+const dynamic = (o) => { for (; o; o = o.parent) if (o.userData.dynamic) return true; return false; };
 export function renderShadows(renderer, scene, F) {
   if (fresh) { fresh = false; const o = renderer.getRenderTarget(); for (const r of shadowRT) { renderer.setRenderTarget(r); renderer.clear(); } renderer.setRenderTarget(o); }
   if (U.uSunOn.value < 0.5) return;
-  const e = F.eye, f = F.fwd, h = Math.hypot(f[0], f[2]) || 1, a = Math.min(1, h * 1.5);
-  aim(shadowLightNear, e[0] + f[0] / h * 24 * a, e[1] - 1, e[2] + f[2] / h * 24 * a, NEAR_SIZE, 200, U.uShadowNear.value);
-  aim(shadowLightFar, e[0] + f[0] / h * 140 * a, 10, e[2] + f[2] / h * 140 * a, FAR_SIZE, 450, U.uShadowFar.value);
-  const undo = []; scene.traverseVisible((o) => { if (!o.isMesh && !o.isPoints) return; const dm = o.material?.userData?.depthMaterial; undo.push([o, o.material]); if ((o.castShadow || o.userData.shadowOnly) && dm) o.material = dm; else o.layers.disable(0); });
-  renderer.getClearColor(_clr); const al = renderer.getClearAlpha(); renderer.setClearColor(0xffffff, 1);
-  for (const [rt, cam] of [[shadowRT[0], shadowLightNear], [shadowRT[1], shadowLightFar]]) { renderer.setRenderTarget(rt); renderer.clear(true, true, false); renderer.render(scene, cam); }
-  renderer.setRenderTarget(null); renderer.setClearColor(_clr, al); for (const [o, m] of undo) { o.material = m; o.layers.enable(0); }
+  const e = F.eye, f = F.fwd, h = Math.hypot(f[0], f[2]) || 1, a = Math.min(1, h * 1.5), old = renderer.getRenderTarget(), al = renderer.getClearAlpha(); renderer.getClearColor(_clr); renderer.setClearColor(0xffffff, 1);
+  const pass = (far, rt, cam) => {
+    const undo = []; scene.traverse((o) => {
+      if (o.isGroup || o === scene) { if (far && !o.visible) { undo.push([o, null, false]); o.visible = true; } return; } if (!o.isMesh && !o.isPoints) return; const dm = o.material?.userData?.depthMaterial, ok = (o.castShadow || o.userData.shadowOnly) && dm && !(far ? dynamic(o) : o.userData.farOnly);
+      if (far ? ok : ok && o.visible) { undo.push([o, o.material, o.visible]); o.material = dm; o.visible = true; } else if (o.visible) { undo.push([o, o.material, true]); o.visible = false; } });
+    renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); for (const [o, m, v] of undo) { if (m) o.material = m; o.visible = v; }
+  };
+  aim(shadowLightNear, e[0] + f[0] / h * 24 * a, e[1] - 1, e[2] + f[2] / h * 24 * a, NEAR_SIZE, 200, U.uShadowNear.value); pass(false, shadowRT[0], shadowLightNear);
+  // the far map holds only things that stand still, so it is drawn again only when we have walked on
+  const q = 45, cx = Math.round((e[0] + f[0] / h * 130 * a) / q) * q, cz = Math.round((e[2] + f[2] / h * 130 * a) / q) * q, key = cx + ',' + cz;
+  if (key !== farKey) { farKey = key; farCount++; aim(shadowLightFar, cx, 10, cz, FAR_SIZE, 450, U.uShadowFar.value); const t = U.uTime.value; U.uTime.value = 0; pass(true, shadowRT[1], shadowLightFar); U.uTime.value = t; }
+  renderer.setRenderTarget(old); renderer.setClearColor(_clr, al);
 }
 
 // ---------------- cave bake ----------------

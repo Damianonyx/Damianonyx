@@ -37,6 +37,8 @@ export function scatter(group, g, mat, mats, { cell = 70, shadow = true, range =
 }
 // hide what is too far away to matter
 export function cull(list, eye) { for (const m of list) { const s = m.boundingSphere || m.geometry.boundingSphere || (m.geometry.computeBoundingSphere(), m.geometry.boundingSphere); m.visible = Math.hypot(s.center.x - eye[0], s.center.y - eye[1], s.center.z - eye[2]) - s.radius < (m.userData.range || 1e9); } }
+// distance to our own eye along the way
+export function eyeDistance(journey, t0, t1, dt = 0.05) { const l = []; for (let t = t0; t < t1; t += dt) l.push([...journey.viewerEye(t, [0, 0, 0])]); const f = (x, y, z) => { let b = 1e9; for (const e of l) { const d = (e[0] - x) ** 2 + (e[1] - y) ** 2 + (e[2] - z) ** 2; if (d < b) b = d; } return Math.sqrt(b); }; f.list = l; return f; }
 // matrix: stand on normal n at p, turned by yaw, scaled
 const _a = new V3(), _b = new V3(), _c = new V3(), _q = new THREE.Quaternion(), _y = new V3(0, 1, 0);
 export function stand(p, n, yaw, sx, sy = sx, sz = sx, lift = 0) { _q.setFromUnitVectors(_y, _a.set(...n).normalize()); _q.multiply(new THREE.Quaternion().setFromAxisAngle(_y, yaw)); return new THREE.Matrix4().compose(_b.set(p[0] + _a.x * lift, p[1] + _a.y * lift, p[2] + _a.z * lift), _q, _c.set(sx, sy, sz)); }
@@ -47,5 +49,5 @@ export const earthMaterial = (T) => litMaterial({ name: 'earth', uniforms: { tS:
     if(g < 0.98){ triplanar(tS, tSN, vWorld, Ng, 34.0, a1, h1, n1, r1, c1); a = a1; h = h1; n = n1; r = r1; c = c1; if(d < 26.0){ float k = 1.0 - smoothstep(8.0, 26.0, d); triplanar(tS, tSN, vWorld + 7.7, Ng, 10.5, a1, h1, n1, r1, c1); a = mix(a, sqrt(a*a1)*1.12, k*0.75); n = mix(n, normalize(n + (n1 - Ng)*0.8), k); r = mix(r, r1, k*0.5); c *= mix(1.0, c1, k*0.6); } }
     if(g > 0.02){ triplanar(tG, tGN, vWorld, Ng, 22.0, a1, h1, n1, r1, c1); float k = smoothstep(0.25, 0.75, g + (h1 - h)*0.35); a = mix(a, a1, k); n = mix(n, n1, k); r = mix(r, r1, k); c = mix(c, c1, k); if(d < 20.0){ float q = (1.0 - smoothstep(7.0, 20.0, d))*k; triplanar(tG, tGN, vWorld + 3.1, Ng, 7.0, a1, h1, n1, r1, c1); a = mix(a, sqrt(a*a1)*1.05, q*0.8); n = mix(n, normalize(n + (n1 - Ng)*0.7), q); c *= mix(1.0, c1, q*0.6); } }
     float damp = smoothstep(0.55, 0.8, m)*(1.0 - g); a *= mix(vec3(1.0), vec3(0.62, 0.56, 0.52), damp); a *= mix(vec3(1.18, 1.0, 0.86), vec3(0.92, 0.98, 1.06), smoothstep(0.25, 0.75, vnoise(vWorld.xy*0.05 + vWorld.z*0.031)*0.5 + 0.5)); a = mix(a, a*vec3(0.50, 0.50, 0.42), vInfo.z);
-    s.albedo = a; s.normal = normalize(n); s.rough = mix(r, 0.42, damp*0.6); s.ao = vInfo.x*c; s.clear = damp*0.22; s.spec = 0.035;` });
+    a = mix(a, vec3(dot(a, vec3(0.3, 0.55, 0.15))), 0.24*(1.0 - g)); s.albedo = a; s.normal = normalize(n); s.rough = max(mix(r, 0.50, damp*0.6), mix(0.62, 0.40, damp)); s.ao = vInfo.x*c; s.clear = damp*0.10; s.spec = 0.028;` });
 export { V3 };

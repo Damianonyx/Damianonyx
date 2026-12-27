@@ -6,5 +6,5 @@ function bent(rAt, half, bend, rings = 40, seg = 20) {
   for (let i = 0; i < rings; i++) for (let j = 0; j < seg; j++) { const a = i * (seg + 1) + j, b = a + 1, c = a + seg + 1, d = c + 1; I.push(a, c, b, b, c, d); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(I); g.computeVertexNormals(); return g;
 }
-export const larvaGeometry = () => bent((v) => { const e = Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(v * 2 - 1), 2.6))), w = 0.44 + 0.38 * v; return Math.max(0.01, e * w * (1 + 0.055 * Math.sin(v * 82))); }, 1.9, 0.75, 78);
+export const larvaGeometry = (rings = 78, seg = 20) => bent((v) => { const e = Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(v * 2 - 1), 2.6))), w = 0.44 + 0.38 * v; return Math.max(0.01, e * w * (1 + 0.055 * Math.sin(v * 82))); }, 1.9, 0.75, rings, seg);
 export const cocoonGeometry = () => bent((v) => Math.max(0.01, 0.86 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(v * 2 - 1), 2.5)), 0.5)), 2.0, 0.12);

@@ -150,7 +150,7 @@ function mandibleSDF(x, y, z) {
   d = smax(d, -(sdCapsule(x, y, z, out - 0.12, 0.13, -0.25, out - 0.14, 0.1, -1.2, 0.012, 0.01)), 0.05); return smin(d, sdSphere(x, y, z, 0, 0, 0, 0.2), 0.1);
 }
 function buildMandible() {
-  const g = meshSDF(mandibleSDF, [-0.8, -0.4, -2.1], [0.4, 0.3, 0.2], 0.04 * LOD, { project: true });
+  const g = meshSDF(mandibleSDF, [-0.8, -0.4, -2.1], [0.4, 0.3, 0.2], 0.04 * Math.min(LOD, 1.9), { project: true });
   const mask = buildMask(g.position, g.position.length / 3, (x, y, z) => {
     const zt = Math.max(0, Math.min(1, (-z - 0.5) / 1.5)); // more translucent at tip
     const d = mandibleSDF(x, y, z);
@@ -247,7 +247,7 @@ export function lathe(profile, radial) {
 }
 
 // limb parts, unit length along Y; m = blackness, hairiness, translucency, cavity
-const row = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n)), sides = () => LOD > 1.2 ? 9 : 18, dense = (n) => LOD > 1.2 ? Math.ceil(n / 2) : n;
+const row = (n, f) => Array.from({ length: n + 1 }, (_, i) => f(i / n)), sides = () => LOD > 3 ? 5 : LOD > 1.4 ? 8 : 14, dense = (n) => LOD > 3 ? Math.ceil(n / 5) : LOD > 1.4 ? Math.ceil(n / 2.4) : Math.ceil(n * 0.75);
 function join(list) { // merge small geometries
   const g = new THREE.BufferGeometry(), at = { position: 3, normal: 3, mask: 4, uv: 2 }; let o = 0; const idx = []; for (const x of list) { for (const i of x.index.array) idx.push(i + o); o += x.attributes.position.count; }
   for (const k in at) { const l = list.map((x) => x.attributes[k].array), out = new Float32Array(l.reduce((q, x) => q + x.length, 0)); let p = 0; for (const x of l) { out.set(x, p); p += x.length; } g.setAttribute(k, new THREE.BufferAttribute(out, at[k])); } g.setIndex(idx); return g;
@@ -258,9 +258,9 @@ const buildCoxa = () => lathe(row(dense(12), (t) => ({ y: t, r: 0.25 * Math.pow(
 const buildFemur = () => lathe(row(dense(26), (t) => ({ y: t, r: (0.095 + 0.105 * Math.sin(Math.PI * Math.pow(t, 0.72)) ** 1.2 + 0.035 * smooth01(0.86, 0.96, t)) * (t < 0.04 ? 0.7 : 1), ox: 0.05 * Math.sin(Math.PI * t), m: [0.42 - 0.22 * smooth01(0.7, 1, t) - 0.15 * smooth01(0.2, 0, t), 0.25, 0.1, 0.62 + 0.38 * smooth01(0, 0.1, t) * smooth01(1, 0.93, t)] })), sides());
 const buildTibia = () => join([lathe(row(dense(22), (t) => ({ y: t, r: (0.075 + 0.045 * smooth01(0.02, 0.4, t) + 0.02 * smooth01(0.6, 1, t)) * (t > 0.97 ? 0.8 : 1), m: [0.32, 0.3, 0.14, 0.6 + 0.4 * smooth01(0, 0.08, t) * smooth01(1, 0.94, t)] })), sides()), thorn([0.05, 0.965, 0.07], [0.25, 0.9, 0.55], [-0.1, 0.1, -0.35], 0.34, 0.028, 0.33, [0.1, 0, 0.4, 1]), thorn([-0.05, 0.965, 0.07], [-0.25, 0.9, 0.55], [0.1, 0.1, -0.35], 0.28, 0.024, 0.33, [0.1, 0, 0.4, 1])]);
 const TARSUS = [0, 0.44, 0.60, 0.72, 0.81, 0.95];
-const buildTarsus = () => join([lathe(TARSUS.slice(0, 5).flatMap((a, i) => { const b = TARSUS[i + 1], n = LOD > 1.2 ? 3 : 7, w = 0.066 - 0.004 * i; return row(n, (t) => ({ y: a + (b - a) * (0.02 + 0.96 * t), r: w * (t === 0 ? 0.55 : t === 1 ? 0.7 : 0.78 + 0.32 * t), m: [0.22, 0.4, 0.2, t === 0 || t === 1 ? 0.5 : 1] })); }), LOD > 1.2 ? 7 : 14), ...[1, -1].map((g) => thorn([0.022 * g, 0.94, 0], [0.62 * g, 0.62, 0.25], [-0.05 * g, 0.42, -0.55], 0.19, 0.023, 0.67, [0.35, 0, 0.35, 1])), thorn([0, 0.93, 0], [0, 1, -0.1], [0, 0, 0], 0.075, 0.035, 0.67, [0, 0, 0.6, 1])]);
+const buildTarsus = () => join([lathe(TARSUS.slice(0, 5).flatMap((a, i) => { const b = TARSUS[i + 1], n = LOD > 3 ? 1 : LOD > 1.4 ? 2 : 5, w = 0.066 - 0.004 * i; return row(n, (t) => ({ y: a + (b - a) * (0.02 + 0.96 * t), r: w * (t === 0 ? 0.55 : t === 1 ? 0.7 : 0.78 + 0.32 * t), m: [0.22, 0.4, 0.2, t === 0 || t === 1 ? 0.5 : 1] })); }), LOD > 3 ? 4 : LOD > 1.4 ? 6 : 11), ...[1, -1].map((g) => thorn([0.022 * g, 0.94, 0], [0.62 * g, 0.62, 0.25], [-0.05 * g, 0.42, -0.55], 0.19, 0.023, 0.67, [0.35, 0, 0.35, 1])), thorn([0, 0.93, 0], [0, 1, -0.1], [0, 0, 0], 0.075, 0.035, 0.67, [0, 0, 0.6, 1])]);
 const buildScape = () => lathe(row(dense(26), (t) => ({ y: t, r: t < 0.05 ? 0.115 * Math.sqrt(Math.max(0.1, 1 - (1 - t / 0.05) ** 2)) : 0.066 + 0.042 * smooth01(0.06, 0.95, t) + 0.012 * smooth01(0.92, 0.98, t), oz: -0.05 * Math.sin(Math.PI * t), m: [0.2 + 0.25 * t, 0.3, 0.12, 0.75 + 0.25 * smooth01(0, 0.1, t)] })), sides());
-const buildFuniculus = () => lathe(Array.from({ length: 11 }, (_, i) => row(LOD > 1.2 ? 2 : 5, (t) => ({ y: (i + 0.03 + 0.94 * t) / 11, r: (0.066 + 0.036 * smooth01(0, 8, i)) * (t === 0 ? 0.6 : 0.72 + 0.33 * Math.sin(Math.PI * Math.min(0.92, 0.15 + 0.8 * t))) * (i === 10 ? 1 - 0.7 * t ** 3 : 1), m: [0.45 + 0.03 * i, 0.9, 0.3, t === 0 ? 0.45 : 1] }))).flat(), LOD > 1.2 ? 7 : 14);
+const buildFuniculus = () => lathe(Array.from({ length: 11 }, (_, i) => row(LOD > 3 ? 1 : LOD > 1.4 ? 2 : 5, (t) => ({ y: (i + 0.03 + 0.94 * t) / 11, r: (0.066 + 0.036 * smooth01(0, 8, i)) * (t === 0 ? 0.6 : 0.72 + 0.33 * Math.sin(Math.PI * Math.min(0.92, 0.15 + 0.8 * t))) * (i === 10 ? 1 - 0.7 * t ** 3 : 1), m: [0.45 + 0.03 * i, 0.9, 0.3, t === 0 ? 0.45 : 1] }))).flat(), LOD > 3 ? 4 : LOD > 1.4 ? 6 : 11);
 
 // ---------- hairs: thin three-sided spikes, spread by area and hairiness, leaning towards the tail ----------
 export function buildHairs(geometry, count, seed, minLen, maxLen, rad = 0.011, lean = 0.55) {
@@ -278,7 +278,7 @@ export function buildHairs(geometry, count, seed, minLen, maxLen, rad = 0.011, l
   const g = toBufferGeometry(pos, nor, mask, uv, new Uint32Array(count * 9).map((_, i) => i)); return g;
 }
 export function hairMaterial(tint = true) { // pale golden bristles that light up against the sun
-  return litMaterial({ name: 'bristle', tint, fragment: `s.albedo = vec3(0.30, 0.17, 0.065); s.rough = 0.4; s.spec = 0.045; s.trans = vec3(0.62, 0.36, 0.13); s.wrap = 0.5;` });
+  return litMaterial({ name: 'bristle', tint, fragment: `s.albedo = vec3(0.21, 0.125, 0.055); s.rough = 0.4; s.spec = 0.045; s.trans = vec3(0.38, 0.23, 0.095); s.wrap = 0.5;` });
 }
 
 // ---------- material ----------
@@ -298,9 +298,9 @@ export function antMaterial(T, extra = {}) {
     s.albedo = vec3(0.012, 0.008, 0.006); s.rough = mix(0.32, 0.16, k); s.clear = 0.7; s.normal = normalize(Ng + (dFdx(vWorld)*hn.x + dFdy(vWorld)*hn.y)*0.0 + k*0.35*(vec3(hn.x, hn.y, -hn.x)*0.8));
   ` : `
     vec3 al, wn; float h, ro, cav; triplanar(tChi, tChiN, vObj, normalize(vON), ${CHITIN_TILE.toFixed(1)}, al, h, wn, ro, cav);
-    vec3 base = mix(vec3(0.142, 0.037, 0.0145), vec3(0.0135, 0.0088, 0.0072), sat(vMask.x)) ${instanced ? '* vTint' : ''};
+    vec3 base = mix(${firstPerson ? 'vec3(0.082, 0.027, 0.0125)' : 'vec3(0.142, 0.037, 0.0145)'}, vec3(0.0135, 0.0088, 0.0072), sat(vMask.x)) ${instanced ? '* vTint' : ''};
     s.albedo = base*mix(0.75, 1.3, h); s.normal = normalize(Ng + (wn - normalize(vON))*0.55); s.rough = clamp(0.30 + 0.28*(ro - 0.4) + 0.10*(1.0 - vMask.x), 0.2, 0.65);
-    s.spec = 0.05; s.clear = 0.22; s.ao = vMask.w*mix(0.7, 1.0, cav); s.trans = vec3(0.22, 0.06, 0.016)*vMask.z*0.5; s.sheen = vMask.y*1.1; s.wrap = 0.08;
+    s.spec = 0.045; s.clear = ${firstPerson ? '0.12' : '0.20'}; s.ao = vMask.w*mix(0.7, 1.0, cav); s.trans = vec3(0.22, 0.06, 0.016)*vMask.z*0.5; s.sheen = vMask.y*1.1; s.wrap = 0.08;
   `;
 
   const mat = litMaterial({

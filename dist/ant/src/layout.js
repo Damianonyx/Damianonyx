@@ -2,7 +2,7 @@ import { rng, clamp, sat, lerp, mix, smoothstep, smin, smax, noise2, noise3, fbm
 
 // ---- constants ----------------------------------------------------------
 const PI = Math.PI;
-export const SUN = (() => { const v = [0.08, 0.60, -0.80]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })();
+export const SUN = (() => { const v = [-0.56, 0.68, -0.57]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })();
 export const MOUND = { cx: 0, cz: 0, craterR: 20, craterH: 12, rimH: 22, rimR: 98 };
 
 // TUNNELS name -> [x,y,z,r]
@@ -24,11 +24,11 @@ export const CHAMBERS = [
 ];
 export const VENTS = [
   { pos: [0, 30, 0], col: [0.80, 0.92, 1.0], power: 5.0, reach: 95 },
-  { pos: [106, -57.5, 22], col: [1.0, 0.83, 0.60], power: 3.6, reach: 62 },
-  { pos: [150, -71.5, 57], col: [1.0, 0.76, 0.48], power: 2.6, reach: 52 },
+  { pos: [106, -57.5, 22], col: [1.0, 0.90, 0.75], power: 3.6, reach: 62 },
+  { pos: [150, -71.5, 57], col: [1.0, 0.86, 0.68], power: 2.6, reach: 52 },
   { pos: [64, -47.5, -31], col: [0.92, 0.90, 0.82], power: 2.6, reach: 46 },
-  { pos: [-9, -37.5, 53], col: [1.0, 0.78, 0.48], power: 3.4, reach: 58 },
-  { pos: [-50, -53.5, 65.5], col: [1.0, 0.70, 0.38], power: 3.2, reach: 62 }
+  { pos: [-9, -37.5, 53], col: [1.0, 0.86, 0.67], power: 3.4, reach: 58 },
+  { pos: [-50, -53.5, 65.5], col: [1.0, 0.83, 0.62], power: 3.2, reach: 62 }
 ];
 export const PEBBLE = { c: [-36, -6, -154], r: [19, 16.5, 16] };
 export const TWIG = { a: [-72, 2.2, -78], b: [-28, 3.4, -92], ra: 3.2, rb: 2.4 };
