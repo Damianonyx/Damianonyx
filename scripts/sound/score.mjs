@@ -1675,6 +1675,7 @@ function main() {
   /* look-ahead limiter to -1 dBFS */
   {
     const ceil = dbv(-1.0);
+    const TRIM = dbv(-1.4);        // headroom, so that AAC and MP3 encoding never overshoot
     const LA = Math.round(0.005 * SR);
     const g = new Float32Array(N);
     let env = 1;
@@ -1687,7 +1688,7 @@ function main() {
       g[i] = env;
     }
     for (let i = 0; i < N; i++) {
-      const gg = g[Math.min(N - 1, i + LA)];
+      const gg = g[Math.min(N - 1, i + LA)] * TRIM;
       ML[i] *= gg; MR[i] *= gg;
     }
   }
