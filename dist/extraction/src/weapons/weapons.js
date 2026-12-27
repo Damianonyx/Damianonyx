@@ -3,7 +3,7 @@
 // reload state machine, penetration, stats, checkpoint snapshot.
 // Deterministic: all randomness from G.rng (gameplay) / G.rngFx (cosmetic).
 
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, lerp, damp } from '../core/math.js';
 
 const DEG = Math.PI / 180;

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 
 /* ============================================================================
    LAST EXTRACTION — GPU texture baker
@@ -1424,7 +1424,7 @@ function arrayTarget (size, depth) {
 }
 
 /* ============================================================ bakeTextures */
-export function bakeTextures (renderer, size = 1024) {
+export async function bakeTextures (renderer, size = 1024, opts = {}) {
     const depth = WORLD.length;
     const prevRT = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -1475,12 +1475,25 @@ export function bakeTextures (renderer, size = 1024) {
         quad.mesh.material = detailMat;
         renderLayer(renderer, quad, detailRT, i);
         quad.mesh.material = albedoMat;
+
+        /* Yield between layers: the driver gets to retire the queued work
+           instead of accumulating one enormous command buffer.  Nothing is
+           drawn in between, so the pixels are identical to a single burst. */
+        renderer.getContext().flush();
+        if (opts.onProgress) opts.onProgress((i + 1) / depth);
+        if (opts.tick) {
+            await opts.tick();
+            renderer.autoClear = true;
+            renderer.setScissorTest(false);
+        }
     }
 
     /* one mipmap generation per array, raw GL */
     albedoRT.texture.minFilter = THREE.LinearMipmapLinearFilter;
     detailRT.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    if (opts.tick) await opts.tick();
     finalizeArray(renderer, albedoRT);
+    if (opts.tick) await opts.tick();
     finalizeArray(renderer, detailRT);
 
     renderer.setRenderTarget(prevRT);
@@ -1513,7 +1526,7 @@ export const DETAIL_SIZE = new Float32Array([
     0.20, 0.025
 ]);
 
-export function bakeDetail (renderer, size = 512) {
+export async function bakeDetail (renderer, size = 512, opts = {}) {
     const depth = DETAIL_SIZE.length;
     const prevRT = renderer.getRenderTarget();
     const prevAutoClear = renderer.autoClear;
@@ -1544,9 +1557,18 @@ export function bakeDetail (renderer, size = 512) {
         mat.uniforms.uLayer.value = i;
         mat.uniforms.uSize.value = DETAIL_SIZE[i];
         renderLayer(renderer, quad, rt, i);
+
+        renderer.getContext().flush();
+        if (opts.onProgress) opts.onProgress((i + 1) / depth);
+        if (opts.tick) {
+            await opts.tick();
+            renderer.autoClear = true;
+            renderer.setScissorTest(false);
+        }
     }
 
     rt.texture.minFilter = THREE.LinearMipmapLinearFilter;
+    if (opts.tick) await opts.tick();
     finalizeArray(renderer, rt);
 
     renderer.setRenderTarget(prevRT);

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, lerp, damp, TAU } from '../core/math.js';
 
 // ---------------------------------------------------------------------------

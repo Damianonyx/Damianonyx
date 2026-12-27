@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, lerp, damp, smoothstep, angDiff, easeInOut, TAU } from '../core/math.js';
 import { posOf, aimQuat, lookQuat, frameQuat, ik2, Spring, SpringV3 } from '../actors/ik.js';
 

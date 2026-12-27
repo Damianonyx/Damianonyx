@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { Rig } from './rig.js';
 import { ik2 } from './ik.js';
 import { clamp, TAU } from '../core/math.js';

@@ -3,7 +3,7 @@
 // the shared contract; this file wires them together and adapts the handful of
 // places where two modules disagree (see NOTES at the bottom of this file).
 
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { Rng } from './core/rng.js';
 import { Events } from './core/events.js';
 import { loadModels } from './core/models.js';
@@ -115,6 +115,12 @@ function stage(name) {
   }
   _stageName = name;
   _stageStart = t;
+  // The boot screen / test harness reads the in-flight stage so it can report
+  // where a failure happened (webglcontextlost, compile timeout, ...).
+  LX.stage = name;
+}
+function bootApi() {
+  return (typeof window !== 'undefined' && window.__boot && typeof window.__boot === 'object') ? window.__boot : null;
 }
 
 const LX = {
@@ -138,12 +144,29 @@ Object.defineProperty(LX, 'demo', {
 // ---------------------------------------------------------------------------
 function tick() {
   return new Promise(function (resolve) {
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function () { resolve(); });
-    else setTimeout(resolve, 0);
+    let done = false;
+    const finish = function () { if (!done) { done = true; resolve(); } };
+    // rAF fires before the browser paints, so a following long synchronous
+    // stage would start with nothing on screen yet.  Resolve on a later task
+    // *inside* the frame callback instead, which is after the paint.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(function () { setTimeout(finish, 0); });
+    } else {
+      setTimeout(finish, 0);
+    }
+    // rAF never fires in a hidden / throttled tab: never stall the boot there.
+    setTimeout(finish, 400);
   });
 }
 
 function prog(p, label) {
+  const api = bootApi();
+  if (api) {
+    // The static boot screen exists from the first byte of HTML, unlike
+    // `menus` (created at stage 14), so it is the primary progress sink.
+    if (typeof api.set === 'function') { try { api.set(p, label); } catch (e) { /* ignore */ } }
+    return;
+  }
   if (menus) { try { menus.showLoading(p, label); } catch (e) { /* ignore */ } }
 }
 
@@ -288,6 +311,19 @@ async function boot() {
   // before boot() so they would still be null.
   LX.viewCanvas = viewCanvas;
   LX.hudCanvas = hudCanvas;
+  // A lost context is fatal during boot (the GPU process died / was reset) and
+  // only a message once the game is live.  Registered here so it is armed
+  // before the first real GL work, not at stage 14.
+  viewCanvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    if (LX.ready !== true) {
+      const name = _stageName || 'boot';
+      LX.error = 'context lost during ' + name;
+      fail(new Error('The graphics chip ran out of memory or was reset (stage: ' + name + ')'));
+    } else {
+      showMessage('Graphics context lost. Please reload the page.');
+    }
+  });
 
   // 1. WebGL2 -------------------------------------------------------------
   const testCanvas = document.createElement('canvas');
@@ -354,8 +390,15 @@ async function boot() {
   await tick();
   const texSize = preset.textureSize;
   const detSize = preset.detailSize;
-  const tex = await bakeTextures(renderer, texSize);
-  const det = await bakeDetail(renderer, detSize);
+  const tex = await bakeTextures(renderer, texSize, {
+    tick: tick,
+    onProgress: function (p) { prog(0.06 + 0.07 * p, 'Building textures'); }
+  });
+  const det = await bakeDetail(renderer, detSize, {
+    tick: tick,
+    onProgress: function (p) { prog(0.13 + 0.05 * p, 'Building textures'); }
+  });
+  await tick();
   const signs = await bakeSigns(renderer);
   const tb = texBundle(tex);
   const albedo = tb.albedo;
@@ -386,7 +429,7 @@ async function boot() {
   prog(0.12, 'Loading models');
   await tick();
   G.models = await loadModels(MODEL_NAMES, function (p, name) {
-    prog(0.12 + 0.30 * p, 'Loading ' + name);
+    prog(0.18 + 0.24 * p, 'Loading ' + name);
   });
 
   // 7. Level + physics + nav ---------------------------------------------
@@ -411,31 +454,31 @@ async function boot() {
 
   // 8. Fx + audio ---------------------------------------------------------
   stage('audio');
-  prog(0.47, 'Preparing effects');
+  prog(0.44, 'Preparing effects');
   await tick();
   G.fx = new Fx(G);
-  prog(0.50, 'Synthesising audio');
+  prog(0.46, 'Synthesising audio');
   await tick();
-  await initAudio(function (p) { prog(0.50 + 0.06 * p, 'Synthesising audio'); });
+  await initAudio(function (p) { prog(0.46 + 0.06 * p, 'Synthesising audio'); });
 
   // 9. City + interiors + dressing + props -------------------------------
   stage('city');
-  prog(0.58, 'Building city');
+  prog(0.54, 'Building city');
   await tick();
   const group = new THREE.Group();
   group.name = 'world';
   G.scene.add(group);
   G.city = buildCity(G, group);
-  prog(0.64, 'Building interiors');
+  prog(0.60, 'Building interiors');
   await tick();
   const batch = new GeoBatch(32, signs);
   const ab = makeLayerAdapter(batch, LAYER);
   G.interiors = buildInteriors(G, ab, group);
-  prog(0.68, 'Dressing streets');
+  prog(0.64, 'Dressing streets');
   await tick();
   G.dressing = buildDressing(G, ab, group);
   ab.build(group, G.gfx.world);
-  prog(0.72, 'Placing props');
+  prog(0.68, 'Placing props');
   await tick();
   G.placedProps = placeProps(G, group);
   G.props = new Props(G);
@@ -443,7 +486,7 @@ async function boot() {
 
   // 10. Weather + items ---------------------------------------------------
   stage('weather');
-  prog(0.75, 'Starting weather');
+  prog(0.71, 'Starting weather');
   await tick();
   G.weather = new Weather(G);
   G.pickups = new Pickups(G);
@@ -455,7 +498,7 @@ async function boot() {
 
   // 11. Actors ------------------------------------------------------------
   stage('actors');
-  prog(0.79, 'Spawning player');
+  prog(0.75, 'Spawning player');
   await tick();
   G.player = new Player(G);
   G.zombies = new Zombies(G);
@@ -466,7 +509,7 @@ async function boot() {
 
   // 12. Mission -----------------------------------------------------------
   stage('mission');
-  prog(0.86, 'Briefing');
+  prog(0.82, 'Briefing');
   await tick();
   G.director = new Director(G);
   G.mission = new Mission(G);
@@ -474,7 +517,7 @@ async function boot() {
 
   // 13. Input / UI --------------------------------------------------------
   stage('input');
-  prog(0.90, 'Wiring input');
+  prog(0.86, 'Wiring input');
   await tick();
   G.input = new Input(G, viewCanvas);
   G.touch = new TouchControls(G, G.input);
@@ -504,10 +547,6 @@ async function boot() {
     // Demo and bot modes are unattended: never pause on tab hide.
     if (document.hidden && G.state === 'play' && !manual && !G.demo && !G.bot) pauseGame();
   });
-  viewCanvas.addEventListener('webglcontextlost', function (e) {
-    e.preventDefault();
-    showMessage('Graphics context lost. Please reload the page.');
-  });
   const fsBtn = document.querySelector('[data-act="fullscreen"]');
   if (fsBtn) fsBtn.addEventListener('click', toggleFullscreen);
 
@@ -529,10 +568,21 @@ async function boot() {
 
   // 16. Warm-up -----------------------------------------------------------
   stage('warmup');
-  prog(0.95, 'Compiling shaders');
+  prog(0.90, 'Compiling shaders');
   await tick();
   try { G.camCtl.update(0.016); } catch (e) { /* ignore */ }
-  try { renderer.compile(G.scene, G.camera); } catch (e) { console.warn('[LX] compile', e); }
+  try {
+    if (typeof renderer.compileAsync === 'function') {
+      // Parallel shader compilation: never block boot longer than 20 s on it.
+      await Promise.race([
+        renderer.compileAsync(G.scene, G.camera),
+        new Promise(function (resolve) { setTimeout(resolve, 20000); })
+      ]);
+    } else {
+      renderer.compile(G.scene, G.camera);
+    }
+  } catch (e) { console.warn('[LX] compile', e); }
+  await tick();
   try {
     G.dt = 1 / 60; G.time = 0; G.frame = 0;
     G.gfx.render(G);
@@ -545,7 +595,7 @@ async function boot() {
 
   // 17. Ready -------------------------------------------------------------
   stage('ready');
-  prog(1.0, 'Ready');
+  prog(0.98, 'Ready');
   await tick();
   stage('done');
   LX.ready = true;
@@ -564,6 +614,9 @@ async function boot() {
   /* One sync after the state has been chosen, so the controls are correct from
      the very first frame (and in manual mode, where no loop runs). */
   if (G.touch && typeof G.touch.sync === 'function') G.touch.sync();
+  // The boot screen fades out only now: the title / demo / mission is up.
+  const api = bootApi();
+  if (api && typeof api.done === 'function') { try { api.done(); } catch (e) { /* ignore */ } }
   if (!manual) startLoop();
 }
 
@@ -979,8 +1032,14 @@ function fail(err) {
   LX.error = stack;
   console.error('[LX] boot failed:', err);
   const msg = err && err.message ? err.message : String(err);
-  if (menus) { try { menus.showLoading(0, 'Error: ' + msg); } catch (e) { /* ignore */ } }
-  showMessage('Failed to start: ' + msg);
+  const api = bootApi();
+  if (api && typeof api.fail === 'function') {
+    // The static boot screen reports the failure itself.
+    try { api.fail(stack || msg); } catch (e) { /* ignore */ }
+  } else {
+    if (menus) { try { menus.showLoading(0, 'Error: ' + msg); } catch (e) { /* ignore */ } }
+    showMessage('Failed to start: ' + msg);
+  }
   document.documentElement.dataset.ready = 'error';
 }
 

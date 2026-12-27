@@ -23,10 +23,104 @@
   } catch (e) { document.documentElement.classList.add('no-webgl'); window.__noWebGL2 = true; }
 })();
 </script>
+<style>
+#boot{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#07090b;color:#e8e4dc;padding:24px;text-align:center;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+#boot h1{margin:0 0 22px;font-weight:700;letter-spacing:.18em;font-size:clamp(26px,6vw,48px);line-height:1.1}
+#boot-bar{width:100%;max-width:420px;height:3px;background:rgba(232,228,220,.14);overflow:hidden}
+#boot-fill{height:100%;width:4%;background:#e8a33d;transition:width .25s ease}
+#boot-step{font-size:15px;margin:16px 0 0}
+#boot-note{font-size:14px;opacity:.65;margin:8px 0 0;max-width:44ch;animation:boot-pulse 2.6s ease-in-out infinite}
+@keyframes boot-pulse{0%,100%{opacity:.4}50%{opacity:.8}}
+#boot-err{box-sizing:border-box;width:100%;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-user-select:text;user-select:text;touch-action:pan-y;font-size:13px;line-height:1.45;max-width:60ch;max-height:40vh;overflow:auto;border:1px solid #c4362b;padding:12px;margin:18px 0 0;text-align:left;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+#boot-btns{margin:18px 0 0;display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+#boot-btns a{display:inline-flex;align-items:center;justify-content:center;height:44px;padding:0 20px;border:1px solid #e8a33d;color:#07090b;background:#e8a33d;text-decoration:none;font-size:15px;font-weight:600}
+#boot-btns a#boot-low{background:transparent;color:#e8e4dc;border-color:rgba(232,228,220,.4)}
+#boot[hidden]{display:none}
+#boot [hidden]{display:none!important}
+.no-webgl #boot{display:none}
+#boot.failed #boot-bar{display:none}
+#boot.failed #boot-note{animation:none;opacity:.65}
+@media (prefers-reduced-motion: reduce){#boot-note{animation:none;opacity:.65}}
+</style>
 <link rel="stylesheet" href="./style.css">
-<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
 </head>
 <body>
+<div id="boot" role="status">
+  <h1>LAST EXTRACTION</h1>
+  <div id="boot-bar"><div id="boot-fill" style="width:4%"></div></div>
+  <p id="boot-step">Loading… 0%</p>
+  <p id="boot-note">The first start can take up to a minute. Please keep this page open.</p>
+  <pre id="boot-err" hidden></pre>
+  <p id="boot-btns" hidden><a id="boot-retry" href="#">Try again</a> <a id="boot-low" href="#">Try with lowest graphics</a></p>
+</div>
+<script>
+(function () {
+  var done = false, failed = false;
+  function el(id) { return document.getElementById(id); }
+  var boot = el('boot'), fill = el('boot-fill'), step = el('boot-step'),
+      note = el('boot-note'), err = el('boot-err'), btns = el('boot-btns'),
+      retry = el('boot-retry'), low = el('boot-low');
+  function pct(p) { return Math.max(0, Math.min(1, p)) * 100; }
+  function apiSet(p, label) {
+    if (done || failed) return;
+    var n = Math.round(pct(p));
+    if (fill) fill.style.width = Math.max(4, n) + '%';
+    if (step) step.textContent = (label || 'Loading') + '… ' + n + '%';
+  }
+  function apiDone() {
+    if (done) return;
+    done = true;
+    if (boot) boot.hidden = true;
+  }
+  function apiFail(msg) {
+    if (done || failed) return;
+    failed = true;
+    var text = String(msg == null ? 'Unknown error' : msg);
+    if (text.length > 600) text = text.slice(0, 600);
+    var info = text + '\n' + navigator.userAgent + '\n' +
+      window.innerWidth + 'x' + window.innerHeight + ' @' + window.devicePixelRatio;
+    if (boot) boot.classList.add('failed');
+    if (step) step.textContent = 'The game could not start';
+    if (note) note.textContent = 'Please send a screenshot of this page so it can be fixed.';
+    if (err) { err.textContent = info; err.hidden = false; }
+    if (btns) btns.hidden = false;
+    if (retry) retry.href = location.href;
+    if (low) low.href = location.pathname + '?quality=low&tex=256&scale=0.45';
+  }
+  window.__boot = { set: apiSet, done: apiDone, fail: apiFail };
+  try {
+    window.addEventListener('error', function (e) {
+      if (done) return;
+      var t = e.target;
+      if (t && t !== window && (t.src || t.href)) {
+        apiFail('Could not load ' + (t.src || t.href));
+      } else if (e.message) {
+        apiFail(e.message + (e.filename ? ' (' + e.filename + ':' + e.lineno + ')' : ''));
+      }
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      if (done) return;
+      var r = e.reason;
+      apiFail(r && r.stack ? r.stack : r);
+    });
+  } catch (e) {}
+  try {
+    var s = window.HTMLScriptElement;
+    var noMod = false;
+    if (s && typeof s.supports === 'function') {
+      noMod = !s.supports('module');
+    } else {
+      noMod = !('noModule' in s.prototype);
+    }
+    if (noMod) apiFail('This browser is too old for the game. Please update it.');
+  } catch (e) {}
+  try {
+    setTimeout(function () {
+      if (!done && !failed && note) note.textContent = 'Still working. Older devices need longer.';
+    }, 20000);
+  } catch (e) {}
+})();
+</script>
 <canvas id="view" aria-label="Game view"></canvas>
 <canvas id="hud" aria-hidden="true"></canvas>
 <div id="ui"></div>

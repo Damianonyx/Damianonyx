@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, damp, lerp } from '../core/math.js';
 
 const UP = new THREE.Vector3(0, 1, 0);

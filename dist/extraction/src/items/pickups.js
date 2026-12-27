@@ -2,7 +2,7 @@
 // Baked-model pickups with a subtle rim glint, auto ammo pickup, prompts,
 // need-based zombie drops, toast events, checkpoint snapshot.
 
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp } from '../core/math.js';
 
 function makeGlowTexture () {

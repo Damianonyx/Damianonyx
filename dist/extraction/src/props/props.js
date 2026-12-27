@@ -3,7 +3,7 @@
 // breakable barricades, vehicles (alarms / fire / explosion),
 // generator, ladders, light fittings, gun case, rigid debris, checkpoint state.
 
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { clamp, lerp, damp, smoothstep } from '../core/math.js';
 
 const UP = new THREE.Vector3(0, 1, 0);

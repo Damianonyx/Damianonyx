@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import * as PIPE from '../gfx/pipeline.js';
 import { clamp, lerp, smoothstep, TAU } from '../core/math.js';
 import { FR, KIND, makeFXMaterial } from './particles.js';

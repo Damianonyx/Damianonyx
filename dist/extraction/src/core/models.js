@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../../vendor/three.module.js';
 import { MeshoptDecoder } from '../../vendor/meshopt_decoder.mjs';
 
 export async function parseModel(arrayBuffer) {
