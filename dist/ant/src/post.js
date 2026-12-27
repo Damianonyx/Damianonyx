@@ -1,6 +1,7 @@
 // post.js: linear HDR frame -> finished picture. Half-size work buffer (colour + circle of confusion), ambient occlusion,
 // light shafts, lens blur, bloom, then one full-size pass that puts everything together.
 import * as THREE from 'three';
+import { MOUTH_GLSL } from './light.js';
 
 const GEO = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
 const VERT = 'out vec2 vUv; void main(){ vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -42,9 +43,10 @@ export function createPost(renderer, width, height, opts = {}) {
   const mAOblur = mat(`uniform sampler2D tSrc, tDepth; uniform vec2 uPx; void main(){ float z = linZ(texture(tDepth, vUv).r), s = 0.0, w = 0.0; for(int i=-2;i<=1;i++){ vec2 q = vUv + uPx*(float(i) + 0.5); float k = 1.0/(0.04 + abs(linZ(texture(tDepth, q).r) - z)/z*4.0); s += texture(tSrc, q).r*k; w += k; } o = vec4(s/w); }`);
   // sun shafts through the grass, quarter size
   const mVol = mat(`uniform sampler2D tDepth; uniform sampler2DShadow uShadowNearTex, uShadowFarTex; uniform mat4 uShadowNear, uShadowFar, uCam; uniform vec3 uSunDir, uSunCol;
+    ${MOUTH_GLSL}
     void main(){ float z = linZ(texture(tDepth, vUv).r); vec3 v = vec3((vUv*2.0 - 1.0)*uTan, -1.0); float L = min(z*length(v), 300.0); vec3 d = normalize(mat3(uCam)*v), e = uCam[3].xyz; float j = ign(gl_FragCoord.xy), s = 0.0, prev = 0.0;
     for(int i=0;i<16;i++){ float f = (float(i) + j)/16.0, t = L*f*f, dt = t - prev; prev = t; vec3 p = e + d*t; vec3 q = (uShadowNear*vec4(p, 1.0)).xyz; float k; if(max(abs(q.x - 0.5), abs(q.y - 0.5)) < 0.48) k = texture(uShadowNearTex, q); else { q = (uShadowFar*vec4(p, 1.0)).xyz; k = max(abs(q.x - 0.5), abs(q.y - 0.5)) < 0.49 ? texture(uShadowFarTex, vec3(q.xy, q.z - 0.001)) : 1.0; }
-      s += k*dt*exp(-max(p.y, 0.0)/70.0)*(0.75 + 0.5*sin(p.x*0.07 + p.z*0.05 + uTime*0.2)*sin(p.y*0.11 - p.z*0.06)); }
+      s += k*mouthSun(p)*dt*exp(-max(p.y, 0.0)/70.0)*(0.75 + 0.5*sin(p.x*0.07 + p.z*0.05 + uTime*0.2)*sin(p.y*0.11 - p.z*0.06)); }
     float c = dot(d, uSunDir), g = 0.62, ph = (1.0 - g*g)/pow(1.0 + g*g - 2.0*g*c, 1.5)*0.0796; o = vec4(uSunCol*vec3(1.0, 0.95, 0.82)*s*ph*0.0042, z); }`, {});
   const mVolBlur = mat(`uniform sampler2D tSrc; uniform vec2 uPx; void main(){ vec4 c = texture(tSrc, vUv); vec3 s = c.rgb; float w = 1.0; for(int i=-2;i<=2;i++){ if(i == 0) continue; vec4 a = texture(tSrc, vUv + uPx*float(i)*1.3); float k = 1.0/(1.0 + abs(a.a - c.a)/c.a*8.0); s += a.rgb*k; w += k; } o = vec4(s/w, c.a); }`);
   // lens: every sample that is blurred widely enough to reach us counts

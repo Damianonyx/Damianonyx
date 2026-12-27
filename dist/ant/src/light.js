@@ -50,6 +50,15 @@ float fbm3(vec3 p){ float a=0.5,s=0.0; for(int i=0;i<3;i++){ s+=a*vnoise(p); p=p
 `;
 
 // env sampler; assumes uniform sampler2D uEnv is declared by the includer
+export const MOUTH_GLSL = `
+// Underground the sun arrives only through the shaft: its ray has to pass every one of these openings above the point.
+const vec4 SHAFT[5] = vec4[5](vec4(0.2,11.0,0.2,10.8), vec4(2.6,2.0,1.6,10.2), vec4(8.3,-7.0,5.6,10.4), vec4(15.4,-16.0,9.3,11.0), vec4(24.3,-25.0,11.6,11.8));
+float mouthSun(vec3 p){
+  if(p.y > 11.0 || (p.y > -4.0 && dot(p.xz, p.xz) > 676.0)) return 1.0;
+  float k = 1.0; for(int i=0;i<5;i++){ vec4 d = SHAFT[i]; if(p.y < d.y) k *= 1.0 - smoothstep(d.w, d.w + 1.5, length(p.xz + uSunDir.xz*((d.y - p.y)/uSunDir.y) - d.xz)); }
+  return k;
+}
+`;
 export const ENV_GLSL = `
 vec3 envLod(vec3 dir, float lod){
   float u = atan(dir.x, -dir.z)/(2.0*3.14159265)+0.5;
@@ -182,6 +191,7 @@ vec3 skyIrr(vec3 n){
   vec3 hor = mix(horA, horS, pow(sat(dot(hxz, normalize(uSunDir.xz+vec2(1e-5,1e-5)))),3.0));
   return y >= 0.0 ? mix(hor, up, pow(y,0.6)) : mix(hor, dn, pow(-y,0.5));
 }
+${MOUTH_GLSL}
 float sunShadow(vec3 wp, vec3 n){
   float nl = dot(n, uSunDir); n = n*(nl < 0.0 ? -1.0 : 1.0); vec3 lift = uSunDir*(1.0 - abs(nl));
   vec3 q = (uShadowNear*vec4(wp + n*0.10 + lift*0.14, 1.0)).xyz; vec2 e = abs(q.xy - 0.5);
@@ -231,7 +241,7 @@ vec3 shadeSurface(Surface s, vec3 wp, vec3 V){
     float NoL = dot(n,L);
     float diff = sat((NoL + s.wrap)/(1.0 + s.wrap));
     float tr = max(max(s.trans.r, s.trans.g), s.trans.b);
-    if(diff>0.0 || tr>0.0) sh = sunShadow(wp, n);
+    if(diff>0.0 || tr>0.0) { sh = mouthSun(wp); if(sh > 0.002) sh *= sunShadow(wp, n); }
     vec3 spec = ggx(n,V,L,vec3(s.spec),max(s.rough,0.045));
     if(s.clear>0.001) spec += s.clear*ggx(n,V,L,vec3(0.04),0.08);
     col += uSunCol*sh*(s.albedo*diff + spec*max(NoL,0.0));
@@ -720,7 +730,7 @@ export function updateLight(F, camera) {
   U.uTime.value = F.t;
   U.uCamPos.value.set(F.eye[0],F.eye[1],F.eye[2]);
   U.uCamFwd.value.set(F.fwd[0],F.fwd[1],F.fwd[2]);
-  U.uSunOn.value = F.eye[1] < -18 ? 0 : 1;
+  U.uSunOn.value = F.eye[1] < -90 ? 0 : 1;
   const r = Math.sqrt(F.eye[0]*F.eye[0]+F.eye[2]*F.eye[2]);
   U.uCaveOn.value = r < 80 || F.eye[1] < -6 ? 1 : 0;
   U.uFill.value = 0.075 * F.indoor;

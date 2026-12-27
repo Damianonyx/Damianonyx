@@ -45,5 +45,5 @@ await Promise.all(Array.from({ length: Math.min(workers, todo.length) }, (_, i) 
 if (chunks.some((c) => !fs.existsSync(c.file))) { console.log('not finished yet: run again to go on'); process.exit(3); }
 if (chunksOnly) process.exit(0);
 const list = path.join(parts, 'list.txt'); fs.writeFileSync(list, chunks.map((c) => `file '${c.file}'`).join('\n'));
-execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-stats', '-r', String(FPS), '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(from), '-t', String(to - from), '-i', sound, '-map', '0:v', '-map', '1:a', ...TAG, '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-maxrate', '28M', '-bufsize', '56M', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', out], { stdio: 'inherit' });
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-stats', '-r', String(FPS), '-f', 'concat', '-safe', '0', '-i', list, '-ss', String(from), '-t', String(to - from), '-i', sound, '-map', '0:v', '-map', '1:a', ...TAG, '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-maxrate', '28M', '-bufsize', '56M', '-pix_fmt', 'yuv420p', '-r', String(FPS), '-af', 'volume=-1.5dB', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', out], { stdio: 'inherit' });
 console.log(out);

@@ -21,6 +21,7 @@ function velvet(n, rAt, len, w, tilt, seed, stretch) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(new Uint32Array(n * 6).map((_, i) => i), 1)); return g;
 }
 
+export const viewerGive = {};
 export function create(ctx) {
   const { T, journey } = ctx, group = new THREE.Group(), head = new THREE.Group(); group.add(head); head.matrixAutoUpdate = false; journey.initJourney(); group.userData.dynamic = true;
   const hi = buildAntGeometry(0.62), chitin = antMaterial(T, { firstPerson: true }), hairs = litMaterial({ name: 'sensilla', side: THREE.DoubleSide, fragment: `s.albedo = vec3(0.105, 0.062, 0.031); s.rough = 0.45; s.trans = vec3(0.20, 0.12, 0.055)*(0.3 + 0.7*vUv.y); s.wrap = 0.5; s.ao = 0.55 + 0.45*vUv.y;` });
@@ -35,6 +36,10 @@ export function create(ctx) {
   // what we carry: the clump waits in the wall, the bread fragment is torn from the loaf
   const clump = mk(pelletGeometry(0.06, 9), pelletMaterial(T, 1.35)), crumb = mk(buildFragment(), fragmentMaterial(T)); clump.castShadow = crumb.castShadow = true;
   const quat = (F) => new THREE.Quaternion().setFromRotationMatrix(new M4().makeBasis(new V3(...F.right), new V3(...F.up), new V3(...F.fwd).negate())), snap = (t) => { const F = journey.at(t); return { q: quat(F), p: new V3(...F.loadPos) }; }, sFree = snap(EV.CLUMP_FREE), sDrop = snap(EV.CLUMP_DROP - 0.001), bFree = snap(EV.BREAD_FREE), dropP = new V3(...journey.dropPos), noTurn = new THREE.Quaternion();
+  // the bread changes hands: from the handover on the same piece belongs to the ant in front of us and slides into its jaws
+  const { colony } = ctx, ti = colony.ants.findIndex((x) => x.receives), to = newMatrices(), tp = { feet: new Float32Array(18), swing: new Float32Array(6), p: [0, 0, 0], f: [0, 0, 1], u: [0, 1, 0], r: [1, 0, 0] }, tq = new THREE.Quaternion(), tv = new V3(), ts = new V3();
+  const taker = (t) => { colony.pose(ti, t, tp); if (tp.visible) { antMatrices(tp, tp.scale, to); to.load.decompose(tv, tq, ts); } };
+  let give = null; if (ti >= 0) { const s = snap(EV.FOOD_HANDOVER - 0.001); taker(EV.FOOD_HANDOVER); if (tp.visible) { const inv2 = tq.clone().invert(); give = { q: inv2.clone().multiply(s.q).multiply(bFree.q.clone().invert()), p: s.p.clone().sub(tv).applyQuaternion(inv2), to: new V3(0, -0.1, -0.5) }; viewerGive.gap = give.p.toArray(); } }
   // the complete body only for the shadow pass
   const ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }); ghost.userData.depthMaterial = chitin.userData.depthMaterial; const lo = buildAntGeometry(2.2), loL = mirror(lo.mandible), body = newMatrices(), parts = [];
   for (const k in body) { if (k === 'base' || k === 'load') continue; const g = k === 'mandR' ? lo.mandible : k === 'mandL' ? loL : k.startsWith('fun') ? lo.funiculus : lo[k.replace(/\d$/, '')], m = mk(g, ghost); m.userData.shadowOnly = true; parts.push([k, m]); }
@@ -58,7 +63,9 @@ export function create(ctx) {
     const Q = q.setFromRotationMatrix(head.matrix), P = cur.set(...F.loadPos), k = Math.min(1, F.speed / 15), wob = 0.02 * k * Math.sin(t * 17); if (t < EV.CLUMP_GRAB) P.set(...journey.digPoint);
     if (t < EV.CLUMP_FREE) Q.copy(sFree.q); else if (t < EV.CLUMP_FREE + 0.4) Q.slerp(sFree.q, 1 - smoother(0, 0.4, t - EV.CLUMP_FREE)); else if (t >= EV.CLUMP_DROP) { Q.copy(sDrop.q); P.copy(sDrop.p).lerp(dropP, Math.min(1, ((t - EV.CLUMP_DROP) / 0.13) ** 2)); }
     Q.multiply(noTurn.setFromEuler(eu.set(wob, 0, wob * 1.4))); clump.matrix.compose(P, Q, one.set(1.32, 1.25, 1.32)); clump.visible = t < 34; clump.matrixWorldNeedsUpdate = true;
-    q.setFromRotationMatrix(head.matrix); P.set(...F.loadPos); if (t < EV.BREAD_FREE) q.identity(); else { noTurn.copy(bFree.q).invert(); q.multiply(noTurn); q.slerp(noTurn.identity(), 1 - smoother(0, 0.3, t - EV.BREAD_FREE)); } crumb.matrix.compose(P, q, one.set(1, 1, 1)); crumb.visible = t >= EV.BREAD_GRAB && t < EV.FOOD_HANDOVER; crumb.matrixWorldNeedsUpdate = true;
+    q.setFromRotationMatrix(head.matrix); P.set(...F.loadPos); if (t < EV.BREAD_FREE) q.identity(); else { noTurn.copy(bFree.q).invert(); q.multiply(noTurn); q.slerp(noTurn.identity(), 1 - smoother(0, 0.3, t - EV.BREAD_FREE)); } crumb.matrix.compose(P, q, one.set(1, 1, 1)); crumb.visible = t >= EV.BREAD_GRAB;
+    if (t >= EV.FOOD_HANDOVER && give) { const w = 1 - smoother(0, 0.5, t - EV.FOOD_HANDOVER); taker(t); crumb.visible = tp.visible; Q.copy(tq).multiply(give.q); P.copy(give.p).multiplyScalar(w).addScaledVector(give.to, 1 - w).applyQuaternion(tq).add(tv); crumb.matrix.compose(P, Q, one.set(1, 1, 1)); }
+    crumb.matrixWorldNeedsUpdate = true;
     // shadow body
     Object.assign(pose, { p: B.p, f: B.f, u: B.u, r: B.r, feet: F.feet, mandible: F.mandible, headYaw: -F.head.yaw, headPitch: F.head.pitch }); antMatrices(pose, 1, body); const sun = F.indoor < 0.98; for (const [k2, x] of parts) { x.visible = sun; x.matrix.copy(body[k2]); x.matrixWorldNeedsUpdate = true; }
   }

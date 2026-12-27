@@ -47,7 +47,7 @@ texture and sound is made in code when the page loads.
 | `antmodel.js`, `ants.js`, `viewer.js` | anatomy and chitin; the others in three levels of detail; our own antennae, mandibles and forelegs |
 | `mesher.js`, `cave.js`, `brood.js`, `loads.js` | distance field to mesh; tunnels, roots and stones; eggs, larvae and cocoons; what ants carry |
 | `ground.js`, `plants.js`, `food.js`, `fx.js` | sand, twig, needles; grass, leaves, mushrooms, moss, dew; the bread; dust, falling crumbs, the scent trail |
-| `light.js`, `textures.js`, `post.js`, `kit.js` | sun, shadows, baked light in the nest; surfaces; occlusion, sun shafts, lens, grade; geometry tools |
+| `light.js`, `textures.js`, `post.js`, `kit.js` | sun, shadows, baked light in the nest, daylight that enters only through the shaft; surfaces; occlusion, sun shafts, lens, grade; geometry tools |
 
 `scripts/ant/sound.mjs` builds the sound from the same data as the picture: our
 1,071 footfalls, every step of an ant within 60 mm, the bites, antennae
@@ -81,10 +81,13 @@ did not run or was wrong in substance, and was replaced by hand by Claude.
 
 ## What was tested
 
-- No other ant's body comes closer than 1.7 mm to our eye (measured in the
+- No other ant's body comes closer than 1.8 mm to our eye (measured in the
   browser, 40 times per second of film).
 - Our eye never enters the ground. The tips of our mandibles do, by up to
   0.8 mm for moments when climbing, and on purpose while digging and depositing.
+- The finished video was searched frame by frame for sudden jumps. That turned up
+  daylight switching on in one frame in the shaft and the bread changing hands in
+  one frame; both were repaired and those passages rendered again.
 - The page was played through in Chromium without errors, on a processor
   without a graphics card. **Not tested:** the frame rate on a real one.
 - The sound was checked by measurement (spectrum, loudness -21 LUFS, peaks),
