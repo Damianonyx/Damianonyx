@@ -59,6 +59,8 @@ export class ZombieAnim {
     this.crawl = 0;
     this.getup = 1;
     this.reach = 0;
+    // leap (airborne) blend for upright types — 0 unless st.air is driven
+    this.airW = 0;
 
     const S = (f, d) => new Spring(0, f, d);
     this.s = {
@@ -211,6 +213,16 @@ export class ZombieAnim {
     const pose = st.pose || '';
     const lookYaw = st.lookYaw || 0, lookPitch = st.lookPitch || 0;
     const reach = this.reach;
+    const stCrouch = st.crouch || 0, stLand = st.land || 0;
+
+    // ---- leap blend: only an airborne upright reads as a lunging leap ----
+    const airRaw = clamp(st.air || 0, 0, 1) * 1.6;
+    this.airW = damp(this.airW, airRaw > 1 ? 1 : airRaw, 18, dt);
+    if (this.airW < 0.002) this.airW = 0;
+    const w = this.airW;
+    // short take-off / landing dips (crouch is already 0 by the time air is)
+    const dipCrouch = stCrouch * (1 - w);
+    const dipLand = stLand * (1 - w);
 
     const gy = this._groundY(0, 0);
 
@@ -227,12 +239,21 @@ export class ZombieAnim {
       fL.x = lerp(fL.x, 0.24, crawl); fL.z = lerp(fL.z, -0.28, crawl); fL.y = lerp(fL.y, gy + 0.05, crawl);
       fR.x = lerp(fR.x, -0.24, crawl); fR.z = lerp(fR.z, -0.28, crawl); fR.y = lerp(fR.y, gy + 0.05, crawl);
     }
+    // leap: feet stop reaching for the ground and tuck relative to the hips
+    if (w > 0.001) {
+      _v5.copy(rig.hipsPos);
+      _v1.set(_v5.x + 0.11, _v5.y - 0.45, _v5.z + 0.25);   // front leg: knee up, foot ahead
+      _v2.set(_v5.x - 0.11, _v5.y - 0.55, _v5.z - 0.55);   // rear leg: trailing behind
+      fL.lerp(_v1, w);
+      fR.lerp(_v2, w);
+    }
 
     // ---- hips ----
     const bob = moving ? (0.025 * Math.sin(ph * 2) - 0.015) : (0.008 * Math.sin(t * 1.6));
     const sway = moving ? (p.hipSway * Math.sin(ph)) : (0.012 * Math.sin(t * 0.7));
     const lurch = moving ? (0.02 * Math.sin(ph + 0.6)) : 0;
     let hy = this.baseHips.y + bob - 0.52 * crawl;
+    if (w > 0.001) hy -= w * (0.15 * dipCrouch + 0.18 * dipLand);
     hy = lerp(0.16, hy, getup);
     if (pose === 'feed') hy -= 0.34;
     s.hipsY.to(hy, dt); s.hipsX.to(sway, dt); s.hipsZ.to(lurch + crawl * 0.12, dt);
@@ -240,7 +261,7 @@ export class ZombieAnim {
 
     // ---- body rotation ----
     const bodyPitch = prone * (Math.PI / 2) + crawl * 0.9 + p.hunch * 0.25 +
-      (pose === 'feed' ? 0.5 : 0) + (moving ? 0.06 : 0) + turn * 0.05;
+      (pose === 'feed' ? 0.5 : 0) + (moving ? 0.06 : 0) + turn * 0.05 + 0.75 * w;
     const bodyYaw = turn * 0.12 + p.spineTwist * 0.3;
     const bodyRoll = sway * 0.6;
     _e0.set(bodyPitch, bodyYaw, bodyRoll, 'YXZ');
@@ -248,22 +269,22 @@ export class ZombieAnim {
 
     // ---- spine / chest / neck / head ----
     const breathe = Math.sin(t * 1.8) * 0.02;
-    const spPitch = p.hunch * 0.5 + crawl * 0.4 + breathe + (pose === 'feed' ? 0.4 : 0);
+    const spPitch = p.hunch * 0.5 + crawl * 0.4 + breathe + (pose === 'feed' ? 0.4 : 0) + 0.25 * w;
     _e1.set(spPitch, p.spineTwist + turn * 0.15, -sway * 0.4, 'YXZ');
     _q1.setFromEuler(_e1);
     rig.q.spine.copy(rig.q.hips).multiply(_q1);
 
-    _e2.set(p.hunch * 0.3 - breathe * 0.5 + (pose === 'feed' ? 0.2 : 0),
+    _e2.set(p.hunch * 0.3 - breathe * 0.5 + (pose === 'feed' ? 0.2 : 0) + 0.25 * w,
       -p.spineTwist * 0.5 + turn * 0.1, sway * 0.3, 'YXZ');
     _q2.setFromEuler(_e2);
     rig.q.chest.copy(rig.q.spine).multiply(_q2);
 
-    _e3.set(-p.hunch * 0.2 + lookPitch * 0.3 + (pose === 'feed' ? 0.3 : 0), lookYaw * 0.3, 0, 'YXZ');
+    _e3.set(-p.hunch * 0.2 + lookPitch * 0.3 + (pose === 'feed' ? 0.3 : 0) - 0.5 * w, lookYaw * 0.3, 0, 'YXZ');
     _q3.setFromEuler(_e3);
     rig.q.neck.copy(rig.q.chest).multiply(_q3);
 
     const tw = this._twitch();
-    _e4.set(lookPitch + p.headTilt * 0.5 + tw.x + (pose === 'feed' ? 0.4 : 0) + prone * 0.2,
+    _e4.set(lookPitch + p.headTilt * 0.5 + tw.x + (pose === 'feed' ? 0.4 : 0) + prone * 0.2 - 0.5 * w,
       lookYaw + p.headTurn + tw.y + alert * 0.1,
       p.headTilt * 0.6 + tw.z, 'YXZ');
     _q4.setFromEuler(_e4);
@@ -286,16 +307,17 @@ export class ZombieAnim {
     if (limbR) ik2(rig, 'thighR', 'shinR', 'footR', fR, limbR.pole, { bindPole: limbR.pole });
     const fyL = (p.limpSide === 1 ? 0.20 : 0.05) + (moving ? 0.06 * Math.sin(ph) : 0);
     const fyR = (p.limpSide === -1 ? -0.20 : -0.05) - (moving ? 0.06 * Math.sin(ph) : 0);
-    _e1.set(0.08, fyL, 0, 'YXZ'); rig.q.footL.setFromEuler(_e1); rig.q.toeL.copy(rig.q.footL);
-    _e1.set(0.08, fyR, 0, 'YXZ'); rig.q.footR.setFromEuler(_e1); rig.q.toeR.copy(rig.q.footR);
+    const fp = 0.08 + 0.6 * w;                       // toes back while airborne
+    _e1.set(fp, fyL, 0, 'YXZ'); rig.q.footL.setFromEuler(_e1); rig.q.toeL.copy(rig.q.footL);
+    _e1.set(fp, fyR, 0, 'YXZ'); rig.q.footR.setFromEuler(_e1); rig.q.toeR.copy(rig.q.footR);
 
     // ---- arms ----
-    this._armPose(1, st, dt, reach, prone, crawl, alert, moving, ph, t);
-    this._armPose(-1, st, dt, reach, prone, crawl, alert, moving, ph, t);
+    this._armPose(1, st, dt, reach, prone, crawl, alert, moving, ph, t, w);
+    this._armPose(-1, st, dt, reach, prone, crawl, alert, moving, ph, t, w);
   }
 
   // -------------------------------------------------------------------------
-  _armPose(side, st, dt, reach, prone, crawl, alert, moving, ph, t) {
+  _armPose(side, st, dt, reach, prone, crawl, alert, moving, ph, t, w) {
     const rig = this.rig;
     const name = side > 0 ? 'L' : 'R';
     const limb = side > 0 ? this.limb.armL : this.limb.armR;
@@ -324,6 +346,12 @@ export class ZombieAnim {
       const w = Math.min(1, atk * 5) * (1 - smoothstep(0.86, 1, atk));
       dx = lerp(dx, _v1.x, w); dy = lerp(dy, _v1.y, w); dz = lerp(dz, _v1.z, w);
       ldx = lerp(ldx, _v2.x, w); ldy = lerp(ldy, _v2.y, w); ldz = lerp(ldz, _v2.z, w);
+    }
+
+    // leap: both arms reach out in front, slightly raised and apart
+    if (w > 0.001) {
+      dx = lerp(dx, side * 0.25, w); dy = lerp(dy, 0.25, w); dz = lerp(dz, 1, w);
+      ldx = lerp(ldx, side * 0.12, w); ldy = lerp(ldy, 0.35, w); ldz = lerp(ldz, 1, w);
     }
 
     _v3.set(dx, dy, dz);

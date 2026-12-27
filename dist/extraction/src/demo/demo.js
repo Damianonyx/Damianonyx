@@ -4,8 +4,13 @@ import { Rng } from '../core/rng.js';
 import { valueNoise } from '../player/camera.js';
 import { KIND, FR } from '../fx/particles.js';
 import { Bot } from './bot.js';
+import { EXTRA_SCENES, FILMS } from './scenesLong.js';
 
 export const DURATION = 45;
+// The six recorded scenes keep their exact timeline (0..45).  Every extra
+// scene continues the same clock, so the SEGMENTS timeline is 0..92 and the
+// short film is exactly its first BASE_COUNT entries.
+export const BASE_COUNT = 6;
 export const SEGMENTS = [
   { id: 'arrival', start: 0, end: 6 },
   { id: 'supermarket', start: 6, end: 12 },
@@ -14,6 +19,11 @@ export const SEGMENTS = [
   { id: 'interaction', start: 29, end: 32.5 },
   { id: 'boss', start: 32.5, end: 45 },
 ];
+for (let _i = 0, _t = DURATION; _i < EXTRA_SCENES.length; _i++) {
+  const _sc = EXTRA_SCENES[_i];
+  SEGMENTS.push({ id: _sc.id, start: _t, end: _t + _sc.dur });
+  _t += _sc.dur;
+}
 
 const FIXED_DT = 1 / 30;
 const EMPTY = Object.freeze({});
@@ -38,7 +48,9 @@ const GEN_FLOOD = 62;
 function finite(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
 function horiz(ax, az, bx, bz) { return Math.hypot(bx - ax, bz - az); }
 function segmentAt(time) {
-  for (let i = SEGMENTS.length - 1; i >= 0; i--) {
+  // Only the six recorded scenes roll over on their own: an extra scene runs
+  // until it is told to stop, exactly like holdSegment.
+  for (let i = BASE_COUNT - 1; i >= 0; i--) {
     if (time >= SEGMENTS[i].start) return i;
   }
   return 0;
@@ -49,6 +61,7 @@ export class Demo {
     this.G = G;
     // record.mjs reads window.LX.demo.SEGMENTS off the instance.
     this.SEGMENTS = SEGMENTS;
+    this.FILMS = FILMS;
     this.active = false;
     this.done = false;
     this.time = 0;
@@ -148,9 +161,25 @@ export class Demo {
     this._bossYaw = null;
     this._landPt = new THREE.Vector3(0, 0, -58);
     this._stabCfg = { maxDeg: 48, maxMove: 4.8 };
+    // Extra-scene camera contract: one reused object handed to scene.shot().
+    this._xc = {
+      p: new THREE.Vector3(), pl: null,
+      pos: new THREE.Vector3(), look: new THREE.Vector3(),
+      _chest: new THREE.Vector3(), _second: new THREE.Vector3(),
+      addSubj: null, key: '', fov: 55, blend: 0, ots: false,
+      maxDeg: 0, maxMove: 0,
+    };
     if (G.events && typeof G.events.on === 'function') {
       this._offDemo.push(G.events.on('explosion', () => { this._cineShake = 1; }));
     }
+  }
+
+  // The EXTRA_SCENES descriptor for the current segment, or null while one of
+  // the six recorded scenes is running.
+  _extra() {
+    const i = this.segmentIndex - BASE_COUNT;
+    if (i < 0 || i >= EXTRA_SCENES.length) return null;
+    return EXTRA_SCENES[i];
   }
 
   // -------------------------------------------------------------------------
@@ -230,9 +259,12 @@ export class Demo {
     // Keep G.time pinned to the demo clock even between advances so cues and
     // the audio log are stamped with the exact demo time.
     this.G.time = this.time;
-    if (this.time >= DURATION && !this.holdSegment) {
+    // An extra scene never rolls over into the next one: it runs on until it
+    // is seeked away, exactly like holdSegment.
+    const held = this.holdSegment || this.segmentIndex >= BASE_COUNT;
+    if (this.time >= DURATION && !held) {
       this.time = DURATION;
-      this.segmentTime = DURATION - SEGMENTS[SEGMENTS.length - 1].start;
+      this.segmentTime = DURATION - SEGMENTS[BASE_COUNT - 1].start;
       const out = this.bot.update(dt);
       this.intent = out;
       this._applyHoldAim();
@@ -248,7 +280,7 @@ export class Demo {
       return out;
     }
     const idx = segmentAt(this.time);
-    if (idx !== this.segmentIndex && !this.holdSegment) this._enterSegment(idx, false);
+    if (idx !== this.segmentIndex && !held) this._enterSegment(idx, false);
     this.segmentTime = this.time - SEGMENTS[this.segmentIndex].start;
     this.intent = this.bot.update(dt);
     this._applyHoldAim();
@@ -361,8 +393,9 @@ export class Demo {
   _warmup(i) {
     // Interaction pre-rolls 1.7 s of the 3.05 s generator hold (see
     // _enterSegment), so the engine catches at segment t = 1.35 s.
+    const x = this._extra();
     const durations = [1.0, 0.8, 0.8, 0.8, 1.7, 0.8];
-    const dur = durations[i] || 0.8;
+    const dur = x ? x.warmup : (durations[i] || 0.8);
     const steps = Math.max(1, Math.round(dur * 30));
     // Warm-up only settles the simulation; it must not pollute the audio log
     // (engine.js stamps G.time, which is pinned to the segment start here).
@@ -762,7 +795,8 @@ export class Demo {
   // -------------------------------------------------------------------------
   _applySegmentTod(i) {
     const G = this.G;
-    const tod = SEGMENT_TOD[i] !== undefined ? SEGMENT_TOD[i] : 0;
+    const x = this._extra();
+    const tod = x ? x.tod : (SEGMENT_TOD[i] !== undefined ? SEGMENT_TOD[i] : 0);
     this.tod = tod;
     // The demo owns the clock: mirror it into the mission so nothing else
     // re-lights the scene from a stale stage time of day.
@@ -771,6 +805,12 @@ export class Demo {
   }
 
   _setupSegment(i) {
+    const x = this._extra();
+    // x.setup() runs _setupCommon(), whose mission.stageJump() re-lights the
+    // scene from the stage time of day; re-apply the scene's own tod after it.
+    if (x) { x.setup(this); this._applySegmentTod(i); return; }
+    // The six recorded scenes keep their exact look: their tod is applied once
+    // by _applySegmentTod(i) before this call and must not be re-applied.
     const id = SEGMENTS[i].id;
     if (id === 'arrival') this._setupArrival();
     else if (id === 'supermarket') this._setupSupermarket();
@@ -781,6 +821,8 @@ export class Demo {
   }
 
   _postSetupSegment(i) {
+    const x = this._extra();
+    if (x) { x.post(this); return; }
     const id = SEGMENTS[i].id;
     if (id === 'boss') this._postBoss();
   }
@@ -917,6 +959,8 @@ export class Demo {
   // bot scripts — one generator step per frame, driven by Bot.update
   // -------------------------------------------------------------------------
   _scriptForSegment(i) {
+    const x = this._extra();
+    if (x) return x.script(this);
     const id = SEGMENTS[i].id;
     if (id === 'arrival') return this._scriptArrival();
     if (id === 'supermarket') return this._scriptSupermarket();
@@ -1259,6 +1303,8 @@ export class Demo {
 
   _segmentUpdate(dt) {
     const G = this.G, id = SEGMENTS[this.segmentIndex].id, t = this.segmentTime;
+    const x = this._extra();
+    if (x) { x.update(this, t, dt); return; }
     if (id === 'arrival') {
       if (t > 3.4) this.bot.setLight(true);
       this._cue('scream', t > 1.8, () => {
@@ -1983,6 +2029,26 @@ export class Demo {
           look.set(lerp(look.x, -9.0, k), lerp(look.y, 2.0, k), -19.5);
         }
       }
+    } else if (id === 'boss_air' || id === 'traverse' || id === 'hospital' || id === 'siege' || id === 'extraction') {
+      // Extra scenes own their framing: the descriptor writes pos/look (and
+      // may add subjects) through the reused contract object.
+      const x = this._extra();
+      const xc = this._xc;
+      xc.p = p;
+      xc.pl = pl;
+      xc.pos = pos;
+      xc.look = look;
+      xc.addSubj = addSubj;
+      xc.key = id;
+      xc.fov = 55;
+      xc.blend = 1;
+      xc.ots = false;
+      xc.maxDeg = 0;
+      xc.maxMove = 0;
+      x.shot(this, t, dt, xc);
+      key = xc.key || id;
+      fov = xc.fov;
+      blend = xc.blend;
     } else if (id === 'boss') {
       const b = G.boss;
       // Never alias the boss's live position vector: look.copy(bp) followed by
@@ -2075,7 +2141,8 @@ export class Demo {
     if (id === 'street_fight' && t >= 6.0 && t < 8.6) this._streetWide(pl, pos, look);
     const snap = this._cut || key !== this._shotKey;
     this._shotKey = key;
-    const otsShot = key === 'street:ots' || key === 'street:aim' || key === 'boss:fight';
+    const xc = this._xc;
+    const otsShot = xc.ots === true || key === 'street:ots' || key === 'street:aim' || key === 'boss:fight';
     this._solveCine(S, nS, pos, look, fov, blend, dt, snap, id === 'boss' && t < 3.0, otsShot);
     if (id === 'supermarket') this._clampMarketCam(pl);
     this._cut = false;
@@ -2084,6 +2151,9 @@ export class Demo {
     if (c && c.stab) {
       if (id === 'boss' && t < 3.0) { c.stab.maxDeg = 72; c.stab.maxMove = 6; }
       else { c.stab.maxDeg = 48; c.stab.maxMove = 4.8; }
+      // An extra scene may tighten (or loosen) the rate limit for its shot.
+      if (xc.maxDeg > 0) c.stab.maxDeg = xc.maxDeg;
+      if (xc.maxMove > 0) c.stab.maxMove = xc.maxMove;
       if (snap) c.stabCut = true;
     }
 
@@ -2175,8 +2245,10 @@ export class Demo {
   // -------------------------------------------------------------------------
   _updateOverlay() {
     const G = this.G, id = SEGMENTS[this.segmentIndex].id, t = this.segmentTime;
+    const x = this._extra();
     let hudAlpha = 1;
-    if (id === 'arrival') hudAlpha = 0.9;
+    if (x) hudAlpha = x.hud(t, this);
+    else if (id === 'arrival') hudAlpha = 0.9;
     else if (id === 'interaction') hudAlpha = t < 2.7 ? 1 : 0;
     else if (id === 'boss') hudAlpha = t < 1.3 ? 0 : (t < 9.5 ? 1 : 0);
     if (G.hud) {
@@ -2184,7 +2256,15 @@ export class Demo {
       G.hud.visible = hudAlpha > 0.01;
     }
     let title = 0, end = 0, fade = 0, lb = 0;
-    if (id === 'arrival') {
+    if (x) {
+      const o = x.overlay(t, this);
+      if (o) {
+        title = o.title || 0;
+        end = o.end || 0;
+        fade = o.fade || 0;
+        lb = o.lb || 0;
+      }
+    } else if (id === 'arrival') {
       title = smoothstep(1.0, 1.45, t) * (1 - smoothstep(3.45, 3.8, t));
       // 6 % bars, eased in and out over 0.8 s.
       lb = smoothstep(0, 0.8, t) * (1 - smoothstep(5.2, 6.0, t));

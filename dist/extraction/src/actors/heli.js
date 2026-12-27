@@ -6,11 +6,25 @@ const _up = new THREE.Vector3(0, 1, 0);
 // Door-gunner scratch: the burst direction is a module-level Vector3 because
 // Zombie.hit() expects one and must never allocate inside the fire loop.
 const _gunDir = new THREE.Vector3();
+// Door-light placement scratch: written by _updateDoorLight() every frame, so
+// it must never be a fresh vector inside the update.
+const _doorLight = new THREE.Vector3();
 const GUNNER_RANGE = 16;      // m from the helicopter
 const GUNNER_PLAYER_SAFE = 1.2; // m of clearance around the line to the player
 const GUNNER_BURST = 3;
 const GUNNER_INTERVAL = 0.9;  // s between bursts
 const GUNNER_DMG = 45;
+// Cabin floor height in the model's own space.  The hull mesh is translated by
+// -minY in _build(), so the floor sits at this height above the root (the
+// skids) and the soldier standing on it has his feet on the cabin floor.
+const FLOOR = 0.95;
+// Rider seat height: 0.2 m below the floor so the helmet clears the upper
+// door frame instead of poking through it.
+const RIDER_Y = FLOOR - 0.2;
+// Departure vector of the take-off: metres travelled on x and z at t = 1.  Used
+// for both the position and the heading so the two can never disagree.
+const HELI_DEPART_DX = -120;
+const HELI_DEPART_DZ = 80;
 
 function makeVehMat(G, tint) {
   const surf = G.gfx && G.gfx.surface;
@@ -69,6 +83,9 @@ export class Heli {
     this.discMain = null;
     this.discTail = null;
     this.navLights = [];
+    // Set by Mission.boardHeli(): the soldier is aboard and rides the cabin
+    // during take-off.  Cleared by reset() and by the mission on restore.
+    this.passenger = null;
     this._build();
   }
 
@@ -143,12 +160,12 @@ export class Heli {
     this.cone.visible = false;
     this.root.add(this.cone);
     // nav lights
-    const navGeo = new THREE.SphereGeometry(0.12, 8, 6);
+    const navGeo = new THREE.SphereGeometry(0.05, 8, 6);
     const navL = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: 0xff2222 }));
     const navR = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: 0x22ff44 }));
     const navT = new THREE.Mesh(navGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-    navL.position.set(-1.3, h * 0.5, 0);
-    navR.position.set(1.3, h * 0.5, 0);
+    navL.position.set(-1.24, 2.5, -1.6);
+    navR.position.set(1.24, 2.5, -1.6);
     navT.position.set(0, h * 0.5, backZ);
     this.root.add(navL, navR, navT);
     this.navLights = [navL, navR, navT];
@@ -206,12 +223,7 @@ export class Heli {
       this.light.y = 0.5;
       this.light.z = this.root.position.z + 2;
     }
-    if (this.doorLight) {
-      this.doorLight.intensity = this.state === 'ground' ? 5 : 0;
-      this.doorLight.x = this.root.position.x + 1.4;
-      this.doorLight.y = this.root.position.y + 1.2;
-      this.doorLight.z = this.root.position.z;
-    }
+    if (this.state !== 'takeoff') this._updateDoorLight();
     if (spinning && this.root.position.y < 10 && this.state !== 'idle' && this.state !== 'gone') {
       this.washT -= dt;
       if (this.washT <= 0) { this.washT = 0.08; this._wash(); }
@@ -345,13 +357,81 @@ export class Heli {
   _updateTakeoff(dt) {
     this.takeoffT += dt;
     const t = clamp(this.takeoffT / 6.0, 0, 1);
-    this.pos.y = lerp(0, 40, t * t);
-    this.pos.x = lerp(this.padX, this.padX - 120, t);
-    this.pos.z = lerp(this.padZ, this.padZ + 80, t);
-    this.yaw = damp(this.yaw, Math.PI * 0.75, 1, dt);
+    // Climb first, then leave: the aircraft is already at 60 m when it has
+    // travelled most of the way off the pad, so the pad is never swept at
+    // knee height.  t^3 on the horizontal axes keeps the first second on the
+    // pad while the rotor is still pulling the weight off the skids.
+    const t2 = t * t;
+    const t3 = t2 * t;
+    this.pos.y = 60 * t2;
+    this.pos.x = this.padX + HELI_DEPART_DX * t3;
+    this.pos.z = this.padZ + HELI_DEPART_DZ * t3;
+    // The aircraft leaves nose first: the target heading is the direction it
+    // really travels in, not an arbitrary turn away from the pad.
+    this.yaw = damp(this.yaw, Math.atan2(HELI_DEPART_DX, HELI_DEPART_DZ), 1, dt);
+    // A negative Euler x lifts the nose, so accelerating away is a positive
+    // pitch; the roll is into the turn, on the same sine curve.
+    const pitch = 0.04 + 0.12 * t;
+    const roll = 0.06 * Math.sin(Math.min(1, t * 1.6) * Math.PI * 0.5);
     this.root.position.copy(this.pos);
-    this.root.rotation.set(clamp(-0.1 * t, -0.2, 0), this.yaw, 0);
+    this.root.rotation.set(pitch, this.yaw, roll, 'YXZ');
+    // The passenger is parented here, at the very end of the helicopter's own
+    // update, so the cabin transform used is this frame's — the mission may
+    // well have run before the helicopter in the update order.
+    if (this.passenger) this._carryPassenger();
+    // After the passenger: the door light rides the cabin while he is aboard,
+    // so it is placed from this frame's transform, not the one above.
+    this._updateDoorLight();
     if (t >= 1) { this.state = 'gone'; this.root.visible = false; this._stopSound(); }
+  }
+
+  // Door light: on at 5 while the aircraft is on the pad, at 7 whenever a
+  // passenger is aboard.  With a rider it is carried by the cabin — 0.6 m
+  // outside the open right door, 1.9 m above the cabin floor — so the soldier
+  // in the doorway is lit from the front while the aircraft turns and climbs.
+  // Without a rider it stays at the pad, where the door gunner covers it.
+  _updateDoorLight() {
+    const L = this.doorLight;
+    if (!L) return;
+    if (this.passenger) {
+      L.intensity = 7;
+      // Same transform as doorPos(): the root quaternion carries the climb
+      // pitch and the roll into the turn.  Scratch vector, no allocation.
+      _doorLight.set(1.4, FLOOR + 1.9, 1.3)
+        .applyQuaternion(this.root.quaternion)
+        .add(this.root.position);
+      L.x = _doorLight.x; L.y = _doorLight.y; L.z = _doorLight.z;
+    } else {
+      L.intensity = this.state === 'ground' ? 5 : 0;
+      L.x = this.root.position.x + 1.4;
+      L.y = this.root.position.y + 1.2;
+      L.z = this.root.position.z;
+    }
+  }
+
+  // Cabin point at the open right door, in the helicopter's own space.  The
+  // same transform as doorPos(): the root quaternion carries the climb pitch
+  // and the roll into the turn, so the rider leans with the aircraft.
+  cabinPos(out) {
+    out.set(0.85, RIDER_Y, 1.0).applyQuaternion(this.root.quaternion).add(this.root.position);
+    return out;
+  }
+
+  _carryPassenger() {
+    const p = this.passenger;
+    if (!p || !p.pos) return;
+    this.cabinPos(p.pos);
+    if (p.vel) p.vel.set(0, 0, 0);
+    p.grounded = true;
+    p.mode = 'ground';
+    p.crouch = true;
+    const yaw = this.yaw + Math.PI / 2;
+    p.yaw = yaw;
+    p.aimYaw = yaw;
+    if (p.rig && p.rig.root) {
+      p.rig.root.position.copy(p.pos);
+      p.rig.root.rotation.set(0, yaw, 0);
+    }
   }
 
   _updateFlyover(dt) {
@@ -418,7 +498,14 @@ export class Heli {
     this.gunnerT = 0;
     this.gunnerLeft = 0;
     this.gunnerShotT = 0;
+    this.passenger = null;
     this._stopSound();
+    if (this.doorLight) {
+      this.doorLight.intensity = 0;
+      this.doorLight.x = this.root.position.x + 1.4;
+      this.doorLight.y = this.root.position.y + 1.2;
+      this.doorLight.z = this.root.position.z;
+    }
     if (this.cone) this.cone.visible = false;
     if (this.light) this.light.intensity = 0;
     if (this.doorLight) this.doorLight.intensity = 0;

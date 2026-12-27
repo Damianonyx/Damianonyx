@@ -11,6 +11,9 @@ const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vect
 const _v4 = new THREE.Vector3(), _v5 = new THREE.Vector3(), _v6 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _axisX = new THREE.Vector3(1, 0, 0);
+const _torchDir = new THREE.Vector3();
+const _torchPos = new THREE.Vector3();
+const _torchHit = new THREE.Vector3();
 
 function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
 function wrapAngle(a) { return Math.atan2(Math.sin(a), Math.cos(a)); }
@@ -118,6 +121,9 @@ export class Player {
     this._prevButtons = Object.create(null);
     this._dropTarget = { kind: 'drop', label: 'Put down', hold: 1.2, enabled: true };
     this._carryQuat = new THREE.Quaternion().setFromAxisAngle(_axisX, Math.PI * 0.5);
+    /* Damped spotlight intensity, so the torch never pops when the aim swings
+       from a wall 1 m away to open street. */
+    this._torchIntensity = 0;
 
     this.pos.y = G.physics && typeof G.physics.ground === 'function' ? G.physics.ground(this.pos.x, this.pos.z) : 0;
     this.rig = new Rig(G, 'soldier', { lodBias: 1 });
@@ -1095,6 +1101,7 @@ export class Player {
     this.aiming = false;
     this.firing = false;
     this.sprinting = false;
+    this._torchIntensity = 0;
     if (this.ragdoll) {
       if (typeof this.ragdoll.dispose === 'function') this.ragdoll.dispose();
       this.ragdoll = null;
@@ -1145,6 +1152,71 @@ export class Player {
         if (typeof fl.target.updateMatrixWorld === 'function') fl.target.updateMatrixWorld();
       }
       fl.visible = this.light;
+      /* The spotlight is created with intensity 0 and nothing else ever sets
+         it, so the torch would be a visible cone with no light in it.  The
+         strength is derived from the distance to whatever the beam is pointing
+         at: a wall 1.3 m away gets a soft bright patch instead of a white
+         disc, and a far surface is still lit.  Damped at 10/s so an aim swing
+         never pops, and forced to 0 when the light is off. */
+      let want = 0;
+      if (this.light) {
+        _torchDir.copy(this._flashTarget).sub(this._flashPos);
+        const len = _torchDir.length();
+        if (len > 1e-5) {
+          _torchDir.multiplyScalar(1 / len);
+          let d = 20;
+          const P = G.physics;
+          if (P && typeof P.raycast === 'function') {
+            _torchPos.copy(this._flashPos).addScaledVector(_torchDir, 0.12);
+            const hit = P.raycast(_torchPos.x, _torchPos.y, _torchPos.z, _torchDir.x, _torchDir.y, _torchDir.z, 20);
+            if (hit) {
+              _torchHit.set(hit.x, hit.y, hit.z);
+              d = _torchHit.sub(_torchPos).dot(_torchDir);
+              if (!(d > 0)) d = 0;
+              else if (d > 20) d = 20;
+            }
+          }
+          /* A living target inside the beam is a closer surface than any wall:
+             without this an infected 2 m away in front of a far building is
+             lit at the wall's distance and burns out white.  Scalar maths only
+             -- the beam test runs every frame and must not allocate. */
+          const Z = G.zombies;
+          if (Z && Z.list) {
+            for (let i = 0; i < Z.list.length; i++) {
+              const z = Z.list[i];
+              if (!z || z.dead || z.hp <= 0 || z.state === 'dead' || z.state === 'dormant') continue;
+              const zx = z.pos.x - this._flashPos.x;
+              const zy = z.pos.y + 1.2 - this._flashPos.y;
+              const zz = z.pos.z - this._flashPos.z;
+              const along = zx * _torchDir.x + zy * _torchDir.y + zz * _torchDir.z;
+              if (!(along > 0.3) || along >= d) continue;
+              const px = zx - _torchDir.x * along;
+              const py = zy - _torchDir.y * along;
+              const pz = zz - _torchDir.z * along;
+              const r = 0.35 + 0.22 * along;
+              if (px * px + py * py + pz * pz < r * r) d = along;
+            }
+          }
+          const B = G.boss;
+          if (B && !B.dead && B.hp > 0 && B.pos && (B.active !== false || B.state === 'combat')) {
+            const bx = B.pos.x - this._flashPos.x;
+            const by = B.pos.y + 3 - this._flashPos.y;
+            const bz = B.pos.z - this._flashPos.z;
+            const along = bx * _torchDir.x + by * _torchDir.y + bz * _torchDir.z;
+            if (along > 0.3 && along < d) {
+              const px = bx - _torchDir.x * along;
+              const py = by - _torchDir.y * along;
+              const pz = bz - _torchDir.z * along;
+              const r = 1.5 + 0.22 * along;
+              if (px * px + py * py + pz * pz < r * r) d = along;
+            }
+          }
+          want = clamp(7.5 * Math.pow(d, 1.6), 9, 60);
+        }
+      }
+      this._torchIntensity = damp(this._torchIntensity, want, 10, this.dt || 0);
+      if (this._torchIntensity < 0.01) this._torchIntensity = 0;
+      fl.intensity = this._torchIntensity;
     }
   }
 

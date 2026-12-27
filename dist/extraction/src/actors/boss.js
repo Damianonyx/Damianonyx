@@ -28,6 +28,12 @@ const ATK = {
   roar:    { windup: 0.85, active: 0.60, recover: 1.00, range: 60.0, dmg: 0,  cooldown: 99,  kind: 'roar' },
 };
 
+// Forced dive: in phases 2/3, once diveT exceeds this and the player is not
+// point-blank, the boss dives whether or not 'dive' rolled into the option list.
+// diveT is only zeroed in onActive (when the dive actually launches), so a dive
+// interrupted by a stagger is retried as soon as the boss may attack again.
+const DIVE_FORCE_T = 9;
+
 const INTRO_KEYS = [
   { t: 0.0, x: 0, y: 24, z: -120 },
   { t: 1.0, x: 0, y: 20, z: -106 },
@@ -221,6 +227,7 @@ export class Boss {
     this._prevTail = new THREE.Vector3();
     this._leapStarted = false;
     this._diveStarted = false;
+    this._diveTarget = new THREE.Vector3();
     this._breathTick = 0;
     this._introFlags = 0;
     this._mercyT = 0;
@@ -241,6 +248,9 @@ export class Boss {
     this._ctx.armR = this._armR;
 
     this._staggerT = 0;
+    // Seconds since the last dive. Phases 2/3 force a dive once this passes
+    // DIVE_FORCE_T (see chooseAttack), so the boss cannot stay grounded.
+    this.diveT = 4;
     this.shockwaves = [];
     this.bombs = [];
     this.caps = [];
@@ -295,6 +305,8 @@ export class Boss {
     this._mercyT = Math.max(0, this._mercyT - dt);
     this.windupCue = Math.max(0, this.windupCue - dt);
     if (this.landedT > 0) this.landedT = Math.min(2.0, this.landedT + dt);
+    // Dive clock: only runs while the fight is live (combat/stagger/stun).
+    if (this.state === 'combat' || this.state === 'stagger' || this.state === 'stun') this.diveT += dt;
 
     // root transform before anim (anim reads root position for foot planting)
     this.rig.root.position.copy(this.pos);
@@ -526,6 +538,14 @@ export class Boss {
     const G = this.G;
     const rng = G.rng;
     const phase = this.phase;
+    // Forced dive (no rng drawn): once the clock runs out in phase 2/3 and the
+    // player is not on top of him, the Harbinger takes off. diveT is only
+    // zeroed in onActive, when the dive really launches, so an interrupted dive
+    // is retried on the very next attack window.
+    if (phase >= 2 && this.diveT > DIVE_FORCE_T && dist > 5) {
+      this.startAttack('dive');
+      return;
+    }
     const opts = [];
     // Phase 1 is a ground fight: claws, tail sweeps, slams and leaps only.
     // Phase 2 takes off (dives, acid bombs, gusts). Phase 3 is the rage: the
@@ -597,11 +617,16 @@ export class Boss {
       this.vel.z = dz / T;
       this.vel.y = 9.5;
       G.audio.play('boss_wing', { x: this.pos.x, y: this.pos.y, z: this.pos.z, vol: 1, rate: 1.1 });
-    } else if (id === 'dive') {
-      this._diveStarted = true;
+      } else if (id === 'dive') {
+      // The dive is aimed where the player stands right now: the mark goes
+      // down there and the first active frame launches the boss at that
+      // point, so running away is the dodge. This is the moment the dive
+      // really happens, so the forced-dive clock restarts here (not in
+      // startAttack) — a staggered dive is retried immediately.
       this.flying = true;
-      this.vel.y = 9;
+      this.diveT = 0;
       const p = G.player.pos;
+      this._diveTarget.copy(p);
       G.fx.decal('scorch', p.x, G.physics.ground(p.x, p.z) + 0.03, p.z, 0, 1, 0, 5);
       G.audio.play('boss_screech', { x: this.pos.x, y: this.pos.y + 4, z: this.pos.z, vol: 1, rate: 1.3 });
     } else if (id === 'bomb') {
@@ -725,18 +750,29 @@ export class Boss {
     const G = this.G;
     const a = this.attack;
     if (this.actionPhase === 'windup') {
+      // It is on the ground when the wind-up starts: lift off for real.
+      this.flying = true;
       this.vel.y = damp(this.vel.y, 7, 4, dt);
       this.vel.x = damp(this.vel.x, 0, 3, dt);
       this.vel.z = damp(this.vel.z, 0, 3, dt);
     } else if (this.actionPhase === 'active') {
       if (!this._diveStarted) {
         this._diveStarted = true;
-        const p = G.player.pos;
-        const dx = p.x - this.pos.x, dz = p.z - this.pos.z;
-        const d = Math.hypot(dx, dz) || 1;
-        this.vel.x = dx / d * 22;
-        this.vel.z = dz / d * 22;
-        this.vel.y = -16;
+        const t = this._diveTarget;
+        const gy = G.physics.ground(t.x, t.z);
+        const h = Math.max(0, this.pos.y - gy);
+        const T = clamp(h / 16, 0.55, 1.4);
+        const dx = t.x - this.pos.x, dz = t.z - this.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1e-4) {
+          const sp = Math.min(28, d / T);
+          this.vel.x = dx / d * sp;
+          this.vel.z = dz / d * sp;
+        } else {
+          this.vel.x = 0;
+          this.vel.z = 0;
+        }
+        this.vel.y = -h / T;
       }
       if (!this._hitPlayer) {
         const p = G.player.pos;
@@ -749,10 +785,12 @@ export class Boss {
       const gy = G.physics.ground(this.pos.x, this.pos.z);
       if (this.pos.y <= gy + 0.05) {
         this.flying = false;
+        this.grounded = true;
         this.pos.y = gy;
         this.vel.set(0, 0, 0);
         this.landedT = 0.001;
-        this.shockwave(14, a.dmg, 0.9);
+        // The impact ring is half the direct hit.
+        this.shockwave(14, a.dmg * 0.5, 0.9);
         G.fx.debris('concrete', this.pos.x, this.pos.y + 0.3, this.pos.z, 20, 10);
         trauma(G, 0.7);
         this.actionPhase = 'recover';
@@ -980,6 +1018,11 @@ export class Boss {
     const target = frac <= PHASE_AT[1] ? 3 : (frac <= PHASE_AT[0] ? 2 : 1);
     if (target > this.phase) {
       this.phase = target;
+      // New phase: restart the dive clock at 4 s, so the first forced dive of
+      // the phase lands about 13 s in (4 s clock + DIVE_FORCE_T window). The
+      // clock only resets here and when a dive actually launches (onActive),
+      // never when the attack is merely chosen.
+      this.diveT = 4;
       this.speed = 4.5 + (this.phase - 1) * 1.1;
       this.turnRate = 2.2 + (this.phase - 1) * 0.4;
       this.G.events.emit('bossPhase', { phase: this.phase });
@@ -1488,6 +1531,7 @@ export class Boss {
     this._mercyT = 0;
     this.landedT = 0;
     this.windupCue = 0;
+    this.diveT = 0;
     for (const k in this.cooldowns) this.cooldowns[k] = 0;
     this.rig.root.visible = false;
     this.rig.root.rotation.set(0, 0, 0);

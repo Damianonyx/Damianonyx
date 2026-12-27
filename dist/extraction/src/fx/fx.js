@@ -508,6 +508,8 @@ export class Fx {
     // ParticleSystem.update() receives this as a bare function, so it must be
     // bound once here — otherwise `this` is undefined inside the callback.
     this._onLand = this._onLand.bind(this);
+    /* Live handles of the one-shot lights this Fx registered.  clear() walks
+       it so a scene change can never leave a flash burning. */
     this._fxLights = [];
 
     /* debris pools */
@@ -552,52 +554,38 @@ export class Fx {
   /* ---------------- helpers ---------------- */
   _spawn(sys, o) { return sys.spawn(o); }
 
-  /* One-shot dynamic light. gfx.lights is a registry whose entries are plain
-     light records ({x,y,z,intensity,on,remove()}), not a factory, so the
-     record is created here and only registered with gfx. */
+  /* One-shot dynamic light.  lights.add() builds its OWN record from the
+     description and returns that record, so the returned handle is the only
+     thing that may ever be removed — a local wrapper record would be marked
+     dead while the registered light burned for ever.  The handle is removed
+     exactly once, either here on the timer or by the pool's own life clock. */
   _light(x, y, z, color, intensity, radius, life) {
-    const G = this.G;
-    const L = G.gfx && G.gfx.lights;
-    if (!L || !L.add) return null;
-    const rec = {
+    const L = this.G.gfx && this.G.gfx.lights;
+    if (!L || typeof L.add !== 'function') return null;
+    const ttl = life !== undefined ? life : 0.1;
+    const h = L.add({
       x, y, z, color,
       intensity: intensity !== undefined ? intensity : 10,
       radius: radius !== undefined ? radius : 8,
       flicker: 0,
       fog: 0.35,
-      on: true,
-      dead: false,
-      remove: null
-    };
-    rec.remove = () => {
-      if (rec.dead) return;
-      rec.dead = true;
-      rec.on = false;
-      if (L.remove) { try { L.remove(rec); } catch (e) { /* registry without remove */ } }
-    };
-    const h = L.add(rec);
-    if (h && h !== rec && h.remove) {
-      /* the registry wrapped the record: make sure removal still happens once */
-      const inner = h.remove.bind(h);
-      h.remove = () => { rec.dead = true; rec.on = false; inner(); };
-    }
-    const ttl = life !== undefined ? life : 0.1;
-    this.timers.push({ t: ttl, fn: () => { if (rec.remove) rec.remove(); } });
-    return h || rec;
-  }
-
-  _lightOld(x, y, z, color, intensity, radius, life) {
-    const L = this.G.gfx && this.G.gfx.lights;
-    if (!L) return null;
-    let h = null;
-    if (L.flash) { try { h = L.flash(x, y, z, color, intensity, radius, life); } catch (e) { h = null; } }
-    if (!h && L.add) {
-      h = L.add({ x, y, z, color, intensity, radius, flicker: 0 });
-      if (h) {
-        /* the handle goes away with the light: never let a stale entry pile up */
-        this.timers.push({ t: life || 0.1, fn: () => { if (h.remove) h.remove(); else h.dead = true; } });
+      /* A 0.06 s flash would never fade in if its level started at 0 and was
+         damped at 9/s, so it opens at full level and only fades out. */
+      instant: true,
+      /* The pool's own life clock is the backstop: if this timer never runs
+         (cleared timers, a skipped frame) the light still dies on its own. */
+      life: ttl
+    });
+    if (!h) return null;
+    this._fxLights.push(h);
+    this.timers.push({
+      t: ttl,
+      fn: () => {
+        const i = this._fxLights.indexOf(h);
+        if (i >= 0) this._fxLights.splice(i, 1);
+        if (h.remove) h.remove();
       }
-    }
+    });
     return h;
   }
 
@@ -829,7 +817,7 @@ export class Fx {
       this.smokeSys.spawn(p);
     }
     this._light(x + dx * 0.4, y + dy * 0.4, z + dz * 0.4, 0xffb066,
-      Math.min(60, 14 * big), Math.min(18, 7 * big), 0.06);
+      Math.min(60, 14 * big), Math.min(18, 7 * big), 0.075);
   }
 
   /* ---------------- tracer ---------------- */
@@ -1394,7 +1382,16 @@ export class Fx {
 
     if (this.timers) this.timers.length = 0;
 
-    if (this._fxLights) this._fxLights.length = 0;
+    /* The timers that would have removed the one-shot lights are gone, so the
+       lights themselves have to be released here or they stay registered at
+       full intensity for the rest of the session. */
+    if (this._fxLights) {
+      for (let i = 0; i < this._fxLights.length; i++) {
+        const h = this._fxLights[i];
+        if (h && typeof h.remove === 'function') { try { h.remove(); } catch (e) { /* already gone */ } }
+      }
+      this._fxLights.length = 0;
+    }
   }
 
   dispose() {

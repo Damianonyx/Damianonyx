@@ -1057,6 +1057,10 @@ export class Bot {
   *moveTo(x, z, opts) {
     opts = opts || {};
     const goal = this._goalSpec(x, z, opts);
+    // peaceful: a pure traversal leg.  Nothing in the loop may start a fight,
+    // not a nearby group, not a path blocker; the stuck handling inside
+    // _navStep() is untouched so the bot still gets around geometry.
+    const peaceful = !!opts.peaceful;
     this.moveGoal = goal;
     this._moving = true;
     this._stuckT = 0;
@@ -1065,13 +1069,15 @@ export class Bot {
     this.path = null;
     this.repath = 0;
     this._goalKey = goal.x.toFixed(2) + ',' + goal.z.toFixed(2);
-    this._fightOpts = goal.fight ? { leash: { x: goal.x, z: goal.z, r: 9 }, keepGoal: true } : null;
+    this._fightOpts = (goal.fight && !peaceful) ? { leash: { x: goal.x, z: goal.z, r: 9 }, keepGoal: true } : null;
     this._setStatus(goal.fight ? 'moving + fighting' : 'moving');
     let elapsed = 0;
     const timeout = goal.timeout > 0 ? goal.timeout : this._travelTime(goal.x, goal.z);
     while (elapsed < timeout) {
       this._navStep();
-      if (this._fightOpts) this._combatStep(this.dt, this._fightOpts);
+      if (peaceful) {
+        // No combat branch at all: the leg is walked no matter what is near.
+      } else if (this._fightOpts) this._combatStep(this.dt, this._fightOpts);
       else if (this._stuckT > 0.2 || this._stuckTotal > 0.4) {
         // Something is in the way: stop and shoot it instead of grinding.
         // This is the *only* long-range engagement outside a required fight:

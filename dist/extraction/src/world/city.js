@@ -879,9 +879,19 @@ export function buildCity (G, group) {
   /* ====================================================================== */
   function buildDecals () {
     for (const d of LEVEL.decals) {
-      const name = SIGN_ALIAS[d.sign] || d.sign;
       const w = d.w || 1;
       const yaw = d.yaw || 0;
+      /* Free-standing checkpoint / evac boards have no wall behind them: draw
+         the face twice, once offset along the normal and once offset against
+         it with the reversed normal, so the back is not mirrored letters.
+         Tested on d.sign before the atlas alias is applied. */
+      if (d.sign === 'SIGN_CHECKPOINT' || d.sign === 'SIGN_EVAC') {
+        const name = SIGN_ALIAS[d.sign] || d.sign;
+        batch.sign(name, d.x + d.nx * 0.03, d.y + d.ny * 0.03, d.z + d.nz * 0.03, d.nx, d.ny, d.nz, w, {});
+        batch.sign(name, d.x - d.nx * 0.03, d.y - d.ny * 0.03, d.z - d.nz * 0.03, -d.nx, -d.ny, -d.nz, w, {});
+        continue;
+      }
+      const name = SIGN_ALIAS[d.sign] || d.sign;
       if (d.ny !== undefined && Math.abs(d.ny) > 0.5) {
         batch.sign(name, d.x, d.y, d.z, d.nx, d.ny, d.nz, w, { yaw: yaw, mark: true });
       } else {

@@ -75,6 +75,9 @@ export class Mission {
     this._off.push(G.events.on('civDeath', (d) => this._onCivDeath(d)));
     this._off.push(G.events.on('bossDeath', () => this._onBossDeath()));
     this._off.push(G.events.on('win', () => this._onWin()));
+    // Accuracy is derived from the weapons system, which counts a hit at most
+    // once per trigger pull (G.weapons.stats). This listener only mirrors the
+    // shot count for the run summary; it never increments a hit counter.
     this._off.push(G.events.on('shot', () => { this.stats.shots++; }));
     this._populatedStage = -1;
     this.pendingRespawn = false;
@@ -365,8 +368,9 @@ export class Mission {
         break;
       }
       case 7: {
+        // Six seconds: the whole climb-out is on screen before the card.
         this.winT += dt;
-        if (this.winT > 3.5 && G.state !== 'won') {
+        if (this.winT > 6.0 && G.state !== 'won') {
           G.state = 'won';
           G.events.emit('win', {});
         }
@@ -542,6 +546,9 @@ export class Mission {
       p.hp = Math.max(p.hp, 1);
     }
     this._winShield = true;
+    // The soldier is aboard: the helicopter owns his transform from this frame
+    // on, so the cabin (not the pad) is where he is drawn.
+    if (this.heli) this.heli.passenger = p || null;
     this.setStage(7);
   }
 
@@ -586,6 +593,17 @@ export class Mission {
     if (this.G.state === 'won') return;
     this.G.state = 'won';
     this.G.events.emit('message', { text: 'Extraction complete', sub: 'Vanguard is aboard. Raven Six lifts.', time: 6 });
+  }
+
+  // Accuracy for the result screen, clamped to [0, 1]. The weapons system is
+  // the authority: it increments stats.hits at most once per trigger pull, so
+  // shotgun pellets and penetration can never push this above 100%.
+  accuracy() {
+    const w = this.G.weapons;
+    const shots = (w && w.stats) ? w.stats.shots : this.stats.shots;
+    const hits = (w && w.stats) ? w.stats.hits : 0;
+    if (!shots || shots <= 0) return 0;
+    return clamp(hits / shots, 0, 1);
   }
 
   fail(reason) {
@@ -679,6 +697,8 @@ export class Mission {
     this.holdRemaining = 75;
     this.winT = 0;
     this._populatedStage = -1;
+    // The ride is over: the soldier is back on the pad, not in the cabin.
+    if (this.heli) this.heli.passenger = null;
     // Restoring a checkpoint at or before the power stage: the machine must be
     // off again, otherwise props keeps its loop + beacon running while the
     // mission waits for the player to start it a second time. The stage-4
@@ -764,7 +784,13 @@ export class Mission {
     }
     this.giveWeaponsForStage(id);
     if (G.director) { G.director.setStage(id); G.director.dormantSpawned = true; }
-    if (G.heli) { if (id >= 6) G.heli.arrive(); else G.heli.reset(); }
+    if (G.heli) {
+      if (id >= 6) G.heli.arrive();
+      else G.heli.reset();
+      // A stage jump is a hard cut: whoever was riding the cabin stays on the
+      // pad, and the aircraft is back to its own transform.
+      G.heli.passenger = null;
+    }
     if (G.boss && typeof G.boss.reset === 'function') G.boss.reset();
     // Stage jump back before the power stage: shut the physical generator down.
     if (id < 4) this._stopPropsGenerator();

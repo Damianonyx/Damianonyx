@@ -52,13 +52,29 @@ export class LightPool {
       maxLife: o.life !== undefined ? o.life : 0,
       dead: false
     };
+    /* A short flash has no time to fade in through the damped level, so it
+       opens at full brightness and only fades out with its life envelope. */
+    if (o.instant) L.level = 1;
     L.remove = () => { L.dead = true; };
     this.lights.push(L);
     return L;
   }
 
   flash(x, y, z, color, intensity, radius, life){
-    return this.add({ x, y, z, color, intensity, radius, life });
+    return this.add({ x, y, z, color, intensity, radius, life, instant: true });
+  }
+
+  /* Drop every registered emitter and every real light slot.  Called when the
+     world is torn down or a scene is cleared: without it the records (and the
+     flashes still burning in them) outlive the scene that made them. */
+  clear(){
+    this.lights.length = 0;
+    for (let i = 0; i < this.slots.length; i++){
+      const s = this.slots[i];
+      s.visible = false;
+      s.intensity = 0;
+    }
+    this._fogPool.count = 0;
   }
 
   _hash(x){

@@ -104,6 +104,10 @@ export class Weapons {
     if (gm && gm.lods && gm.lods[0]) this.grenadeGeo = gm.lods[0];
 
     this.stats = { shots: 0, hits: 0, headshots: 0, kills: 0 };
+    // One trigger pull can trace many rays (shotgun pellets) and a single ray
+    // can pass through several bodies. Accuracy is per shot, so a pull counts
+    // at most one hit no matter how many rays connect.
+    this._shotHit = false;
 
     this._firePrev = false;
     this._reloadPrev = false;
@@ -455,6 +459,10 @@ export class Weapons {
     this._noise(ox, oz, def.id === 'rifle' ? 45 : def.id === 'shotgun' ? 50 : 30);
     this._ejectShell(def, ox, oy, oz);
 
+    // Reset the per-shot hit flag before any pellet is traced: every ray of
+    // this pull shares it, so stats.hits can never exceed stats.shots.
+    this._shotHit = false;
+
     if (def.pellets) {
       for (let i = 0; i < def.pellets; i++) {
         this._spreadDir(bx, by, bz, rad, _spreadOut);
@@ -528,7 +536,9 @@ export class Weapons {
         _hitDir.set(dx, dy, dz);
         z.hit(dmg * mult, part, _hitDir, hx, hy, hz);
         G.fx.blood(hx, hy, hz, dx, dy, dz, headshot ? 1.4 : 1.0);
-        this.stats.hits++;
+        // First connecting ray of this pull counts the shot as a hit; further
+        // pellets and the pierced body behind it do not.
+        if (!this._shotHit) { this._shotHit = true; this.stats.hits++; }
         if (headshot) this.stats.headshots++;
         if (!bodyPen) {
           bodyPen = true;
@@ -547,7 +557,7 @@ export class Weapons {
         _hitDir.set(dx, dy, dz);
         G.boss.hit(dmg * mult, part, _hitDir, hx, hy, hz);
         G.fx.blood(hx, hy, hz, dx, dy, dz, 1.2);
-        this.stats.hits++;
+        if (!this._shotHit) { this._shotHit = true; this.stats.hits++; }
         if (doTracer) G.fx.tracer(startX, startY, startZ, hx, hy, hz);
         break;
       } else {
@@ -746,6 +756,7 @@ export class Weapons {
       current: this.current,
       slots: this.slots.map((s) => ({ mag: s.mag, reserve: s.reserve, owned: s.owned })),
       stats: { shots: this.stats.shots, hits: this.stats.hits, headshots: this.stats.headshots, kills: this.stats.kills },
+      _shotHit: this._shotHit,
       bloom: this.bloom,
       moveSpread: this.moveSpread,
     };
@@ -759,6 +770,8 @@ export class Weapons {
       if (a) { this.slots[i].mag = a.mag; this.slots[i].reserve = a.reserve; this.slots[i].owned = a.owned; }
     }
     if (s.stats) { this.stats.shots = s.stats.shots; this.stats.hits = s.stats.hits; this.stats.headshots = s.stats.headshots; this.stats.kills = s.stats.kills; }
+    // Older checkpoints have no _shotHit field; default to "shot resolved".
+    this._shotHit = !!s._shotHit;
     this.bloom = s.bloom || 0;
     this.moveSpread = s.moveSpread || 0;
     this.reloading = false;

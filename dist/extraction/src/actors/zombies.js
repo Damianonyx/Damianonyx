@@ -247,6 +247,11 @@ export class Zombie {
 
     if (this.state !== 'pounce') this._integrate(dt);
 
+    // landing dip: outside the pounce, decay the land value linearly to 0
+    if (this.state !== 'pounce' && this.land > 0) {
+      this.land = Math.max(0, this.land - dt / 0.18);
+    }
+
     if (doAnim) this._animate(dt);
     else {
       this._syncRoot();
