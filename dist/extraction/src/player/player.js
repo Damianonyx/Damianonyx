@@ -3,6 +3,7 @@ import { clamp, lerp, damp, smoothstep, angDiff, angDamp, easeInOut, TAU } from 
 import { Rig } from '../actors/rig.js';
 import { SoldierAnim } from './soldierAnim.js';
 import { Ragdoll } from '../physics/ragdoll.js';
+import { AimAssist } from './aimAssist.js';
 
 const D2R = Math.PI / 180;
 const EMPTY_INTENT = Object.freeze({});
@@ -130,6 +131,9 @@ export class Player {
     this.rig.root.position.copy(this.pos);
     this.rig.root.rotation.set(0, this.yaw, 0);
     G.scene.add(this.rig.root);
+    this.assist = new AimAssist(G);
+    this.assistTarget = null;
+    this.onEnemy = false;
     this.anim = new SoldierAnim(G, this, this.rig);
     this.rig.solve();
     this.anim.update(0);
@@ -156,6 +160,10 @@ export class Player {
     this.turnInPlace = false;
     this._tickTimers(dt);
     if (this.dead) {
+      // A dead player has no aim to assist and must not leave a stale target
+      // behind for the HUD or the weapons system.
+      this.assistTarget = null;
+      this.onEnemy = false;
       if (this.ragdoll) this.ragdoll.update(dt);
       this._updateFlashlight();
       return;
@@ -228,8 +236,12 @@ export class Player {
       this.aimYaw = intent.aimYaw;
     } else if (lx !== 0 || ly !== 0) {
       const scale = num(intent.lookScale, 1);
-      this.aimYaw += lx * scale;
-      this.aimPitch -= ly * scale;
+      // Aim assist drags the stick: while it is pulling the aim toward a
+      // target the player's own look input is scaled down so the two do not
+      // fight.  `friction` is 1 when no assist is active.
+      const fr = intent.assist > 0 ? (num(this.assist.friction, 1) || 1) : 1;
+      this.aimYaw += lx * scale * fr;
+      this.aimPitch -= ly * scale * fr;
     }
     if (intent.aimPitch !== undefined && typeof intent.aimPitch === 'number') this.aimPitch = intent.aimPitch;
     this.aimYaw = wrapAngle(this.aimYaw);
@@ -250,10 +262,20 @@ export class Player {
         if (!z || z.dead || z.hp <= 0) continue;
         if (z.state === 'chase' || z.state === 'attack') {
           const dx = z.pos.x - this.pos.x, dz = z.pos.z - this.pos.z;
-          if (dx * dx + dz * dz < 144) { this.combatTimer = Math.max(this.combatTimer, 0.3); break; }
+          if (dx * dx + dz * dz < 400) { this.combatTimer = Math.max(this.combatTimer, 0.3); break; }
         }
       }
     }
+    // Aim assist runs last: it needs the final aim angles, the settled
+    // aiming/firing flags and the live enemy list, and it may steer the aim
+    // before the weapons system traces its rays this frame.
+    if (this.assist) {
+      try {
+        this.assist.update(dt, this, intent, lx, ly);
+      } catch (e) { /* assist must never break the player */ }
+    }
+    this.aimYaw = wrapAngle(this.aimYaw);
+    this.aimPitch = clamp(num(this.aimPitch, 0), -1.35, 1.35);
   }
 
   _readMoveInput(intent) {
@@ -1101,6 +1123,9 @@ export class Player {
     this.aiming = false;
     this.firing = false;
     this.sprinting = false;
+    this.assistTarget = null;
+    this.onEnemy = false;
+    if (this.assist && typeof this.assist.reset === 'function') this.assist.reset();
     this._torchIntensity = 0;
     if (this.ragdoll) {
       if (typeof this.ragdoll.dispose === 'function') this.ragdoll.dispose();

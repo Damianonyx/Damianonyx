@@ -33,7 +33,9 @@ settings; the resolution steps down by itself when the frame rate drops.
 | `Esc` | pause |
 
 On a touch screen the left half is a movement stick, the right half looks
-around, and buttons appear for everything else. There is gamepad code as well, but
+around, and buttons appear for everything else. While firing or aiming, the view is
+drawn to the nearest visible enemy close to the crosshair, which turns red on a
+target. There is gamepad code as well, but
 it has not been tried with a real one.
 
 ## The mission
@@ -96,7 +98,8 @@ What is staged, so nobody has to guess:
   with each of the three random seeds it was given, with 3 of 3 civilians each
   time: 12:43 minutes and 80 kills, 18:31 and 83, 11:30 and 67. An earlier round
   got stuck for good at the generator, a bug a player could have hit too; it is
-  fixed, and all three were played again on the final code.
+  fixed, and all three were played again afterwards. After the repair of the
+  controls, seeds 1 and 3 were won once more: 15:24 and 95 kills, 9:55 and 53.
 - **The boss fight on its own**, three seeds, won each time. He used to stay on
   the ground because the dive did not work; it is repaired, and he dived in all three.
 - **Keyboard and mouse** in a real browser: moving, sprinting, jumping,
@@ -110,6 +113,13 @@ What is staged, so nobody has to guess:
   runs, shows progress, and names the reason if the start fails (tried with a
   missing file, no WebGL 2 and a lost graphics context). The game also starts in
   WebKit, the engine behind Safari (WebKitGTK 2.52).
+- **Aiming on a touch screen**, thumb on the fire button and no other help, 18
+  shots each: 15 hits on an infected straight ahead at 12 m, 16 on one 12 degrees
+  to the side at 6 m, 9 on one 5 degrees to the side at 20 m. The first version
+  scored 0, 0 and 1: up and down were reversed, a short swipe spun the view
+  many full circles, and there was no aim assist. The videos were made before
+  this; their automated player steers the aim directly, but the soldier still
+  carries the gun lower in them than in the game now.
 - **Not tested:** the frame rate on a real graphics card (the machine used for
   this had none) and a physical phone.
 
@@ -160,6 +170,9 @@ almost all corrections. Edited by hand:
 - `bake/sculpt.mjs`: cloth layers are solid down to the body unless they ask to be
   a shell.
 - Six files had stray marker lines from the editing tool removed; no code changed.
+- `player/aimAssist.js`: shots are measured against the view including recoil, and
+  the hook in `player.js` (a bracket, the import path); the spread factor while
+  the assist holds a target.
 - The three.js import path in every module: a script replaced `'three'` with the
   relative path, so no import map is needed.
 
