@@ -23,7 +23,7 @@ export function release(keep) { for (const [k, p] of bundles) if (!keep.has(k)) 
 // ---------------------------------------------------------------- motion (unpacked in a worker so playback never waits for it)
 const worker = new Worker(new URL('decode.js', import.meta.url), { type: 'module' }), jobs = new Map(); let job = 0;
 worker.onmessage = ({ data }) => { const [ok, no] = jobs.get(data.id); jobs.delete(data.id); data.error ? no(new Error(data.error)) : ok(data); };
-const unpack = url => new Promise((ok, no) => { jobs.set(++job, [ok, no]); worker.postMessage({ id: job, url: new URL(url, location.href).href }); });
+const unpack = url => new Promise((ok, no) => { jobs.set(++job, [ok, no]); worker.postMessage({ id: job, url: new URL(url, document.baseURI).href }); });
 const breathe = () => new Promise(r => setTimeout(r)); let mark = 0;
 async function share() { if (performance.now() - mark > 5) { await breathe(); mark = performance.now(); } }          // long loading jobs give way to the next picture
 const CLIP = { run: 20, fight: 20, fly: 6 };

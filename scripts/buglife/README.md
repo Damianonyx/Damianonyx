@@ -22,9 +22,9 @@ A 180-second 3D animated war film. Four insect civilisations fight over the last
 | `dist/buglife/characters.html` | The eleven characters with all their movements, to turn round and download |
 | `dist/buglife/characters/*.glb` | Those rigged, animated characters |
 | `dist/buglife/poster.jpg`, `thumbnail.jpg` | Poster (2:3) and thumbnail (16:9) |
-| `scripts/buglife/blender/` | Editable Blender files: one per civilisation, plus sample film shots |
+| `scripts/buglife/blender/` | Editable Blender files: one per civilisation, plus a sample film shot |
 | `scripts/buglife/film/` | Models, rigs, sets, shots, renderer and assembly |
-| `scripts/buglife/audio/` | Dialogue, score, effects and mix; `stems/` holds the four finished stems |
+| `scripts/buglife/audio/` | Dialogue, score, effects and mix; `stems/` holds the four finished stems and `lines/` every spoken line |
 | `scripts/buglife/web/` | Capture, packing and source of the browser version |
 
 ## How the film is made
@@ -42,7 +42,7 @@ The film was rendered on a four-core machine without a graphics card. Each of th
 ## Blender files
 
 - `crimson_legion.blend`, `earth_kingdom.blend`, `black_swarm.blend`, `golden_hive.blend`: armatures, IK foot handles (raise their influence to 1 to pose by hand), film materials, and actions for rest, walk, run, talk, attack and fall, plus hover, fly and dive for the winged ones. The leaders also carry their performances from the film as actions named `film_Sxx`.
-- `S09.blend`, `S52.blend`: whole shots with set, lamps, animated camera and animated leaders. Crowds stand in the pose of one frame. Make any other shot with `python film/export.py scene <folder> S20`.
+- `S09.blend`: a whole shot with set, lamps, animated camera and animated leader; crowds stand in the pose of one frame. Make any other shot the same way with `python film/export.py scene <folder> S52` (large battles come to 90–150 MB, which is why only one is kept here).
 
 ## Rebuild
 
