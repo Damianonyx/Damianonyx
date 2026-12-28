@@ -96,6 +96,7 @@ def hero(S, kit, pos, yaw, mood=('calm',), line=None, at=0., g=None, sc=None, se
     else: ph, am = phase_of(pos[:, None, :2], sc); ph, am = ph[:, 0], am[:, 0]
     b = k.pop('blinks', None) if blinks is None else blinks; bl_ = sum((bump(np.arange(T)/60, c, .055) for c in (b if b is not None else np.arange(.7+seed % 1, 9, 2.3))), 0*t); k.setdefault('ant', antenna(t, seed)); p2 = pos.copy()
     return S.add(Hero(kit, ground_pose(kit, p2, yaw, ph, am, g, sc=sc, t=t, seed=seed, head=hd, jaw=jw, mand=ma, blink=np.clip(bl_, 0, 1), **m, **k), lv=lv, sc=sc, drop=drop, glow=glow, show=show, extra=extra))
+def on_eyes(S, h): S.focus = np.minimum(*[np.linalg.norm(h.A[k][0]-S.C[0], axis=1) for k in ('eyeL', 'eyeR')])+.03; return h   # hold focus on a performer's nearer eye
 def flyer(S, kit, pos, face=None, mood='calm', line=None, at=0., sc=None, seed=0., head=(0., -.10, 0.), pitch=.25, roll=0., q=None, lv='hi', drift=1., glow=1., tuck=.35, wing=.62, drop=(), show=None, **k):
     """a principal on the wing. face: yaw angle(s) for hovering, or None to follow the flight path"""
     T, t = S.T, S.t; pos = np.broadcast_to(np.asarray(pos, float), (T, 3)).copy(); pos += drift*np.stack([.07*np.sin(t*2.1+seed), .06*np.sin(t*1.7+seed*2+1), .07*np.sin(t*2.7+seed*3)], 1)

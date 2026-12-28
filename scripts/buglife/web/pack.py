@@ -77,7 +77,7 @@ def motion(s):
     cam = np.c_[s['cam'], s['lens'], s['focus'], s['clock']].astype('f4'); L = []
     for l in s['lights']: t = l['track'][::3]; still = np.allclose(t, t[:1], atol=1e-4); L.append(dict(type=l['type'], color=l['color'], size=l['size'], n=1 if still else len(t), at=put((t[:1] if still else t).tobytes())))
     H = dict(sid=s['sid'], start=s['start']/60, T=T, env=s['env'], look=s['look'], vol=s['vol'], ap=s['ap'], cam=put(cam.tobytes()), lights=L, world=s['world'][::3], motes=s['motes'], sets=[dict(a=x['asset'], m=None if np.allclose(x['m'], np.eye(4)) else x['m'], vis=None if all(x['vis']) else ''.join('01'[bool(v)] for v in x['vis'])) for x in s['sets'] if any(x['vis'])], ins=I_, dust=D)
-    use = sorted({where[x['a']] for x in H['sets']}|{where[a] for i in I_ for a in i['mesh']}); H['models'] = use; j = json.dumps(H, separators=(',', ':')).encode(); j += b' '*(-(len(j)+4) % 4); z = gzip.compress(struct.pack('<I', len(j))+j+bytes(B), 9); f = f'{OUT}/motion/{s["sid"]}.bin'; open(f, 'wb').write(z); return dict(id=s['sid'], start=s['start']/60, T=T, env=s['env'], models=use, kb=len(z)//1024)
+    use = sorted({where[x['a']] for x in H['sets']}|{where[a] for i in I_ for a in i['mesh']}); H['models'] = use; j = json.dumps(H, separators=(',', ':')).encode(); j += b' '*(-(len(j)+4) % 4); z = gzip.compress(struct.pack('<I', len(j))+j+bytes(B), 9, mtime=0); f = f'{OUT}/motion/{s["sid"]}.bin'; open(f, 'wb').write(z); return dict(id=s['sid'], start=s['start']/60, T=T, env=s['env'], models=use, kb=len(z)//1024)
 idx = [motion(s) for s in SH]; print('motion', sum(x['kb'] for x in idx)/1024, 'MB', [(x['id'], x['kb']) for x in idx if x['kb'] > 500])
 json.dump(dict(shots=idx, size={b: os.path.getsize(f'{OUT}/models/{b}.glb') for b in bun}), open(f'{OUT}/film.json', 'w'), separators=(',', ':'))
 
@@ -94,7 +94,7 @@ sm = np.load(f'{TEX}/smoke.npy'); at = np.concatenate([np.concatenate(sm[:4], 1)
 def sky(name, src):
     a = cv2.imread(src, -1)[..., ::-1].astype('f4'); H, W = 160, 320; a = cv2.GaussianBlur(a, (0, 0), 1.2); y, x = np.mgrid[0:H, 0:W].astype('f4'); el = (.5-(y+.5)/H)*np.pi; ph = ((x+.5)/W-.5)*2*np.pi; d = np.stack([np.cos(el)*np.cos(ph), np.sin(el), np.cos(el)*np.sin(ph)], -1)      # three.js direction of each texel
     b = np.stack([d[..., 0], -d[..., 2], d[..., 1]], -1); u = (-np.arctan2(b[..., 1], b[..., 0])/(2*np.pi)+.5) % 1; v = .5-np.arcsin(np.clip(b[..., 2], -1, 1))/np.pi; h, w = a.shape[:2]; o = cv2.remap(np.concatenate([a, a[:, :2]], 1), (u*w-.5).astype('f4') % w, (v*h-.5).astype('f4').clip(0, h-1), cv2.INTER_LINEAR)
-    o = np.concatenate([np.minimum(o, 60), np.ones((H, W, 1), 'f4')], -1)[::-1]; open(f'{OUT}/tex/{name}.bin', 'wb').write(gzip.compress(o.astype('f2').tobytes(), 9))
+    o = np.concatenate([np.minimum(o, 60), np.ones((H, W, 1), 'f4')], -1)[::-1]; open(f'{OUT}/tex/{name}.bin', 'wb').write(gzip.compress(o.astype('f2').tobytes(), 9, mtime=0))
 for n in ('day', 'storm', 'dusk', 'gold'): sky('sky_'+n, f'{TEX}/sky_{n}.hdr')
 g = f'{os.environ["BL_CACHE"]}/sky_garden.hdr'; sky('sky_garden', g if os.path.exists(g) else f'{TEX}/sky_gold.hdr')
 print('textures', sum(os.path.getsize(f) for f in glob.glob(f'{OUT}/tex/*'))/1e6, 'MB')

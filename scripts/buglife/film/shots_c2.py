@@ -82,7 +82,7 @@ def s57(S):                                        # the earth takes its own bac
 @shot('S58', 172.4, 174.6)
 def s58(S):                                        # the light comes back
     f, g = platform(S, 'gold', e=1.1, exp=1.02); t = S.t; T = S.T; p = np.array([24.4, -3.5]); bl.area((21.0, -6.2, 12.0), (24.4, -3.5, 11.1), 1.8, 90, (1, .84, .64)); S.cam(spline(t, [(21.9, -5.9, 10.95), (21.6, -5.7, 11.05), (21.0, -5.5, 11.3)], [0, 1.1, 2.2]), spline(t, [(24.4, -3.45, 11.35), (24.5, -3.4, 11.55)], [0, 2.2]), keys(t, (0, 40), (2.2, 35)), shake=.002, focus=keys(t, (0, 3.5), (2.2, 4.0)), ap=.045)
-    lt = sstep(.45, 1.3, t); hero(S, 'rhex', (*p, 0), np.pi+.15, [(0, 'stern'), (1.0, 'warm'), (2.2, 'warm')], g=g, seed=.1, drop=('shield',), aim=0., guard=.2, head=np.c_[.10-.15*lt, .02+.24*lt, 0*t], blinks=[1.05], glow=1.1); b0 = np.array([26.2, -3.1, PLAT[2]-.15]); S.add(Prop('staff', ibl('staffm', staff(6.4), 'wood'), np.tile(b0, (T, 1)))); S.add(Cloth(b0+[0, 0, 5.15], qz(-.35+.12*np.sin(t*.8+2)), L=4.2, H=2.5, speed=.95)); ramp(S, .25, 1.35, .10, 1.15, .62, 1.); S.motes(420, (7, 7, 6)); S.ev = [(.3, 'light')]
+    lt = sstep(.45, 1.3, t); on_eyes(S, hero(S, 'rhex', (*p, 0), np.pi+.15, [(0, 'stern'), (1.0, 'warm'), (2.2, 'warm')], g=g, seed=.1, drop=('shield',), aim=0., guard=.2, head=np.c_[.10-.15*lt, .02+.24*lt, 0*t], blinks=[1.05], glow=1.1)); b0 = np.array([26.2, -3.1, PLAT[2]-.15]); S.add(Prop('staff', ibl('staffm', staff(6.4), 'wood'), np.tile(b0, (T, 1)))); S.add(Cloth(b0+[0, 0, 5.15], qz(-.35+.12*np.sin(t*.8+2)), L=4.2, H=2.5, speed=.95)); ramp(S, .25, 1.35, .10, 1.15, .62, 1.); S.motes(420, (7, 7, 6)); S.ev = [(.3, 'light')]
 
 def opensky():
     """out of the forest at last: haze, soft evening cloud and a line of far trees"""
