@@ -20,21 +20,27 @@ def emat(name, tex=None, htex=None, scale=.1, box=False, uv=False, rough=.85, sp
     if name in bl._mats: return bl._mats[name]
     m, n = bl.new_mat(name); a = n.attr('Col'); col = a.outputs['Color']; tc = n.new('ShaderNodeTexCoord'); ob = tc.outputs['UV'] if uv else tc.outputs['Object']
     def mp(s): x = n.new('ShaderNodeMapping'); x.inputs['Scale'].default_value = (s, s, s); n.link(ob, x.inputs[0]); return x.outputs[0]
-    h = None; c = col
+    h = None; c = col; flat = tex2 is not None     # flat: ground, mapped from above, uses baked slopes instead of a bump node
     if tex: t = n.img(tex, ob if uv else mp(scale), box=box, ext='EXTEND' if uv else 'REPEAT').outputs[0]; c = n.mix(t, col, 1., 'MULTIPLY')
-    if htex: h = n.img(htex, ob if uv else mp(scale), True, box=box, ext='EXTEND' if uv else 'REPEAT').outputs[0]
+    if htex and not flat: h = n.img(htex, ob if uv else mp(scale), True, box=box, ext='EXTEND' if uv else 'REPEAT').outputs[0]
     if tex2:                                       # Mask attribute blends a second ground
-        k = n.attr('Mask').outputs['Fac']; t2 = n.img(tex2, mp(scale2)).outputs[0]; c = n.mix(n.mix(t, t2, k), col, 1., 'MULTIPLY'); h2 = n.img(htex2, mp(scale2), True).outputs[0]; mx = n.new('ShaderNodeMix', data_type='FLOAT'); n.set(mx.inputs[0], k); n.set(mx.inputs[2], h); n.set(mx.inputs[3], h2); h = mx.outputs[0]
+        k = n.attr('Mask').outputs['Fac']; t2 = n.img(tex2, mp(scale2)).outputs[0]; c = n.mix(n.mix(t, t2, k), col, 1., 'MULTIPLY'); nr = []
+        for hx, sc in ((htex, scale), (htex2, scale2)): f_, amp = bl.slopemap(hx); sp = n.img(f_, mp(sc), True).outputs[0]; v = n.new('ShaderNodeVectorMath', operation='MULTIPLY_ADD'); n.link(sp, v.inputs[0]); g_ = -2*amp*sc*bdist*bump; v.inputs[1].default_value = (g_, g_, 0); v.inputs[2].default_value = (-g_/2, -g_/2, 0); nr.append(v.outputs[0])
+        mx = n.new('ShaderNodeMix', data_type='VECTOR'); n.set(mx.inputs[0], k); n.link(nr[0], mx.inputs[4]); n.link(nr[1], mx.inputs[5]); ad = n.new('ShaderNodeVectorMath', operation='ADD'); n.link(mx.outputs[1], ad.inputs[0]); n.link(n.new('ShaderNodeNewGeometry').outputs['Normal'], ad.inputs[1]); nz = n.new('ShaderNodeVectorMath', operation='NORMALIZE'); n.link(ad.outputs[0], nz.inputs[0]); flat = nz.outputs[0]
     if detail:
-        d = n.noise(mp(1.), det_scale, 3., .6); c = n.mix(c, n.mix((1-detail, 1-detail, 1-detail, 1), (1+detail, 1+detail, 1+detail, 1), d), 1., 'MULTIPLY'); h = n.math('MULTIPLY_ADD', d, .35, h) if h is not None else d
+        d = n.noise(ob, det_scale, 2., .6); c = n.mix(c, n.mix((1-detail, 1-detail, 1-detail, 1), (1+detail, 1+detail, 1+detail, 1), d), 1., 'MULTIPLY')
+        if h is None and not flat: h = d
     k = dict(color=c, rough=rough, spec=spec)
-    if h is not None: k['normal'] = n.bump(h, bump, bdist)
+    if flat: k['normal'] = flat
+    elif h is not None: k['normal'] = n.bump(h, bump, bdist)
     if coat: k.update(coat=coat, coat_rough=.08)
     if emit: k.update(emit=c, emit_s=emit)
     sh = bl.principled(n, **k)
     if trans:
         t = n.new('ShaderNodeBsdfTranslucent'); n.set(t.inputs[0], n.mix(c, tcol, 1., 'MULTIPLY')); mx = n.new('ShaderNodeMixShader'); mx.inputs[0].default_value = trans; n.link(sh.outputs[0], mx.inputs[1]); n.link(t.outputs[0], mx.inputs[2]); sh = mx
-    n.link(sh.outputs[0], n.out.inputs[0]); bl._mats[name] = m; return m
+    if emit > 1: n.link(sh.outputs[0], n.out.inputs[0])
+    else: q = np.array(bl.avgcol(tex)) if tex else np.ones(3); bl.finish(n, sh, n.mix(col, (*(q if not tex2 else (q+bl.avgcol(tex2))/2), 1), 1., 'MULTIPLY'), trans)
+    bl._mats[name] = m; return m
 MAT = {
  'ground': lambda: emat('ground', 'soil.png', 'soil_h.png', .11, rough=.93, spec=.15, bump=.75, bdist=.10, tex2='crack.png', htex2='crack_h.png', scale2=.052, detail=.30, det_scale=5.),
  'bark': lambda: emat('bark', 'bark.png', 'bark_h.png', .085, box=True, rough=.9, spec=.2, bump=1., bdist=.28, detail=.22, det_scale=2.),
@@ -125,6 +131,10 @@ def mushroom(h=6, r=2.6, seed=0):
     from scipy.ndimage import gaussian_filter1d as g1; pr = g1(pr, 1.6, axis=0, mode='nearest'); pr[0, 1] = 1e-3; cap = loft(pr[::-1], 48); cap = xform(cap, qy(-np.pi/2)); under = cap['n'][:, 2] < -.05; a = np.arctan2(cap['v'][:, 1], cap['v'][:, 0]); rr = np.hypot(cap['v'][:, 0], cap['v'][:, 1])/r
     cap['c'] = np.where(under[:, None], A3(.62, .48, .32)*(.55+.45*np.sin(a*64)[:, None]**2), A3(.42, .10, .035)*(1-.45*rr[:, None])+A3(.45, .25, .10)*rr[:, None]**3).astype('f4'); st = tube([(0, 0, -.5), (.1*r, 0, h*.35), (0, .05*r, h*.8)], [r*.26, r*.17, r*.15], 20, 20); st['c'] = np.broadcast_to(A3(.66, .54, .38), st['v'].shape).copy(); return join(cap, st)
 
+def nugget():
+    """20-sided grain for the smallest crumbs"""
+    g = (1+5**.5)/2; v = np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)], float); t = np.array([(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)])
+    v = norm(v)*np.random.default_rng(5).uniform(.6, 1.1, 12)[:, None]*[1.05, .9, .7]; m = finish(v, t); m['c'] = np.full((12, 3), 1., 'f4')*A3(.27, .225, .175); m['ao'] = np.ones(12, 'f4'); return m
 def litter(rng, region, n_blade, n_leaf, n_peb, n_twig, ground, keep=None, hmin=10, hmax=24, tag='', dry=.45, leafL=(6, 13), boulder=6, crumbs=2500):
     """region(n) -> xy samples; keep(x, y) masks space the action needs"""
     def pick(n, pad=0):
@@ -139,10 +149,10 @@ def litter(rng, region, n_blade, n_leaf, n_peb, n_twig, ground, keep=None, hmin=
     p = pick(n_leaf, 3.); n = len(p)
     if n:
         V = [fallen_leaf(i % 3, 1., .5+.35*i, i) for i in range(6)]; L = rng.uniform(*leafL, n); q = qmul(qz(rng.uniform(0, 6.28, n)), ypr(0, rng.normal(0, .16, n), rng.normal(0, .22, n))); add(tag+'leaves', scatter(V, rng.integers(0, 6, n), np.c_[p, ground(p[:, 0], p[:, 1])+.05*L], q, L, rng.uniform(.65, 1.25, (n, 1))*np.array([1, 1, 1])*np.stack([np.ones(n), rng.uniform(.7, 1.05, n), rng.uniform(.6, 1.1, n)], 1)), 'leafdry')
-    p = pick(n_peb, .5); n = len(p); st = [stone(i, 15) for i in range(5)]
-    if n: s = .10+.55*rng.random(n)**4; P = np.c_[p, ground(p[:, 0], p[:, 1])-.15*s]; add(tag+'pebbles', scatter(st, rng.integers(0, 5, n), P, norm(rng.normal(size=(n, 4))*[1, .3, .3, 1]), s, rng.uniform(.5, 1.35, (n, 1))*np.stack([np.ones(n), rng.uniform(.9, 1, n), rng.uniform(.78, 1, n)], 1)), 'rock')
+    p = pick(n_peb, .5); n = len(p); st = [stone(i, q) for q in (15, 10, 7) for i in range(5)]     # smaller stones get fewer triangles
+    if n: s = .10+.55*rng.random(n)**4; P = np.c_[p, ground(p[:, 0], p[:, 1])-.15*s]; add(tag+'pebbles', scatter(st, rng.integers(0, 5, n)+5*(s < .36)+5*(s < .17), P, norm(rng.normal(size=(n, 4))*[1, .3, .3, 1]), s, rng.uniform(.5, 1.35, (n, 1))*np.stack([np.ones(n), rng.uniform(.9, 1, n), rng.uniform(.78, 1, n)], 1)), 'rock')
     p = pick(crumbs, 0); n = len(p)
-    if n: s = rng.uniform(.03, .11, n); add(tag+'crumbs', scatter([stone(9, 6)], np.zeros(n, int), np.c_[p, ground(p[:, 0], p[:, 1])], norm(rng.normal(size=(n, 4))), s, rng.uniform(.35, .9, (n, 1))*A3(.75, .6, .45)), 'plain')
+    if n: s = rng.uniform(.03, .11, n); add(tag+'crumbs', scatter([stone(9, 6), nugget()], (s < .085).astype(int), np.c_[p, ground(p[:, 0], p[:, 1])], norm(rng.normal(size=(n, 4))), s, rng.uniform(.35, .9, (n, 1))*A3(.75, .6, .45)), 'plain')
     p = pick(boulder, 5.); n = len(p)
     if n: s = rng.uniform(1.6, 4.2, n); add(tag+'boulders', scatter([boulder_(i) for i in range(3)], rng.integers(0, 3, n), np.c_[p, ground(p[:, 0], p[:, 1])+.1*s], qz(rng.uniform(0, 6.28, n)), s, rng.uniform(.7, 1.1, (n, 1))*np.ones(3)), 'rock')
     p = pick(n_twig, 2.); n = len(p)

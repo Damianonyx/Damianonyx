@@ -88,7 +88,7 @@ class Lib:
     @classmethod
     def kit(s, name, lv):
         k = (name, lv)
-        if k not in s.c: s.c[k] = {n: bl.to_mesh(f'{name}_{lv}_{n}', m) for n, m in s.raw(name, lv).items()}
+        if k not in s.c: s.c[k] = {n: bl.to_mesh(f'{name}_{lv}_{n}', m, lod=lv != 'hi') for n, m in s.raw(name, lv).items()}
         return s.c[k]
     @classmethod
     def clear(s): s.c.clear(); _bake.clear()
@@ -117,7 +117,7 @@ def bake(kit, tag, posef, n, drop=(), lv='xs'):
     k = (kit, tag, n, lv)
     if k in _bake: return _bake[k]
     g = hashlib.md5((_src+open(__file__).read()[open(__file__).read().index('# ===='):open(__file__).read().index('# ================================================================= actors')]+open(rig.__file__).read()).encode()).hexdigest()[:8]
-    js = disk(f'bake_{kit}_{tag}_{n}_{lv}_{g}', lambda: _bake_np(kit, posef, n, drop, lv)); _bake[k] = [bl.to_mesh(f'{kit}_{tag}_{i}', j) for i, j in enumerate(js)]; return _bake[k]
+    js = disk(f'bake_{kit}_{tag}_{n}_{lv}_{g}', lambda: _bake_np(kit, posef, n, drop, lv)); _bake[k] = [bl.to_mesh(f'{kit}_{tag}_{i}', j, lod=True) for i, j in enumerate(js)]; return _bake[k]
 def _bake_np(kit, posef, n, drop, lv):
     R = Lib.raw(kit, lv); A = rig.solve(kit, posef(np.arange(n)/n), 1.0); out = []
     for i in range(n):
@@ -254,8 +254,8 @@ class Rope:
         """pin(t) -> (indices, positions). bodies(t) -> (centres, radius) that push the net"""
         p = np.array(P0, float); o = p.copy(); E = np.asarray(edges); L = np.linalg.norm(p[E[:, 0]]-p[E[:, 1]], axis=1)*slack; s.X = np.empty((T,)+p.shape, 'f4'); pdt = CLK.dt[0]; deg = np.bincount(E.ravel(), minlength=len(p))[:, None]
         for t in range(T):
-            dt = CLK.dt[t]; now = CLK.t[t]; v = (p-o)*(1-.9*dt)*(dt/pdt); pdt = dt; o = p.copy(); p = p+v; p[:, 2] -= g*dnow
-            if wind is not None: p += wind(now, p)*dnow
+            dt = CLK.dt[t]; now = CLK.t[t]; v = (p-o)*(1-.9*dt)*(dt/pdt); pdt = dt; o = p.copy(); p = p+v; p[:, 2] -= g*dt*dt
+            if wind is not None: p += wind(now, p)*dt*dt
             i, x = pin(now); B = bodies(now) if bodies else None
             for _ in range(it):
                 d = p[E[:, 1]]-p[E[:, 0]]; l = np.linalg.norm(d, axis=1)+1e-9; c = (d*((np.maximum(l-L, 0) if soft else l-L)/l)[:, None])*.5; a = np.zeros_like(p); np.add.at(a, E[:, 0], c); np.add.at(a, E[:, 1], -c); p += a/np.maximum(deg, 1)*1.7

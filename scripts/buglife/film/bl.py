@@ -57,11 +57,32 @@ def principled(n, **k):
         n.set(p.inputs[a], v)
     return p
 
-def insect_mats():
-    if 'chitin' in _mats: return [_mats[k] for k in insects.MATS]
+def finish(n, sh, col, trans=0., opaque=None):
+    """camera rays see the full material; bounce rays get a plain one of the same average colour (half the cost)"""
+    lp = n.new('ShaderNodeLightPath'); d = n.new('ShaderNodeBsdfDiffuse'); n.set(d.inputs[0], col); a = d
+    if trans: t = n.new('ShaderNodeBsdfTranslucent'); n.set(t.inputs[0], col); a = n.new('ShaderNodeMixShader'); a.inputs[0].default_value = trans; n.link(d.outputs[0], a.inputs[1]); n.link(t.outputs[0], a.inputs[2])
+    if opaque is not None: tp = n.new('ShaderNodeBsdfTransparent'); b = n.new('ShaderNodeMixShader'); n.set(b.inputs[0], opaque); n.link(tp.outputs[0], b.inputs[1]); n.link(a.outputs[0], b.inputs[2]); a = b
+    mx = n.new('ShaderNodeMixShader'); n.link(lp.outputs['Is Camera Ray'], mx.inputs[0]); n.link(a.outputs[0], mx.inputs[1]); n.link(sh.outputs[0], mx.inputs[2]); n.link(mx.outputs[0], n.out.inputs[0])
+_avg = {}
+def avgcol(name):
+    """mean linear colour of a texture"""
+    if name not in _avg: import cv2; x = cv2.imread(f'{TEX}/{name}')[::4, ::4, ::-1]/255.; _avg[name] = tuple(np.where(x < .04045, x/12.92, ((x+.055)/1.055)**2.4).mean((0, 1)))
+    return _avg[name]
+def slopemap(name):
+    """height map -> tileable slope map (d/du, d/dv per texture width, scaled to 8 bit), cached beside it"""
+    import cv2; p = f'{TEX}/{name[:-4]}_s.png'; q = p[:-4]+'.npy'
+    if not os.path.exists(q):
+        h = cv2.imread(f'{TEX}/{name}', 0).astype('f4')/255; h = cv2.GaussianBlur(np.pad(h, 8, 'wrap'), (0, 0), .7)[8:-8, 8:-8]; W = h.shape[1]; gx = (np.roll(h, -1, 1)-np.roll(h, 1, 1))*W/2; gy = -(np.roll(h, -1, 0)-np.roll(h, 1, 0))*W/2; k = float(np.percentile(np.abs(np.stack([gx, gy])), 99.8)); im = np.stack([np.full_like(gx, .5), gy/k*.5+.5, gx/k*.5+.5], -1); t = f'{p}.{os.getpid()}.png'; cv2.imwrite(t, (np.clip(im, 0, 1)*255+.5).astype('u1')); os.replace(t, p); np.save(q[:-4]+f'.{os.getpid()}.npy', k); os.replace(q[:-4]+f'.{os.getpid()}.npy', q)
+    return os.path.basename(p), float(np.load(q))
+def insect_mats(lod=False):
+    """lod: crowd versions without the microscopic relief that only close-ups resolve"""
+    sfx = '_far' if lod else ''
+    if 'chitin'+sfx in _mats: return [_mats[k+sfx] for k in insects.MATS]
     for k in insects.MATS:
-        m, n = new_mat(k); col = n.attr('Col').outputs['Color']; tint = n.attr('tint', 'INSTANCER'); c = n.mix(col, tint.outputs['Color'], 1., 'MULTIPLY'); ob = n.new('ShaderNodeTexCoord').outputs['Object']
-        if k == 'chitin':
+        m, n = new_mat(k+sfx); col = n.attr('Col').outputs['Color']; tint = n.attr('tint', 'INSTANCER'); c = n.mix(col, tint.outputs['Color'], 1., 'MULTIPLY'); ob = n.new('ShaderNodeTexCoord').outputs['Object']; simple = dict(col=c)
+        if lod and k in ('chitin', 'shell', 'wood', 'clay', 'gold', 'soft'):
+            q = dict(chitin=dict(rough=.34, spec=.5, coat=.2, coat_rough=.16), shell=dict(metal=.5, rough=.32, coat=.6, coat_rough=.1), wood=dict(rough=.72, spec=.3), clay=dict(rough=.88, spec=.2), gold=dict(metal=.92, rough=.3), soft=dict(rough=.42, spec=.4, coat=.2, coat_rough=.2))[k]; sh = principled(n, color=c, **q)
+        elif k == 'chitin':
             h = n.noise(ob, 85., 2.); sh = principled(n, color=c, rough=n.rng(h, .3, .75, .24, .46), spec=.5, coat=.22, coat_rough=.16, normal=n.bump(h, .22, .010))
         elif k in ('hair', 'fur'):
             d = n.new('ShaderNodeBsdfDiffuse'); n.set(d.inputs[0], c); t = n.new('ShaderNodeBsdfTranslucent'); n.set(t.inputs[0], c); sh = n.new('ShaderNodeMixShader'); sh.inputs[0].default_value = .38; n.link(d.outputs[0], sh.inputs[1]); n.link(t.outputs[0], sh.inputs[2])
@@ -89,15 +110,19 @@ def insect_mats():
         elif k == 'wing':
             uv = n.new('ShaderNodeTexCoord').outputs['UV']; tx = n.img('wing.png', uv, True, 'EXTEND'); a = n.rng(tx.outputs['Color'], .25, .8); film = n.mix(c, n.mix(c, (.10, .06, .04, 1), 1., 'MULTIPLY'), a)
             g = principled(n, color=film, rough=.18, spec=.8, coat=.6, coat_rough=.1); tr = n.new('ShaderNodeBsdfTranslucent'); n.set(tr.inputs[0], film); mx = n.new('ShaderNodeMixShader'); mx.inputs[0].default_value = .5; n.link(g.outputs[0], mx.inputs[1]); n.link(tr.outputs[0], mx.inputs[2])
-            tp = n.new('ShaderNodeBsdfTransparent'); sh = n.new('ShaderNodeMixShader'); n.set(sh.inputs[0], n.math('MULTIPLY', n.rng(a, 0., 1., .40, 1.), tint.outputs['Alpha'])); n.link(tp.outputs[0], sh.inputs[1]); n.link(mx.outputs[0], sh.inputs[2])
-        n.link(sh.outputs[0], n.out.inputs[0]); _mats[k] = m
-    return [_mats[k] for k in insects.MATS]
+            tp = n.new('ShaderNodeBsdfTransparent'); sh = n.new('ShaderNodeMixShader'); n.set(sh.inputs[0], n.math('MULTIPLY', n.rng(a, 0., 1., .40, 1.), tint.outputs['Alpha'])); n.link(tp.outputs[0], sh.inputs[1]); n.link(mx.outputs[0], sh.inputs[2]); simple.update(trans=.5, opaque=n.math('MULTIPLY', tint.outputs['Alpha'], .55))
+        if k in ('hair', 'fur', 'leaf'): simple['trans'] = .35
+        if k == 'eye': simple['col'] = tint.outputs['Color']
+        if k == 'glow': n.link(sh.outputs[0], n.out.inputs[0])
+        else: finish(n, sh, **simple)
+        _mats[k+sfx] = m
+    return [_mats[k+sfx] for k in insects.MATS]
 
-def to_mesh(name, m, mats=None):
+def to_mesh(name, m, mats=None, lod=False):
     """numpy mesh dict -> bpy mesh with colour, uv, custom normals and only the materials it uses"""
     me = bpy.data.meshes.new(name); v, t = m['v'], m['t']; me.vertices.add(len(v)); me.vertices.foreach_set('co', v.astype('f4').ravel()); me.loops.add(len(t)*3); me.loops.foreach_set('vertex_index', t.astype('i4').ravel())
     me.polygons.add(len(t)); me.polygons.foreach_set('loop_start', np.arange(0, len(t)*3, 3, dtype='i4')); me.polygons.foreach_set('use_smooth', np.ones(len(t), bool))
-    allm = insect_mats() if mats is None else mats; mi = m.get('m', np.zeros(len(t), 'i4')); used = np.unique(mi); remap = np.zeros(int(used.max())+1, 'i4')
+    allm = insect_mats(lod) if mats is None else mats; mi = m.get('m', np.zeros(len(t), 'i4')); used = np.unique(mi); remap = np.zeros(int(used.max())+1, 'i4')
     for i, u in enumerate(used): me.materials.append(allm[u]); remap[u] = i
     me.polygons.foreach_set('material_index', remap[mi].astype('i4'))
     c = m.get('c', np.ones((len(v), 3), 'f4')); a = me.attributes.new('Col', 'FLOAT_COLOR', 'POINT'); a.data.foreach_set('color', np.concatenate([c, np.ones((len(v), 1), 'f4')], 1).astype('f4').ravel())
@@ -131,10 +156,10 @@ N_ = N
 
 def cycles(spp=2, res=(1920, 1080), pct=100, bounces=2, ao=2.5):
     sc = bpy.context.scene; sc.render.engine = 'CYCLES'; c = sc.cycles; c.device = 'CPU'; r = sc.render; r.resolution_x, r.resolution_y = res; r.resolution_percentage = pct; r.use_persistent_data = True; r.film_transparent = False
-    c.samples = spp; c.use_adaptive_sampling = False; c.use_denoising = True; c.denoiser = 'OPENIMAGEDENOISE'; c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'; c.denoising_prefilter = 'FAST'; c.denoising_quality = 'FAST'
+    c.samples = spp; c.use_adaptive_sampling = False; c.use_denoising = False
     c.max_bounces = bounces+1; c.diffuse_bounces = 1; c.glossy_bounces = 1; c.transmission_bounces = 1; c.transparent_max_bounces = 7; c.caustics_reflective = c.caustics_refractive = False; c.sample_clamp_indirect = 3.; c.sample_clamp_direct = 12.
-    c.use_fast_gi = True; c.fast_gi_method = 'REPLACE'; c.ao_bounces_render = 1; c.blur_glossy = 1.; c.pixel_filter_type = 'BLACKMAN_HARRIS'; c.filter_width = 1.35; c.use_light_tree = True
-    vl = sc.view_layers[0]; vl.use_pass_z = True
+    c.use_fast_gi = True; c.fast_gi_method = 'REPLACE'; c.ao_bounces_render = 1; c.blur_glossy = 1.; c.pixel_filter_type = 'BLACKMAN_HARRIS'; c.filter_width = 1.0; c.use_light_tree = True
+    vl = sc.view_layers[0]; vl.use_pass_z = True; vl.cycles.denoising_store_passes = True
     for a in ('pid', 'phash'):
         if a not in vl.aovs: x = vl.aovs.add(); x.name = a; x.type = 'VALUE'
     if sc.world: sc.world.light_settings.distance = ao
@@ -157,7 +182,7 @@ def aim_q(d):
     from mathx import norm, qfrom_mat
     f = norm(np.asarray(d, float)); u = np.array([0, 0, 1.]); r = np.cross(f, u); r = norm(r) if np.linalg.norm(r) > 1e-4 else np.array([1., 0, 0]); return qfrom_mat(np.stack([r, np.cross(r, f), -f], -1))
 def area(pos, target, size, energy, color=(1, .7, .4)):
-    L = bpy.data.lights.new('area', 'AREA'); L.energy = energy; L.color = color; L.size = size; L.shape = 'DISK'; o = obj('area', L); o.location = pos; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = aim_q(np.subtract(target, pos)); return o
+    L = bpy.data.lights.new('area', 'AREA'); L.energy = energy; L.color = color; L.size = size; L.shape = 'DISK'; o = obj('area', L); o.visible_camera = False; o.location = pos; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = aim_q(np.subtract(target, pos)); return o
 def point(pos, energy, color=(1, .6, .25), r=.2):
     L = bpy.data.lights.new('pt', 'POINT'); L.energy = energy; L.color = color; L.shadow_soft_size = r; o = obj('pt', L); o.location = pos; return o
 def camera(lens=35, fstop=None):

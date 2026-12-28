@@ -10,14 +10,14 @@ LIGHT = {  # sky, strength, rot, sun dir, energy, colour, angle | vol density, c
  'day':   dict(sky='sky_day', k=.80, d=S_DAY, e=5.5, c=(1, .86, .66), vol=(.0042, (9.0, 6.6, 4.0), (.34, .38, .36)), look=dict(exp=1.0, tint=(1.02, 1., .96), sat=1.14)),
  'warn':  dict(sky='sky_day', k=.62, d=S_DAY, e=4.6, c=(1, .80, .56), vol=(.0055, (8.0, 5.6, 3.2), (.30, .30, .27)), look=dict(exp=1.0, tint=(1.04, 1., .92), sat=1.10)),
  'storm': dict(sky='sky_storm', k=.95, d=S_STORM, e=1.25, c=(.80, .88, 1.), vol=(.0060, (1.6, 1.8, 2.1), (.36, .42, .50)), look=dict(exp=1.18, tint=(.95, 1., 1.07), sat=.98, con=1.16)),
- 'dusk':  dict(sky='sky_dusk', k=.85, d=S_DUSK, e=5.2, c=(1, .56, .28), vol=(.0060, (9.0, 4.4, 1.9), (.34, .27, .30)), look=dict(exp=1.05, tint=(1.05, .98, .95), sat=1.12, con=1.15)),
+ 'dusk':  dict(sky='sky_dusk', k=1.10, d=S_DUSK, e=5.6, c=(1, .66, .40), vol=(.0055, (9.0, 5.2, 2.6), (.30, .30, .37)), look=dict(exp=1.10, tint=(.99, 1., 1.04), sat=1.04, con=1.13)),
  'gold':  dict(sky='sky_gold', k=.90, d=S_GOLD, e=6.2, c=(1, .80, .52), vol=(.0050, (11., 7.6, 4.0), (.40, .37, .30)), look=dict(exp=1.02, tint=(1.04, 1., .93), sat=1.14)),
  'hive':  dict(sky='sky_gold', k=.45, d=S_HIVE, e=3.6, c=(1, .82, .52), vol=(.0065, (8., 5.0, 1.9), (.46, .27, .08)), look=dict(exp=1.0, tint=(1.03, 1., .92), sat=1.12)),
  'cave':  dict(sky=None, col=(.10, .12, .17), k=.45, d=None, e=0, c=(1, 1, 1), vol=None, look=dict(exp=1.12, tint=(.98, 1., 1.04), sat=1.0, con=1.12)),
 }
 class Stage:
-    def __init__(s, sid, T, rate=1.0, W=1920, H=1080, spp=2):
-        bl.reset(); Lib.clear(); s.sid, s.T, s.W, s.H, s.spp = sid, T, W, H, spp; s.t = clock(T, rate); s.sc = bl.cycles(spp, res=(W, H)); s.actors = []; s.fx = []; s.look = {}; s.camo = bl.camera(35); s.sm = None; s.sund = None; s.C = None; s.extra = None; s.post = None; s.prev = None; s.lensv = None; s.smc = ((0, 0, 0), 170); s.ap = .03; s.light1 = (1, 1, 1); s.g = 0.; s.over = None
+    def __init__(s, sid, T, rate=1.0, W=1920, H=1080, spp=1, rs=.75):
+        bl.reset(); Lib.clear(); s.sid, s.T, s.W, s.H, s.spp = sid, T, W, H, spp; s.t = clock(T, rate); s.sc = bl.cycles(spp, res=(round(W*rs), round(H*rs))); s.actors = []; s.fx = []; s.look = {}; s.camo = bl.camera(35); s.sm = None; s.sund = None; s.C = None; s.extra = None; s.post = None; s.prev = None; s.lensv = None; s.smc = ((0, 0, 0), 170); s.ap = .03; s.light1 = (1, 1, 1); s.g = 0.; s.over = None
     def add(s, *a): s.actors += a; return a[0]
     def light(s, name, e=1., sky=1., dens=1., **look):
         L = LIGHT[name]; s.env = name
@@ -45,8 +45,8 @@ class Stage:
     # ------------------------------------------------------------ rendering
     def shadowmap(s, n=1400):
         if s.sund is None: return None
-        r = s.sc.render; old = (r.resolution_x, r.resolution_y, s.sc.cycles.samples, s.sc.camera); cd = bpy.data.cameras.new('smap'); cd.type = 'ORTHO'; c0, size = s.smc; cd.ortho_scale = size; cd.clip_end = 5000; o = bl.obj('smap', cd); d = norm(np.asarray(s.sund, float)); q = bl.aim_q(d); S0 = np.asarray(c0, float)-d*600; o.location = S0; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = q; s.sc.camera = o; r.resolution_x = r.resolution_y = n; s.sc.cycles.samples = 1; s.sc.cycles.use_denoising = False; fast = s.sc.cycles.use_fast_gi
-        p = f'/dev/shm/sm_{os.getpid()}.exr'; r.filepath = p; bpy.ops.render.render(write_still=True); from post import read_exr; Z_ = read_exr(p)[1]; os.remove(p); r.resolution_x, r.resolution_y, s.sc.cycles.samples, s.sc.camera = old; s.sc.cycles.use_denoising = True; M_ = qmat(q); s.sm = dict(map=Z_.astype('f4'), L=np.stack([M_[:, 0], -M_[:, 1], d]).astype('f4'), S0=S0.astype('f4'), size=float(size)); return s.sm
+        r = s.sc.render; old = (r.resolution_x, r.resolution_y, s.sc.cycles.samples, s.sc.camera); cd = bpy.data.cameras.new('smap'); cd.type = 'ORTHO'; c0, size = s.smc; cd.ortho_scale = size; cd.clip_end = 5000; o = bl.obj('smap', cd); d = norm(np.asarray(s.sund, float)); q = bl.aim_q(d); S0 = np.asarray(c0, float)-d*600; o.location = S0; o.rotation_mode = 'QUATERNION'; o.rotation_quaternion = q; s.sc.camera = o; r.resolution_x = r.resolution_y = n; s.sc.cycles.samples = 1; fast = s.sc.cycles.use_fast_gi
+        p = f'/dev/shm/sm_{os.getpid()}.exr'; r.filepath = p; bpy.ops.render.render(write_still=True); from post import read_exr; Z_ = read_exr(p)[1]; os.remove(p); r.resolution_x, r.resolution_y, s.sc.cycles.samples, s.sc.camera = old; M_ = qmat(q); s.sm = dict(map=Z_.astype('f4'), L=np.stack([M_[:, 0], -M_[:, 1], d]).astype('f4'), S0=S0.astype('f4'), size=float(size)); return s.sm
     def begin(s):
         s.post = Post(s.W, s.H, TEX)
         for a in s.actors: a.update(0)
@@ -55,10 +55,18 @@ class Stage:
             s.shadowmap()
             for i in bl.Instancer.all: i.ob.hide_render = False
             s.look['vol'] = dict(s.vol, sm=s.sm)
-    def frame(s, f, first=False, grade=True, spp=None):
+    def shoot(s, f, k, cut, lk):
+        """one jittered render of frame f, absorbed into the temporal history"""
+        c = s.camo; r = s.sc.render; p = f'/dev/shm/{s.sid}_{os.getpid()}.exr'; r.filepath = p; j = [((k*g) % 1.)-.5 for g in (.754877666, .569840291)]; c.data.shift_x = j[0]/r.resolution_x; c.data.shift_y = -j[1]/r.resolution_x
+        s.sc.cycles.samples = s.spp; s.sc.cycles.seed = k; s.sc.update_tag(); bpy.ops.render.render(write_still=True); s.post.absorb(p, (s.C[0][f], s.C[1][f]), s.lensv[f]/36*s.W, bl.Instancer.all, j, cut, lk, lambda P, x: [e(f, P, x) for e in s.fx]); os.remove(p)
+    def frame(s, f, first=False, pre=7):
         for a in s.actors: a.update(f)
         if s.extra: s.extra(f)
-        loc, q = s.C[0][f], s.C[1][f]; c = s.camo; c.location = loc; c.rotation_quaternion = q; c.data.lens = s.lensv[f]; r = s.sc.render; p = f'/dev/shm/{s.sid}_{os.getpid()}.exr'; r.filepath = p; s.sc.cycles.samples = (spp or (max(6, s.spp) if first else s.spp)); s.sc.cycles.seed = f; bpy.ops.render.render(write_still=True); fx = s.lensv[f]/36*s.W; lk = dict(s.look); lk['dof'] = (float(s.focus[f]), s.ap)
+        loc, q = s.C[0][f], s.C[1][f]; c = s.camo; c.location = loc; c.rotation_quaternion = q; c.data.lens = s.lensv[f]; lk = dict(s.look); lk['dof'] = (float(s.focus[f]), s.ap)
         for k, v in lk.items():
             if callable(v): lk[k] = v(f)
-        im = s.post.frame(p, (loc, q), fx, bl.Instancer.all, lk, lambda P, x: [e(f, P, x) for e in s.fx], f, first); os.remove(p); return im if s.over is None else s.over(f, im)
+        if first:                                  # a cut starts from an already converged picture
+            for a in bl.Instancer.all: a.prev = a.cur
+            for i in range(pre): s.shoot(f, f*31+i+1, i == 0, lk)
+        else: s.shoot(f, f, False, lk)
+        im = s.post.finish(bl.Instancer.all, lk, lambda P, x: [e(f, P, x) for e in s.fx], f, first); return im if s.over is None else s.over(f, im)

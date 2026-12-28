@@ -50,7 +50,7 @@ def solve(kit, pose, scale=None):
         p = at(q, p, (ln[0], 0, 0)); el = .9 if sp in ('ant', 'bee') else .15; q = qmul(q, ypr(s*.10+0*an[..., 0], -el*(1-.75*np.clip(an[..., 1]-.7, 0, 1))-an[..., 2]*.5))
         for j in range(3):
             put(f'fun{j}{k}', p, q); p = at(q, p, (ln[j+1], 0, 0)); q = qmul(q, ypr(s*.05+0*an[..., 0], -an[..., 2]*.42))
-    put('jaw', at(hq, hp, L['jaw']), qmul(hq, qy(.12+.62*_b(pose.get('jaw', 0.), S))))
+    put('jaw', at(hq, hp, L['jaw']), qmul(hq, qy(.10+.50*_b(pose.get('jaw', 0.), S))))
     # abdomen ----------------------------------------------------------
     g = _b(pose.get('gas', (0., 0.)), S, (2,)); q = tq; p = at(tq, pos, L['pet'])
     droop = -.5*thp; q = qmul(q, ypr(g[..., 0]*.6, droop+0*thp))          # pitch>0 lifts the nose, so the tail end is counter-rotated
