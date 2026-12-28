@@ -93,6 +93,7 @@ npm run check
 | `dist/aeroplane/` | “How an aeroplane stays in the air”, an interactive Three.js flight simulation served at `/aeroplane`; see `scripts/aeroplane/README.md` |
 | `dist/midnight/` | “Midnight rain”, a 45-second Three.js film served at `/midnight`; see `scripts/midnight/README.md` |
 | `dist/extraction/` | “Last Extraction”, a third-person Three.js zombie survival game served at `/extraction`; see `scripts/extraction/README.md` |
+| `dist/buglife/` | “Bug Life: War of the Four Colonies”, a three-minute 3D animated war film, its live Three.js version and its rigged characters, served at `/buglife`; see `scripts/buglife/README.md` |
 | `dist/site.webmanifest` | Web app metadata |
 | `package.json` | Dependencies and development commands |
 | `vite.config.js` | Development server configuration |
