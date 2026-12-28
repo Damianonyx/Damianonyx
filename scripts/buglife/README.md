@@ -18,6 +18,7 @@ A 180-second 3D animated war film. Four insect civilisations fight over the last
 | Path | Contents |
 | --- | --- |
 | `dist/buglife/bug-life.mp4` | The finished film, 1080p60 |
+| `scripts/buglife/verification.json` | Test results for both MP4 files: length, frame rate, frame count, picture order, sound offset |
 | `dist/buglife/index.html` | The film drawn live in the browser with Three.js, served at `/buglife/` |
 | `dist/buglife/characters.html` | The eleven characters with all their movements, to turn round and download |
 | `dist/buglife/characters/*.glb` | Those rigged, animated characters |

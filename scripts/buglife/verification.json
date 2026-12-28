@@ -1,0 +1,74 @@
+{
+ "check": {
+  "frames": 10800,
+  "repeats": 0,
+  "lit_repeats": [],
+  "black": 2
+ },
+ "files": [
+  {
+   "file": "bug-life-master.mp4",
+   "MB": 395.9,
+   "seconds": 180.0,
+   "video": "h264 High yuv420p",
+   "size": "1920x1080",
+   "aspect": "16:9",
+   "fps": "60/1",
+   "frames": 10800,
+   "audio": "aac 48000 Hz 2 ch",
+   "video_s": 180.0,
+   "audio_s": 180.0,
+   "decode_errors": 0,
+   "repeated_pictures": 0,
+   "picture_offset_frames": [
+    0
+   ],
+   "picture_match_dB": [
+    37.5,
+    41.0
+   ],
+   "sound_offset_ms": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "file": "bug-life.mp4",
+   "MB": 92.4,
+   "seconds": 180.0,
+   "video": "h264 High yuv420p",
+   "size": "1920x1080",
+   "aspect": "16:9",
+   "fps": "60/1",
+   "frames": 10800,
+   "audio": "aac 48000 Hz 2 ch",
+   "video_s": 180.0,
+   "audio_s": 180.0,
+   "decode_errors": 0,
+   "repeated_pictures": 0,
+   "picture_offset_frames": [
+    0
+   ],
+   "picture_match_dB": [
+    33.7,
+    36.2
+   ],
+   "sound_offset_ms": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ ]
+}
