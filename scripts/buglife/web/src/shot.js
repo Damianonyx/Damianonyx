@@ -15,20 +15,21 @@ function flatten(mesh) {                                   // compressed attribu
   o.setIndex(g.index); o.computeBoundingSphere(); g.dispose(); return { geo: o, mat: mesh.material.name };
 }
 export function bundle(base, name) {                       // asset id -> [{geo, mat}]
-  if (!bundles.has(name)) bundles.set(name, loader.loadAsync(`${base}/models/${name}.glb`).then(g => { const out = {}; g.scene.updateMatrixWorld(true); g.scene.traverse(o => { if (!o.isMesh) return; let k = o; while (k && !/-[0-9a-f]{8}$/.test(k.name)) k = k.parent; (out[k.name] ||= []).push(flatten(o)); }); return out; }));
+  if (!bundles.has(name)) bundles.set(name, loader.loadAsync(`${base}/models/${name}.glb`).then(async g => { const out = {}, L = []; g.scene.updateMatrixWorld(true); g.scene.traverse(o => o.isMesh && L.push(o)); for (const o of L) { let k = o; while (k && !/-[0-9a-f]{8}$/.test(k.name)) k = k.parent; (out[k.name] ||= []).push(flatten(o)); await share(); } return out; }));
   return bundles.get(name);
 }
 export function release(keep) { for (const [k, p] of bundles) if (!keep.has(k)) { bundles.delete(k); p.then(b => Object.values(b).flat().forEach(m => m.geo.dispose())); } }
 
-// ---------------------------------------------------------------- motion
-async function unzip(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); }
-function track(B, at, frames, width, signed) {             // byte planes + deltas -> 16-bit samples
-  const n = frames * width, b = new Uint8Array(B, at, n * 2), o = signed ? new Int16Array(n) : new Uint16Array(n); for (let i = 0; i < n; i++) o[i] = b[i] | b[n + i] << 8; for (let i = width; i < n; i++) o[i] = o[i] + o[i - width]; return o;
-}
+// ---------------------------------------------------------------- motion (unpacked in a worker so playback never waits for it)
+const worker = new Worker(new URL('decode.js', import.meta.url), { type: 'module' }), jobs = new Map(); let job = 0;
+worker.onmessage = ({ data }) => { const [ok, no] = jobs.get(data.id); jobs.delete(data.id); data.error ? no(new Error(data.error)) : ok(data); };
+const unpack = url => new Promise((ok, no) => { jobs.set(++job, [ok, no]); worker.postMessage({ id: job, url: new URL(url, location.href).href }); });
+const breathe = () => new Promise(r => setTimeout(r)); let mark = 0;
+async function share() { if (performance.now() - mark > 5) { await breathe(); mark = performance.now(); } }          // long loading jobs give way to the next picture
 const CLIP = { run: 20, fight: 20, fly: 6 };
 class Group {
-  constructor(d, B, base, assets, root) {
-    this.d = d; const F = d.f.length, N = this.n = d.n; this.F = F; this.pos = track(B, base + d.pos[0], d.pos[1], N * 3, false); this.rot = track(B, base + d.rot[0], d.rot[1], N * 4, true); this.scl = track(B, base + d.scl[0], d.scl[1], N * 3, false); this.idx = new Uint8Array(B, base + d.idx[0], d.idx[1] * N); const tint = new Uint8Array(B, base + d.tint, N * 4); this.tint = tint;
+  constructor(d, data, assets, root) {
+    this.d = d; const F = d.f.length, N = this.n = d.n; this.F = F; Object.assign(this, data);
     this.dyn = d.idx[1] > 1; const cap = new Uint32Array(d.mesh.length), c = new Uint32Array(d.mesh.length); for (let f = 0; f < d.idx[1]; f++) { c.fill(0); for (let i = 0; i < N; i++) { const k = this.idx[f * N + i]; if (k < 255) c[k]++; } for (let k = 0; k < c.length; k++) cap[k] = Math.max(cap[k], c[k]); }
     this.clip = this.dyn && d.mesh.length > 20 ? d.mesh.map(m => { const q = m.match(/_(run|fight|die|fly)_(\d+)-/); return q && CLIP[q[1]] ? [CLIP[q[1]], +q[2]] : null; }) : null; if (this.clip) cap.forEach((v, k) => { cap[k] = Math.min(N, Math.ceil(Math.max(v, 4) * 2.5)); });
     this.slots = d.mesh.map((m, k) => { if (!cap[k]) return null; const L = assets[m]; if (!L) { console.warn('missing', m); return null; } const mat = new THREE.InstancedBufferAttribute(new Float32Array(cap[k] * 16), 16).setUsage(THREE.DynamicDrawUsage), ti = new THREE.InstancedBufferAttribute(new Uint8Array(cap[k] * 4), 4, true).setUsage(THREE.DynamicDrawUsage);
@@ -53,19 +54,16 @@ class Group {
   }
   dispose() { for (const s of this.slots) if (s) for (const m of s.ms) { m.geometry.dispose(); m.dispose(); } }
 }
-const half = x => { const s = x >> 15, e = x >> 10 & 31, m = x & 1023, v = e ? e === 31 ? 65504 : 2 ** (e - 15) * (1 + m / 1024) : m * 2 ** -24; return s ? -v : v; };
 
 // ---------------------------------------------------------------- the shot
 export async function loadShot(base, info) {
-  const B0 = await unzip(`${base}/motion/${info.id}.bin`), hl = new DataView(B0).getUint32(0, true), H = JSON.parse(new TextDecoder().decode(new Uint8Array(B0, 4, hl))), at = 4 + hl;
-  const assets = Object.assign({}, ...await Promise.all(H.models.map(m => bundle(base, m)))); return new Shot(H, B0, at, assets);
+  const [D, ...L] = await Promise.all([unpack(`${base}/motion/${info.id}.bin`), ...info.models.map(m => bundle(base, m))]), s = new Shot(D, Object.assign({}, ...L)); for (const [i, d] of D.H.ins.entries()) { s.groups.push(new Group(d, D.ins[i], s.assets, s.root)); await share(); } return s;
 }
 export class Shot {
-  constructor(H, B, at, assets) {
-    this.H = H; this.root = new THREE.Group(); this.root.matrixAutoUpdate = false; this.cam = new Float32Array(B, at + H.cam, H.T * 10); this.sets = [];
+  constructor(D, assets) {
+    const H = this.H = D.H; this.assets = assets; this.root = new THREE.Group(); this.root.matrixAutoUpdate = false; this.cam = D.cam; this.sets = []; this.groups = [];
     for (const s of H.sets) for (const { geo, mat } of assets[s.a] || []) { const m = new THREE.Mesh(geo, material(mat)); m.castShadow = !/^(ground|lawn|farTrunks|farBush)/.test(s.a) && mat !== 'lamp'; m.receiveShadow = true; m.matrixAutoUpdate = false; if (s.m) m.matrix.set(...s.m.flat()); m.renderOrder = -1; this.root.add(m); this.sets.push([m, s.vis]); }
-    this.groups = H.ins.map(d => new Group(d, B, at, assets, this.root)); this.lights = H.lights.map(l => ({ ...l, tr: new Float32Array(B, at + l.at, l.n * 8) }));
-    this.puffs = H.dust.map(d => { const h = new Uint16Array(B, at + d.at, d.n * 16), a = new Float32Array(h.length); for (let i = 0; i < h.length; i++) a[i] = half(h[i]); return puffs(a, d); });
+    this.lights = H.lights.map((l, i) => ({ ...l, tr: D.lights[i] })); this.puffs = H.dust.map((d, i) => puffs(D.dust[i], d));
   }
   camera(f, cam) {                                         // f may be fractional
     const T = this.H.T, a = Math.max(0, Math.min(T - 1, Math.floor(f))), b = Math.min(T - 1, a + 1), u = Math.min(1, Math.max(0, f - a)), c = this.cam, i = a * 10, j = b * 10, g = k => c[i + k] + (c[j + k] - c[i + k]) * u;

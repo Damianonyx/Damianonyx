@@ -63,7 +63,7 @@ def motion(s):
         keep = V.any(0)
         if not keep.all(): P, R, S_, X, V = P[:, keep], R[:, keep], S_[:, keep], X[:, keep], V[:, keep]; N = int(keep.sum())
         for f in range(1, len(F)): h = ~V[f]; P[f][h] = P[f-1][h]; R[f][h] = R[f-1][h]        # freeze what is hidden
-        sg = np.where((R[1:]*R[:-1]).sum(-1) < 0, -1, 1); R = np.r_[R[:1], R[1:]*np.cumprod(sg, 0)[..., None]]; lo, hi = P.min((0, 1)), P.max((0, 1)); sp = np.maximum(hi-lo, 1e-5); p = np.round((P-lo)/sp*65535).astype('u2'); q = np.round(np.clip(R/np.maximum(np.linalg.norm(R, axis=-1, keepdims=True), 1e-6), -1, 1)*32767).astype('i2').astype('u2')
+        sg = np.where((R[1:]*R[:-1]).sum(-1) < 0, -1, 1); R = np.r_[R[:1], R[1:]*np.cumprod(sg, 0)[..., None]]; lo, hi = P.min((0, 1)), P.max((0, 1)); sp = np.maximum(hi-lo, 1e-5); p = np.round((P-lo)/sp*65535).astype('u2'); q = np.round(np.clip(R/np.maximum(np.linalg.norm(R, axis=-1, keepdims=True), 1e-6), -1, 1)*32767); ks, kp = (16, 1) if st == 1 else (96, 6); q = (np.round(q/ks)*ks).clip(-32767, 32767).astype('i2').astype('u2'); p = (p//kp*kp).astype('u2')      # distant bodies need fewer bits
         d = dict(name=i['name'], mesh=i['meshes'], n=N, f=[int(s['frames'][k]) for k in F], lo=lo.tolist(), sp=sp.tolist()); ps = bool((p == p[:1]).all()); qs = bool((q == q[:1]).all()); d['pos'] = [put(planes(delta(p[:1] if ps else p))), 1 if ps else len(F)]; d['rot'] = [put(planes(delta(q[:1] if qs else q))), 1 if qs else len(F)]
         ss = bool(np.allclose(S_, S_[:1], atol=1e-4)); k = float(max(S_.max(), 1e-6)); d['sk'] = k; z = np.round(S_/k*65535).astype('u2'); d['scl'] = [put(planes(delta(z[:1] if ss else z))), 1 if ss else len(F)]; d['tint'] = put((np.clip(i['tint'][keep]/2, 0, 1)*255+.5).astype('u1').tobytes())
         x = np.where(V, X, 255).astype('u1'); xs = bool((x == x[:1]).all()); d['idx'] = [put((x[:1] if xs else x).tobytes()), 1 if xs else len(F)]; assert len(i['meshes']) < 255; I_.append(d)
@@ -88,7 +88,7 @@ TEX = os.environ['BL_TEX']
 def rgb(n): return cv2.imread(f'{TEX}/{n}')[..., ::-1]
 def save(a, n, size, q=82): Image.fromarray(cv2.resize(a, size, interpolation=cv2.INTER_AREA)).save(f'{OUT}/tex/{n}.webp', quality=q, method=6)
 for n, src, hs, sz in (('soil', 'soil.png', 'soil_h.png', 1024), ('crack', 'crack.png', 'crack_h.png', 1024), ('bark', 'bark.png', 'bark_h.png', 1024), ('clay', 'clay.png', 'clay_h.png', 1024), ('wax', 'wax.png', 'wax_h.png', 512), ('moss', 'moss.png', 'moss_h.png', 256)):
-    save(rgb(src), n, (sz, sz)); h = cv2.resize(cv2.imread(f'{TEX}/{hs}', 0), (sz//2, sz//2), interpolation=cv2.INTER_AREA); save(np.repeat(h[..., None], 3, 2), n+'_h', (sz//2, sz//2), 80)
+    save(rgb(src), n, (sz, sz)); h = cv2.imread(f'{TEX}/{hs}', -1); h = (h if h.ndim == 2 else h[..., 0]).astype('f4')/np.iinfo(h.dtype).max; h = cv2.GaussianBlur(cv2.resize(h, (sz//2, sz//2), interpolation=cv2.INTER_AREA), (0, 0), .8); save(np.repeat((h*255+.5).astype('u1')[..., None], 3, 2), n+'_h', (sz//2, sz//2), 95)
 for n in ('grass', 'grass_dry', 'leaf_dry', 'leaf_green', 'wing'): a = rgb(n+'.png'); k = 512/max(a.shape[:2]); save(a, n, (max(32, int(a.shape[1]*k)), max(32, int(a.shape[0]*k))), 84)
 sm = np.load(f'{TEX}/smoke.npy'); at = np.concatenate([np.concatenate(sm[:4], 1), np.concatenate(sm[4:], 1)], 0); save(np.repeat(at[..., None], 3, 2), 'smoke', (1024, 512), 70)
 def sky(name, src):
