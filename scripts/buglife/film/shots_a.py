@@ -79,11 +79,15 @@ def s05(S):                                        # Aurelia commands; the nurse
 
 @shot('S06', 12.6, 15)
 def s06(S):                                        # the first dogfight, in the falling honey
-    hive_set(S, warm=.9, fill=1.1); t = S.t; T = S.T; r = np.random.default_rng(2); pb = np.c_[r.uniform(-19, -6, 80), r.uniform(-6, 6, 80), r.uniform(3, 14, 80)]; pw = np.c_[r.uniform(-2, 20, 90), r.uniform(-6, 6, 90), r.uniform(4, 16, 90)]
-    B, W2, dead, hits = dogfight(T, pw, pb, (-9, 0, 0), (10, 0, 2), ((-22, -8, 2), (26, 8, 17)), 3, (12, 12), S.g, kill=.10)
-    c = spline(t, [(-15, -3.5, 5.0), (-9, -1.5, 6.2), (-2, 1.5, 8.2), (5, 2.2, 10.4), (11, .4, 11)], [0, .6, 1.2, 1.8, 2.4]); S.cam(c, spline(t, [(-4, 0, 7.5), (3, .5, 8.6), (9, .5, 10), (15, -1, 10.5), (20, -3, 9)], [0, .6, 1.2, 1.8, 2.4]), 23, roll=.30*np.sin(t*2.2), shake=.007, focus=6)
+    hive_set(S, warm=.9, fill=1.1); t = S.t; T = S.T; r = np.random.default_rng(2); pb = np.c_[r.uniform(-19, -6, 80), r.uniform(-6, 6, 80), r.uniform(3, 14, 80)]; pw = np.c_[r.uniform(-3, 15, 90), r.uniform(-6, 6, 90), r.uniform(4, 15, 90)]
+    B, W2, dead, hits = dogfight(T, pw, pb, (-7, 0, 0), (9, 0, 1), ((-13, -7, 3), (13, 9, 15)), 3, (12, 12), S.g, kill=.10)
+    tg = spline(t, [(-4, 0, 7.5), (1, 1.5, 8.3), (3, 5.5, 9.1), (2.7, 9, 9.6), (2.4, 11, 9.4)], [0, .6, 1.2, 1.8, 2.4]); c = spline(t, [(-15, -3.5, 5.0), (-10, -3.3, 6.0), (-5.6, -4.3, 6.8), (-2.4, -5.3, 7.1), (-.6, -5.7, 6.9)], [0, .6, 1.2, 1.8, 2.4]); S.cam(c, tg, 23, roll=.30*np.sin(t*2.2)*(1-.6*sstep(1.2, 2.2, t)), shake=.007, focus=keys(t, (0, 6), (1.2, 7), (2.4, 9))); key = bl.area((0, 0, 0), (0, 0, 0), 3.2, 780, (1, .80, .50)); fwd = norm(tg-c)
+    def lamp(i): key.location = c[i]+np.array([0, 0, 2.6])-fwd[i]*1.5; key.rotation_mode = 'QUATERNION'; key.rotation_quaternion = bl.aim_q(c[i]+fwd[i]*9-np.array(key.location))
+    def clear(x, R=3.1): d = x-c[:, None]; l = np.linalg.norm(d, axis=-1, keepdims=True)+1e-6; return x+d/l*R*np.exp(-(l/R)**2*1.2)
+    S.extra = lamp; B, W2 = clear(B), clear(W2)
+    x = along(T, [(2.9, 27, 13), (2.6, 13, 10.5), (1.8, 4, 9.0), (-1.5, -6, 8.6), (-9, -14, 10)], [-1.2, -.3, .5, 1.3, 2.1], 74, 31, (1.9, 1.7), (-.2, 3.2)); swarm('wasp', S, clear(x), near=34, seed=12, show=x[..., 1] < 22, sting=.6); x = along(T, [(-17, -7, 3), (-8, -5.5, 5), (-1, -1, 7.5), (2, 6, 9), (2.6, 14, 11)], [-.6, .3, 1.1, 1.8, 2.5], 30, 32, (2.6, 1.6), (-.6, 1.5)); swarm('bee', S, clear(x), near=30, seed=13, tuck=.7)
     swarm('wasp', S, B, tumble(flight_q(B), dead[0], 1), near=60, seed=1, sting=.8); swarm('bee', S, W2, tumble(flight_q(W2), dead[1], 2), near=60, seed=2)
-    h = c+norm(np.gradient(c, axis=0))*4.2+np.stack([0*t, .5*np.sin(t*3), .3+.4*np.cos(t*2.6)], 1); S.add(Hero('bee', fly_pose('bee', h, flight_q(h), t, 4, tuck=.8, tilt=.7, mand=.4), lv='hi')); n = 80; S.add(Rocks(combchunks(5, 8)+honeydrops(), np.c_[r.uniform(-14, 22, n), r.uniform(-7, 7, n), r.uniform(11, 18, n)], np.c_[r.normal(0, .5, (n, 2)), np.zeros(n)], r.uniform(.12, .9, n), T, S.g, r.uniform(-1, 2.2, n), 9, bounce=.1))
+    h = c+norm(tg-c)*4.4+np.stack([0*t, .5*np.sin(t*3), .3+.4*np.cos(t*2.6)], 1); S.add(Hero('bee', fly_pose('bee', h, flight_q(h), t, 4, tuck=.8, tilt=.7, mand=.4), lv='hi')); n = 80; S.add(Rocks(combchunks(5, 8)+honeydrops(), np.c_[r.uniform(-14, 22, n), r.uniform(-7, 7, n), r.uniform(11, 18, n)], np.c_[r.normal(0, .5, (n, 2)), np.zeros(n)], r.uniform(.12, .9, n), T, S.g, r.uniform(-1, 2.2, n), 9, bounce=.1))
     D = S.dust(); hh = np.array(hits) if hits else np.zeros((0, 4)); D.burst(hh[:, 0], hh[:, 1:], 5, .4, 1.5, .5, .9, (1.3, .9, .3), .45) if len(hh) else 0; S.motes(320, (12, 12, 9)); S.ev = [(x[0], *x[1:], 'aerial') for x in hits]+[(0, 'dogfight')]
 
 # =============================================================== the ant city
