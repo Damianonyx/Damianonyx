@@ -1,0 +1,169 @@
+We need solve. Need be careful. Each day one 8h shift per region. Need assign qualified employee region, unavailable, max weekly hours (multiples of 8 shifts likely 24=3, 32=4, 16=2). Need minimize cost per employee hourly*8 per shift. Need exact cover daily shifts matching qualification. Need list days Mon-Sun. Shift IDs N1-N7 etc. Let's map.
+
+North requirement:
+Mon D, Tue S, Wed D, Thu S, Fri D, Sat S, Sun D.
+North employees:
+Nina $18, max24=3 shifts, DS, unavailable Sun.
+Noah $20 max24=3 shifts, S only, unavailable Wed.
+Neal $21 max24=3 shifts, D only, unavail Fri.
+Nora $25 max24=3 shifts, DS, unavail Tue.
+
+East:
+Mon S, Tue D, Wed D, Thu S, Fri D, Sat S, Sun D. Wait given East: S D D S D S D yes.
+Ella $17, max24=3, D only, unavail Thu.
+Evan $19 max32=4, DS, unavail Sat.
+Ezra $22 max24=3, S only, unavail Mon.
+Edie $24 max24=3, DS, unavail Sun.
+
+West:
+Mon D, Tue S, Wed D, Thu S, Fri S, Sat D, Sun D.
+West employees:
+Will $19 max24=3, S only, unavail Tue.
+Wren $20 max24=3, D only, unavail Sat.
+Wade $21 max24=3, DS, unavail Thu.
+Wynn $26 max16=2, DS, unavail Mon.
+
+Need solve each region independently due region. Total costs. Need minimum weighted shifts.
+
+Let's solve North. Days:
+1 Mon D
+2 Tue S
+3 Wed D
+4 Thu S
+5 Fri D
+6 Sat S
+7 Sun D.
+Availability:
+Nina (DS, 18, max3): all except Sun.
+Noah (S,20,max3): all except Wed (S relevant); can do Tue,Thu,Sat; maybe D no. No unavailable Sun? No.
+Neal (D,21,max3): all except Fri; can do Mon,Wed,Sun (D). (Tue/Thu/Sat S not qualification). 
+Nora (DS,25,max3): all except Tue. D or S.
+
+Need D days Mon, Wed, Fri, Sun = 4 D shifts. S Tue, Thu, Sat =3 S shifts. Total 7 shifts.
+
+N costs ascending Nina18, Noah20, Neal21, Nora25. But Nina/Neal constraints max. Maybe Nora only needed for Sunday D because Nina unavailable Sun, Neal can D Sunday, but Neal unavailable Fri. Wait need cover D all: Monday Wed Fri Sun. Nina unavailable only Sun. Noah no D. Neal unavailable Fri. So available D coverage:
+Mon Nina, Neal, Nora (Nina? no unavail Mon)
+Wed Nina? Nina available, Neal, Nora. (Noah unavailable)
+Fri Nina, Nora (Neal unavailable)
+Sun Neal, Nora (Nina unavailable, Noah?)
+Nina DS max3. She can do D Mon/Wed/Fri and possibly S. Nina $18 low. But Friday D must be Nina or Nora. Sunday D must be Neal or Nora. Could cover Friday with Nina, Sunday with Neal; then Mon/Wed D could be Nina/Neal/Nora. Nina capacity 3. Need S Tue Thu Sat: Noah availability Tue/Thu/Sat, Nina DS available Tue/Thu/Sat? Nina unavail Sun only, Nora unavailable Tue, Neal S not qual. Could assign Nina and Noah. Need 7 total across 4 employees max 3 each (capacity ample), but cheap.
+
+Let's optimize. Some forced:
+D Fri: Nina(18) or Nora(25).
+D Sun: Neal(21) or Nora(25).
+S Tue/Thu/Sat: Noah(20) or Nina(18) or Nora(25 except Tue cannot Nora). So S Tue cannot Noah? Noah available yes; Noah S. Also Nina. Neal not S. So Tue Noah or Nina. Thu S: Noah/Nina/Nora. Sat S: Noah/Nina/Nora.
+
+Nina is cheapest and DS, max 3. Likely use 3 shifts on high value maybe Fri D, plus D/S. Noah cheap S 20, maybe max3 S. Neal 21 only D, specific. Nora 25 expensive likely avoid if possible. Check can cover all with 3 employees no Nora maybe Nina 3, Noah? Noah handles S, Neal D.
+
+Without Nora: D Mon/Wed/Fri/Sun can use Nina and Neal only. Nina avail D except Sun, Neal avail D except Fri. Max Nina3, Neal3. Need D Fri Nina, D Sun Neal, remaining Mon/Wed each either Nina or Neal. 4 D shifts. S all 3 by Noah (only Noah S if Nina used etc). But Noah max 3, available Tue/Thu/Sat yes. Could cover all S with Noah 3. Then Nina/Neal must cover 4 D with Nina 2? Let's see if Nina handles Fri + one of Mon/Wed =2, Neal Sun + other Mon/Wed=2. Nina has 1 extra possible unused, Noah max3, Neal 2. All shifts covered. Costs: D 2 Nina(36) +2 Neal(42)=78, S 3 Noah(60)=138 for 7 shifts? Wait cost per shift hourly*8, rates*8. Compare hours. Sum rate-shifts: Nina 2*18=36, Neal2*21=42, Noah3*20=60 total 138 "hour rate units", *8 = $1104. Could we improve using Nina for 3 instead of Noah/Neal? Nina cheap. Need perhaps replace Noah shift ($20) or Neal ($21) with Nina ($18) if Nina capacity. She currently 2. One more shift can replace one of S or D, but keep constraints. Could use Nina on S Tue/Thu/Sat replacing Noah, or Mon/Wed D replacing Neal, as long as coverage. Then Nina 3. Noah still 2, Neal2 maybe total 7. Cost reduced by 2 or 3. Yes. Could Nina cover 3, e.g. Fri D + Mon D + Tue S, then Neal Wed D + Sun D =2, Noah Thu/Sat S =2. Total 3+2+2=7. Costs 54+42+40=136 rate units vs 138. Or replace Neal D with Nina saves 3 but D coverage limits. Since Nina only 3. Need maybe Nina 3, and cheapest others. Noah 20 vs Neal21. We have 4 D shifts; Nina can cover max 3 D? But she cannot Sunday, so can do Mon Wed Fri D (3) and Neal Sunday. Then all S with Noah 3 (Tue Thu Sat) => Nina3 + Neal1 + Noah3 =7, but Noah max3 allowed, cost 54+21+60=135. Better! Wait Nina can work Mon/Wed/Fri D (all available; she max3), Neal Sun D, Noah all S Tue/Thu/Sat. No Nora. This is feasible: North unavailability Nina Sunday only; Noah Wed only (S Tue Thu Sat) yes; Neal Fri only (D Sunday) yes. Reduces Nina from S to D. Cost 135 rate units =1080. Alternative Nina 2 D +1S, Neal 2 D, Noah2S: 54+42+40=136. So 135 better.
+
+Could use Nora somehow reduce? Nora 25 > all, no. Could reduce? Nina max3; Neal 21; Noah20. Noah cheap. Nora expensive can't improve. So North optimum likely 135 rate units.
+
+Wait maybe Nina 3, Noah 3, Neal1 exactly. This works. Cost $1080. Good.
+
+East:
+Days Mon-Sun requirements S,D,D,S,D,S,D:
+Mon E1 S
+Tue D
+Wed D
+Thu S
+Fri D
+Sat S
+Sun D.
+
+Employees:
+Ella $17, max3, D only, unavail Thu. Available D Mon? She can't S, so D Tue/Wed/Fri/Sun (all except Thu) and D? Mon S. Could be D.
+Evan $19, max4, DS, unavail Sat. available all except Sat.
+Ezra $22, max3, S only, unavail Mon. So S Wed? only S requirements Mon, Thu, Sat. Unavailable Mon, so Thu, Sat available (also? Wed is D). 
+Edie $24, max3, DS, unavail Sun. available Mon-Sat except Sun.
+
+S shifts: Mon, Thu, Sat. D shifts Tue, Wed, Fri, Sun.
+D coverage:
+Sun cannot Edie (unavail), Ella D available, Evan D available. Ezra S no. So Ella or Evan.
+Mon S: Edie (DS), Evan(DS), Ezra unavailable, Ella D only. So Evan or Edie. (Ella no). 
+Thu S: Evan, Ezra, Edie (Ella unavailable). 
+Sat S: Evan unavailable, Ezra available S, Edie available S, Ella can't S. So Ezra or Edie.
+Ella cheapest 17 D only, can max3. Evan 19 DS max4, unavail Sat. Ezra22 S only unavail Mon. Edie24 expensive.
+
+Need use cheap Ella for D likely 3 slots, but there are 4 D shifts; Ella max3, one D must Evan (or Edie unavailable Sun so maybe Evan Sun/E etc). Ella could cover Tue/Wed/Fri, leaving Sun Evan. Or include Sun and leave one. Since $17 lowest, max3. Then remaining 4 shifts S? Wait 3 S plus 1 D left =4 shifts among Evan max4, Ezra max3, Edie. Need Monday S must Evan or Edie. Evan cheaper. So assign Evan Monday S and Sunday D perhaps. Remaining Thu S Sat S: Ezra can do Thu/Sat (22) or Edie24, Evan avail Thu but unavail Sat and max4 maybe. Evan cheaper than Ezra 19 and can handle Thu, but if Evan does Monday, Sunday, Thu =3; Sat must Ezra or Edie. Ezra22 cheaper than Edie. Thus likely Ella3, Evan3, Ezra1 =7, no Edie. Check Evan max4 okay. Unavail Sat respected (Evan not Sat). Could assign Evan Monday+Thursday+Sunday=3, Ezra Sat=1. Cost Ella 51 + Evan57 + Ezra22 =130 rate units. What if Ella only 2 D, Evan picks up extra D to reduce Ezra? Or shift allocation. Total people costs: Ella17 cheapest, Evan19, Ezra22, Edie24. Max uses cheap. Need cover each and availability. Could cover Ella 3, Evan 4, no Ezra? Then 7 shifts. Need Monday S Evan, Thu S Evan, Sat S cannot Evan (unavail) -> must Ezra or Edie. So Ezra/Edie unavoidable for Sat unless Edie? Edie. Ezra cheaper. So Ezra at least1. Then Evan max3 if Ella3+Ezra1 =7. Feasible as above. Total 3*17+3*19+1*22=51+57+22=130.
+
+Could use Ella2, Evan4, Ezra1 => cost 34+76+22=132, worse. Ella3 + Evan2 + Ezra2 =51+38+44=133. So 130 best. Edie expensive no. What about Edie maybe no. So East $130*8=$1040.
+
+Wait need check Ella max24 3 shifts; unavailable Thu. She could do Tue Wed Fri D. Evan Mon S, Thu S, Sun D. Ezra Sat S. Check Ezra unavail Monday yes. Sat available yes. Edie unused. Good. Cost 1040.
+
+West:
+Requirements Mon-Sun D,S,D,S,S,D,D.
+Mon D
+Tue S
+Wed D
+Thu S
+Fri S
+Sat D
+Sun D.
+
+Employees:
+Will $19, max24=3, S only, unavail Tue. Available S days Thu/Fri? Requirements S Tue, Thu, Fri. Unavail Tue so can Thu/Fri. Also maybe not Mon etc.
+Wren $20, max24=3, D only, unavail Sat. Available D Mon/Wed/Sun (not Sat; Tue Thu Fri are S). Could D Sun yes.
+Wade $21, max24=3, DS, unavail Thu. Available all except Thu; D Mon/Tue? Requirements D Mon, Wed, Sat, Sun; S Tue,Thu,Fri. Wade available D Mon/Wed/Sat/Sun, S Tue/Fri. 
+Wynn $26, max16=2, DS, unavail Monday. Available D Wed/Sat/Sun; S Tue/Thu/Fri; max2, expensive.
+
+D coverage Mon/Wed/Sat/Sun: Wren available Mon Wed Sun not Sat; Wade avail all D Mon Wed Sat Sun (not Thu irrelevant); Wynn avail Wed Sat Sun (not Mon) max2; Will no.
+S coverage Tue/Thu/Fri: Will available Thu/Fri (not Tue); Wade avail Tue/Fri (not Thu); Wynn avail Tue/Thu/Fri (not Mon); Wren no.
+Need Wynn expensive but max2 maybe almost forced? Let's check without Wynn:
+D: Mon/Wed/Sat/Sun using Wren max3 and Wade max3. Wren cannot Sat, so Sat = Wade. Wren can Mon/Wed/Sun. Fine. S: Tue/Thu/Fri using Will max3 and Wade, but Wade unavailable Thu. Tue: Wade (Will unavail). Thu: Will. Fri: Will or Wade. So feasible without Wynn: Wren D Mon/Wed/Sun (3), Wade D Sat + S Tue (2), Will S Thu/Fri (2). All limits: Wade 3 max, okay after 2. Total 7. Costs: Wren3*20=60, Wade2*21=42, Will2*19=38 total 140 rate units. Could optimize use cheaper Will more? Will cannot Tue, only S Thu/Fri (2 available relevant) so max 2 anyway. Wren 3 cheap D. Wade needed. Could assign Wren maybe 2 and Wade etc but Wren cheaper. This no Wynn seems pretty optimal. Wynn $26 too expensive. But check if Wynn could allow reducing Wade? Wynn max2 and expensive; no benefit. Maybe reduce Wren? Wren cheaper. No.
+
+Could optimize assignments between Wade and Wren: D Mon/Wed/Sun: Wren/Wade, Sat forced Wade. Wren only D qualified and can cover 3, so use Wren on all three, Wade Sat. S Tue forced Wade; Thu/Fri Will. That's 3 Wren, 2 Wade? Same. Could use Wade on one D and Wren unused (no savings). No.
+
+So West total rate units 140 *8 = $1120. Total = North1080 + East1040 + West1120 = $3240. Need ensure gross total 7 shifts each region*3 =21 shifts *8 =168 hours. Rates total rate-units 135+130+140=405 *8 =3240.
+
+Need return JSON with assignments mapping shift ID to name. Need know shift IDs map N1-N7 to Monday-Sunday. likely yes. Need assign.
+
+Let's formulate each:
+North:
+N1 Mon D -> Nina
+N2 Tue S -> Noah
+N3 Wed D -> Nina
+N4 Thu S -> Noah
+N5 Fri D -> Nina
+N6 Sat S -> Noah
+N7 Sun D -> Neal.
+Check Nina max3 Mon Wed Fri; unavailable Sunday respected. Noah Tue Thu Sat 3; unavail Wed. Neal Sun 1; unavail Fri. Nora unused. Good. Weekly hours: Nina24, Noah24, Neal8. Total.
+
+East:
+E1 Mon S -> Evan
+E2 Tue D -> Ella
+E3 Wed D -> Ella
+E4 Thu S -> Evan
+E5 Fri D -> Ella
+E6 Sat S -> Ezra
+E7 Sun D -> Evan.
+Check Ella 3 Tue/Wed/Fri unavailable Thu yes; Evan Mon/Thu/Sun 3 (unavail Sat) max32; Ezra Sat 1 (unavail Mon); Edie unused. Fine.
+
+West:
+W1 Mon D -> Wren
+W2 Tue S -> Wade
+W3 Wed D -> Wren
+W4 Thu S -> Will
+W5 Fri S -> Will
+W6 Sat D -> Wade
+W7 Sun D -> Wren.
+Wren Mon Wed Sun 3; unavailable Sat. Wade Tue S Sat D 2; unavail Thu. Will Thu Fri 2; unavail Tue. Wynn unused. Good.
+
+Need check qualifications:
+West Tue S Wade DS yes; Sat D Wade yes. Good.
+
+Region_usd maybe keys N, E, W. JSON object. Currency numbers. Need mention total_usd. Check brief summary verification. Could include breakdown in check string maybe. Need ensure only JSON. No markdown? They say Return JSON object. So final raw JSON. Could include employee shift counts maybe. Check wording. The check brief summary. Need perhaps region totals and verification. "All 21 shifts covered; qualifications and unavailability respected; max hours..." etc. Make sure no issue about cost-efficient proof? Brief summary. Could mention verified max weekly. Need not include optimality proof but useful.
+
+Need ensure no hidden issue: "Each region requires one 8-hour shift daily" yes. Could there be multiple employees? No one 8h shift. Good.
+
+Potential concern: employee max hours "24" not shifts? yes 8h each = 3 shifts. We did.
+
+Let's double-check optimization deeply maybe any hidden alternative could reduce cost. For East, could Ella D only 3, Evan 4, maybe no Ezra? Sat requirement S cannot Evan unavailable; must Ezra or Edie. yes. Ezra min1. Edie 24 > Ezra 22. Good.
+
+North: Could use Nora? No. Need maybe check all S with Noah and D Nina+Neal. Nina 3, Neal 1, Noah3. Cost 135. Alternative maybe Nina 2, Neal2, Noah? all S=3 Noah total7. Cost 36+42+60=138. Alternative Nina3, Neal2, Noah2? =54+42+40=136 but can that satisfy D? Nina D three Mon/Wed/Fri, Neal D Sun + maybe another D impossible because only 4 D and Nina already 3, wait 4 D total; Nina 3 + Neal1 =4, no extra D; Neal2 would need S? Neal D only. So no. Alternative Nina2, Neal1, Noah3 =6? Wait total. Need shift count. Our 135 is low. Could there be Nina 3 and Noah4? Noah max3. No. Could Nora somehow replace? Costs >. So yes.
+
+West: Could Will maybe use S Tue? unavailable. No. Wynn expensive. 140. Let's see if any alternative using Wade and Wynn while reducing Wren? no lower. Wren cost20 lower than Wade21, Wynn26. So maximize Wren 3; Will maybe 2 available; Wade2. Perfect.
+
+Need maybe profile: North total cost $1080 = 135*8. East 1040. West1120. Total 3240. Good.
+
+Let's deliver.

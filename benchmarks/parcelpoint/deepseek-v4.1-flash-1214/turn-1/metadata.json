@@ -1,0 +1,39 @@
+{
+  "generation_id": "gen-1798613201-4ByN87DPOeUR0t4zzPsN",
+  "http_status": 200,
+  "curl_exit": 0,
+  "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+  "requested_model": "deepseek/deepseek-v4.1-flash-1214",
+  "served_model": "deepseek/deepseek-v4.1-flash-1214",
+  "provider": "Ionstream",
+  "finish_reason": "stop",
+  "error": null,
+  "started_utc": "2026-12-30T06:46:41.646+00:00",
+  "ended_utc": "2026-12-30T06:46:59.631+00:00",
+  "execution_seconds": 17.983,
+  "seconds_to_first_token": 1.401,
+  "seconds_to_first_answer_token": 16.446,
+  "usage": {
+    "prompt_tokens": 466,
+    "completion_tokens": 4597,
+    "total_tokens": 5063,
+    "cost": 0.00051096,
+    "is_byok": false,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 0,
+      "audio_tokens": 0,
+      "video_tokens": 0
+    },
+    "cost_details": {
+      "upstream_inference_cost": 0.00051096,
+      "upstream_inference_prompt_cost": 5.126e-05,
+      "upstream_inference_completions_cost": 0.0004597
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 4241,
+      "image_tokens": 0,
+      "audio_tokens": 0
+    }
+  }
+}

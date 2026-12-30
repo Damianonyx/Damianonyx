@@ -1,0 +1,32 @@
+{
+  "assignments": {
+    "N1": "Nina",
+    "N2": "Noah",
+    "N3": "Nina",
+    "N4": "Noah",
+    "N5": "Nina",
+    "N6": "Noah",
+    "N7": "Neal",
+    "E1": "Evan",
+    "E2": "Ella",
+    "E3": "Ella",
+    "E4": "Evan",
+    "E5": "Ella",
+    "E6": "Ezra",
+    "E7": "Evan",
+    "W1": "Wren",
+    "W2": "Wade",
+    "W3": "Wren",
+    "W4": "Will",
+    "W5": "Will",
+    "W6": "Wade",
+    "W7": "Wren"
+  },
+  "region_usd": {
+    "N": 1080,
+    "E": 1040,
+    "W": 1120
+  },
+  "total_usd": 3240,
+  "check": "All 21 shifts are covered by region-qualified employees. Daily Dispatch/Support requirements are met, all unavailable days are respected, and weekly hours are not exceeded (Nina 24h, Noah 24h, Neal 8h; Ella 24h, Evan 24h, Ezra 8h; Wren 24h, Wade 16h, Will 16h). Totals: N=$1,080, E=$1,040, W=$1,120; grand total $3,240."
+}
